@@ -541,6 +541,29 @@ def risk(run, s):
     return reasons
 
 
+def need_guide(run, s):
+    """guide.json: what the person has to decide, try or read, each step with its place in the code."""
+    steps, bad = read_json(run / "guide.json"), []
+    if not isinstance(steps, list) or not 1 <= len(steps) <= 7 or not all(isinstance(x, dict) for x in steps):
+        raise Refused("guide.json must be a list of 1 to 7 steps")
+    for n, x in enumerate(steps, 1):
+        need = {"decide": ["options"], "try": ["steps"], "read": ["where"]}.get(x.get("kind"))
+        if need is None:
+            bad.append(f"step {n}: kind must be decide, try or read")
+            continue
+        bad += [f"step {n}: needs `{k}`" for k in ("title", "why", *need) if not x.get(k)]
+        bad += [f"step {n}: `{w}` is not a line of the change" for w in x.get("where") or [] if ":" not in str(w) or not is_evidence(s["worktree"], str(w))]
+        if options := x.get("options"):
+            if not all(isinstance(o, dict) and o.get("label") and isinstance(o.get("fix"), bool) for o in options) or len(options) < 2:
+                bad.append(f"step {n}: at least two options, each with `label` and `fix` true or false")
+            elif sum(bool(o.get("recommended")) for o in options) != 1:
+                bad.append(f"step {n}: exactly one option is `recommended`")
+    if bad:
+        raise Refused("guide.json: " + "; ".join(bad))
+    s["guide"] = [{"kind": x["kind"], "title": x["title"]} for x in steps]
+    s["guide_tree"] = tree(s["worktree"])  # the code its lines point to: people may have pushed after the review
+
+
 def finish(a, run, s, stage):
     """Gates to leave a stage. Raises Refused; returns the stage's final status."""
     st, wt = s["stages"][stage], s["worktree"]
@@ -582,6 +605,9 @@ def finish(a, run, s, stage):
         forced = risk(run, s)
         if a.classification == "safe" and forced:
             raise Refused("human review is mandatory: " + "; ".join(forced))
+        s["guide"] = []
+        if a.classification == "human":
+            need_guide(run, s)
         s.update(pr=a.pr, classification=a.classification, reasons=forced + (a.reason or "").splitlines())
     return "done"
 
@@ -738,7 +764,7 @@ def cmd_repair(a):
             if any(c["approved"] is None for c in comments):
                 raise Refused("there are comments without the user's decision; use `decide` first")
             fixes = [c for c in comments if c["approved"] and "round" not in c]
-            if not fixes:
+            if not fixes and not a.user_decision:
                 raise Refused("the user approved no comment to fix; see `comments`, `verdicts` and `decide`")
             if a.to == "build" and any(c["to"] == "spec" for c in fixes):
                 raise Refused("an approved comment changes behaviour or tests: --to spec")
@@ -752,6 +778,16 @@ def cmd_repair(a):
             s["stages"][n] = {"status": "pending"}
         event(s, a.to, "repair", a.reason + (f" — user: {a.user_decision}" if a.user_decision else ""))
         return {"round": s["round"], "limit": limit, "next": a.to}
+
+
+def cmd_guide(a):
+    """Check guide.json and show it on the board, for a run delivered without one."""
+    with state_of(a.run) as s:
+        if s["classification"] != "human":
+            raise Refused("only a delivered run that needs human review has a guide")
+        need_guide(Path(a.run), s)
+        s["reasons"] = risk(Path(a.run), s)  # the guide says the rest better
+        return {"guide": s["guide"]}
 
 
 def cmd_risk(a):
@@ -859,8 +895,9 @@ def main():
     c.add_argument("--to", choices=["spec", "build"], required=True)
     c.add_argument("--reason", type=text, required=True, help="@file")
     c.add_argument("--user-decision", type=text, help="@file")
-    c.add_argument("--pr-comments", action="store_true", help="reopen a delivered run to fix the PR comments the user approved")
+    c.add_argument("--pr-comments", action="store_true", help="reopen a delivered run to fix the PR comments the user approved, or what their own review asked for (--user-decision)")
     add("risk", cmd_risk)
+    add("guide", cmd_guide)
     add("show", cmd_show)
     add("clean", cmd_clean)
     add("list", cmd_list, run=False)

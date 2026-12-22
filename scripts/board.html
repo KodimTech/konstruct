@@ -71,6 +71,16 @@ h1 { margin: 0 0 6px; font: 600 clamp(24px, 3vw, 34px)/1.15 var(--narrow); text-
 .verdict { margin: 20px 0 0; padding: 12px 16px; background: var(--panel); border-radius: 6px; color: var(--ink); }
 .verdict .tag { font-size: 15px; padding: 3px 11px; }
 .verdict ul { margin: 10px 0 0; padding-left: 18px; }
+.ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.act { margin-left: auto; padding: 7px 16px; border-radius: 6px; background: var(--ink); color: var(--bg); font-weight: 600; }
+.act:hover { opacity: .88; }
+.doc .todo, .todo { max-width: none; margin: 12px 0; padding: 0; list-style: none; }
+.todo li, .doc .todo li { margin: 0; }
+.todo button { display: grid; grid-template-columns: 10px 58px minmax(0, 1fr) auto; gap: 2px 12px; width: 100%; padding: 6px 8px; border-radius: 5px; font-size: 15px; }
+.todo button:hover { background: color-mix(in srgb, var(--track) 22%, transparent); }
+.todo button:not(.done, .changes) { --c: var(--track); }
+.todo small { color: var(--soft); font-size: 13px; line-height: 22px; }
+.todo .result { color: var(--c, var(--soft)); }
 
 /* The line: seven stations; the two reviews share a column on parallel tracks. */
 .line { display: grid; grid-template-columns: repeat(6, minmax(104px, 1fr)); grid-template-rows: auto auto auto; margin: 34px 0 30px; overflow-x: auto; padding-bottom: 4px; }
@@ -182,6 +192,21 @@ dialog::backdrop { background: rgb(0 0 0 / .6); }
 .doc .wide :is(th, td) { min-width: 96px; padding: 9px 14px 9px 0; border-bottom: 1px solid var(--rule); text-align: left; vertical-align: top; }
 .doc th { color: var(--soft); font-weight: 600; }
 
+/* Your review: steps on the left, one at a time on the right. */
+dialog.guide .toc button { justify-content: start; gap: 10px; padding: 6px 0; }
+.guide .toc .dot { flex: none; margin-top: 5px; }
+.guide .toc [aria-current] { color: var(--ink); font-weight: 600; }
+.guide .doc > :is(p, ol, h1) { max-width: 78ch; }
+.piece .hunk { display: none; }
+fieldset { max-width: 78ch; margin: 26px 0 0; padding: 0; border: 0; }
+legend { margin-bottom: 8px; font: 600 18px/1.3 var(--narrow); }
+fieldset label { display: flex; align-items: baseline; gap: 10px; margin: 0 0 8px; padding: 9px 14px; border: 1px solid var(--rule); border-radius: 6px; cursor: pointer; }
+fieldset label:has(:checked) { border-color: var(--ink); background: var(--panel); }
+fieldset label .tag { margin-left: auto; }
+fieldset .note { margin: 14px 0 4px; padding: 0; border: 0; color: var(--soft); font-size: 14px; }
+textarea { width: 100%; padding: 9px 12px; border: 1px solid var(--rule); border-radius: 6px; background: var(--panel); color: inherit; font: inherit; font-size: 15px; resize: vertical; }
+.nav { display: flex; gap: 12px; max-width: 78ch; margin-top: 22px; }
+
 /* A pull request: its state, then each file with its threads under their line. */
 dialog.live { width: min(1560px, 97vw); }
 .live .pages { grid-template-columns: 250px minmax(0, 1fr); }
@@ -242,6 +267,8 @@ dialog.live { width: min(1560px, 97vw); }
   .diff .talk td { padding-left: 8px; }
   .app { grid-template-columns: minmax(0, 1fr); }
   .files > div { grid-template-columns: minmax(0, 1fr); }
+  .todo button { grid-template-columns: 10px minmax(0, 1fr); }
+  .todo button > :not(.dot) { grid-column: 2; }
   aside { border: 0; border-bottom: 1px solid var(--rule); padding-bottom: 8px; max-height: 36vh; overflow-y: auto; }
   .run { grid-template-columns: 10px minmax(0, 1fr); }
   .run > span:not(.dot) { grid-column: 2; padding: 0; }
@@ -295,7 +322,7 @@ const CHECK = { red: 'como se esperaba', green: 'en verde', mutate: 'detectadas'
 const EXTRA = { spec: ['spec.json', 'check-red.json'], build: ['check-green.json'], verify: ['check-mutate.json', 'mutations.json'], approve: ['comments.json', 'verdicts.json'] }
 const FILES = { 'brief.md': 'Brief', 'spec.md': 'Especificación', 'spec.json': 'Tests por criterio', 'check-red.json': 'Tests antes del build',
   'build.md': 'Qué cambió', 'check-green.json': 'Tests después del build', 'verify.md': 'Informe de cobertura', 'mutations.json': 'Mutaciones planeadas',
-  'check-mutate.json': 'Mutaciones', 'security.md': 'Revisión de seguridad', 'review.md': 'Revisión de código', 'comments.json': 'Comentarios que leyó el juez', 'verdicts.json': 'Veredictos sobre los comentarios', 'pr.md': 'Pull request' }
+  'check-mutate.json': 'Mutaciones', 'security.md': 'Revisión de seguridad', 'review.md': 'Revisión de código', 'comments.json': 'Comentarios que leyó el juez', 'verdicts.json': 'Veredictos sobre los comentarios', 'pr.md': 'Pull request', 'guide.json': 'Tu revisión' }
 let runs = [], repos = [], last = '', page = null, reading = null, pulls = {}, only = 'open'
 
 // Everything shown comes from tickets and agents: text nodes only, never innerHTML.
@@ -453,7 +480,7 @@ function papers(r) {
     const kind = f.match(/^check-(\w+)\.json$/)?.[1], check = kind && r.events.findLast(e => e.kind === `check:${kind}`)
     return el('button', { class: main && 'main', 'data-file': f, 'data-key': f, 'aria-haspopup': 'dialog', title: f, onclick: () => go({ run: r.run, file: f }) }, el('span', {}, FILES[f] || f), check && outcome(kind, check.text))
   }
-  const known = Object.keys(STAGES).flatMap(k => [STAGES[k][1], ...(EXTRA[k] || [])]), rest = r.files.filter(f => !known.includes(f))
+  const known = ['guide.json', ...Object.keys(STAGES).flatMap(k => [STAGES[k][1], ...(EXTRA[k] || [])])], rest = r.files.filter(f => !known.includes(f))
   const groups = Object.entries(STAGES).map(([k, [name, doc]]) => {
     const has = [doc, ...(EXTRA[k] || [])].filter(f => r.files.includes(f)), s = r.stages[k].status
     return has.length ? el('div', { class: s }, el('h3', {}, el('span', { class: 'dot' }), el('span', {}, name, r.round && s === 'pending' ? el('small', {}, 'de la vuelta anterior') : null)),
@@ -528,10 +555,109 @@ function activity(r) {
   })
 }
 
+// --- your review: what only a person can settle, one step at a time.
+const DO = { decide: 'Decidir', try: 'Probar', read: 'Leer' }
+const OPTIONS = { try: [{ label: 'Funciona', fix: false }, { label: 'Falla', fix: true }], read: [{ label: 'Está bien', fix: false }, { label: 'Hay que cambiarlo', fix: true }] }
+// The reasons the script writes, in words. The rest are the approver's and stay as they are.
+function because(reasons) {
+  const out = [], paths = []
+  for (const x of reasons) {
+    let m
+    if (m = x.match(/^(?:sensitive path: (.+) \(.*\)|binary file: (.+))$/)) paths.push(m[1] || m[2])
+    else if (m = x.match(/^(\d+) changed lines, over the limit of (\d+)$/)) out.push(`${(+m[1]).toLocaleString('es')} líneas cambiadas, sobre el límite de ${m[2]}`)
+    else if (m = x.match(/^criteria without an automated test: (.+)$/)) out.push(`${m[1].split(', ').length} criterios sin test automático`)
+    else if (m = x.match(/^finding accepted by the user: (.+)$/s)) out.push(`hallazgo que aceptaste: ${m[1]}`)
+    else out.push(x)
+  }
+  if (paths.length) out.push(`archivos delicados: ${paths.join(', ')}`)
+  return out
+}
+// The answers live in this browser. They belong to one version of the code: another one starts again.
+const answersKey = r => `review:${r.run}:${r.guide_tree}`
+const answersOf = r => { try { return JSON.parse(localStorage[answersKey(r)]) } catch { return {} } }
+
+function ruling(r) {
+  const guide = r.classification === 'human' && r.guide || [], answers = answersOf(r), left = guide.filter((_, i) => !answers[i]?.label).length
+  if (!guide.length) return el('div', { class: `verdict ${tone(r)}` }, tag(r), r.reasons.length ? el('ul', {}, ...because(r.reasons).map(x => el('li', {}, x))) : null)
+  const step = i => go({ run: r.run, file: 'guide.json', step: i })
+  return el('div', { class: `verdict ${tone(r)}` },
+    el('div', { class: 'ask' }, tag(r), el('span', {}, left === guide.length ? `${guide.length} ${guide.length === 1 ? 'paso' : 'pasos'}` : left ? `Te faltan ${left} de ${guide.length}` : 'Revisado'),
+      el('button', { class: 'act', 'data-key': 'review', 'aria-haspopup': 'dialog', onclick: () => step(left ? guide.findIndex((_, i) => !answers[i]?.label) : guide.length) }, left === guide.length ? 'Empezar la revisión' : left ? 'Continuar' : 'Ver el resultado')),
+    el('ol', { class: 'todo' }, ...guide.map((x, i) => el('li', {}, el('button', { class: mark(answers[i]), 'data-key': `step-${i}`, onclick: () => step(i) }, el('span', { class: 'dot' }), el('small', {}, DO[x.kind]), el('span', {}, x.title), answers[i]?.label && el('small', { class: 'result' }, answers[i].label))))),
+    el('p', { class: 'meta' }, `La revisa una persona por: ${because(r.reasons).join('; ')}.`))
+}
+const mark = a => !a?.label ? '' : a.fix ? 'changes' : 'done'
+
+// Only the lines a step talks about, with a little around them.
+function piece(patch, from, to) {
+  const out = []
+  let a = 0, b = 0, first
+  for (const line of patch.split('\n')) {
+    const hunk = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)/)
+    if (hunk) { a = +hunk[1]; b = +hunk[2]; continue }
+    if (!line || line[0] === '\\') continue
+    if (b >= from - 3 && b <= to + 3) { first ??= [a, b]; out.push(line) }
+    if (line[0] !== '+') a++
+    if (line[0] !== '-') b++
+  }
+  return first ? `@@ -${first[0]} +${first[1]} @@\n${out.join('\n')}` : ''
+}
+// --- end your review
+
+function code(r, where) {
+  const [, path, from, to] = where.match(/^(.+?):(\d+)(?:-(\d+))?$/) || []
+  const box = el('details', { class: 'file piece' }, el('summary', {}, el('span', {}, path || where), from && el('span', {}, to ? `Líneas ${from}–${to}` : `Línea ${from}`)))
+  box.open = true
+  if (path) fetch(`/api/code?run=${encodeURIComponent(r.run)}&path=${encodeURIComponent(path)}`).then(async x => {
+    const patch = x.ok && piece(await x.text(), +from, +(to || from))
+    box.append(...(patch ? diff({ patch }, [], {}) : [el('p', {}, 'No se pudo leer este archivo.')]))
+  }).catch(() => box.append(el('p', {}, 'Sin conexión con el board.')))
+  return box
+}
+
+function drawGuide(r, guide, now) {
+  const answers = answersOf(r), at = Math.min(+here().step || 0, guide.length), x = guide[at], doc = part('doc')
+  const step = i => go({ run: r.run, file: 'guide.json', step: i })
+  const save = more => { answers[at] = { ...answers[at], ...more }; localStorage[answersKey(r)] = JSON.stringify(answers); index(); draw() }
+  const index = () => part('toc').replaceChildren(...[...guide.map((g, i) => el('button', { class: mark(answers[i]), 'aria-current': i === at ? 'step' : null, onclick: () => step(i) }, el('span', { class: 'dot' }), el('span', {}, g.title))),
+    el('button', { 'aria-current': at === guide.length ? 'step' : null, onclick: () => step(guide.length) }, el('span', { class: 'dot' }), el('span', {}, 'Resultado'))])
+  index()
+  const nav = next => el('div', { class: 'nav' }, at ? el('button', { onclick: () => step(at - 1) }, 'Anterior') : null, next)
+  now.step = at
+  if (!x) doc.replaceChildren(...result(r, guide, answers, step), nav())
+  else {
+    const places = (x.where || []).map(w => code(r, w)), options = x.options || OPTIONS[x.kind], note = el('textarea', { id: 'note', rows: 3, oninput: e => save({ note: e.target.value }) })
+    note.value = answers[at]?.note || ''
+    doc.replaceChildren(...[
+      el('p', { class: 'chips' }, chip(DO[x.kind], 'running'), `Paso ${at + 1} de ${guide.length}`), el('h1', {}, x.title), ...markdown(x.why),
+      x.steps?.length && el('ol', {}, ...x.steps.map(s => el('li', {}, ...inline(s)))), ...(x.kind === 'decide' ? [] : places),
+      el('fieldset', {}, el('legend', {}, x.kind === 'decide' ? 'Tu decisión' : 'Resultado'), ...options.map((o, i) => {
+        const pick = el('input', { type: 'radio', name: 'answer', id: `o${i}`, onchange: () => save({ label: o.label, fix: o.fix }) })
+        pick.checked = answers[at]?.label === o.label
+        return el('label', { for: `o${i}` }, pick, el('span', {}, ...inline(o.label)), o.recommended && chip('Recomendado', 'done'))
+      }), el('label', { for: 'note', class: 'note' }, 'Nota (opcional)'), note),
+      nav(el('button', { class: 'act', onclick: () => step(at + 1) }, at + 1 < guide.length ? 'Siguiente' : 'Ver el resultado')), ...(x.kind === 'decide' && places.length ? [el('h2', {}, 'El código del que se habla'), ...places] : [])].filter(Boolean))
+  }
+  doc.scrollTop = 0
+}
+
+function result(r, guide, answers, step) {
+  const left = guide.filter((_, i) => !answers[i]?.label).length, fixes = guide.map((g, i) => ({ g, a: answers[i] })).filter(x => x.a?.fix)
+  const said = ({ g, a }) => `- ${g.title}: ${a.label}.${a.note?.trim() ? ` ${a.note.trim()}` : ''}${g.where?.length ? ` (${g.where.join(', ')})` : ''}`
+  const kept = guide.map((g, i) => ({ g, a: answers[i] })).filter(x => x.a?.label && !x.a.fix && x.a.note?.trim())
+  const text = [`/konstruct:run ${r.ticket}`, 'Mi revisión. Corrige esto:', ...fixes.map(said), ...(kept.length ? ['Sin cambios, para que lo sepas:', ...kept.map(said)] : [])].join('\n')
+  const copy = el('button', { class: 'act', onclick: async () => { try { await navigator.clipboard.writeText(text); copy.textContent = 'Copiado' } catch { copy.textContent = 'Selecciona el texto y cópialo' } } }, 'Copiar')
+  return [el('h1', {}, left ? `Te faltan ${left} de ${guide.length}` : fixes.length ? `${fixes.length} ${fixes.length === 1 ? 'corrección' : 'correcciones'} por pedir` : 'Todo revisado'),
+    el('ol', { class: 'todo' }, ...guide.map((g, i) => el('li', {}, el('button', { class: mark(answers[i]), onclick: () => step(i) }, el('span', { class: 'dot' }), el('small', {}, DO[g.kind]), el('span', {}, g.title), el('small', { class: 'result' }, answers[i]?.label || 'Sin responder'))))),
+    ...(fixes.length ? [el('p', {}, 'Pega esto en Claude Code, en el repositorio. Pasará otra vez por toda la línea y actualizará el PR.'), el('pre', {}, text), copy]
+      : left ? [] : [el('p', {}, 'No pediste cambios. ', r.pr && link(r.pr, 'Apruébalo y únelo en GitHub'), r.pr && '.')]),
+    el('p', { class: 'meta' }, 'Tus respuestas se guardan solo en este navegador.')]
+}
+
 function draw() {
   const at = here(), r = runs.find(x => x.run === at.run), main = document.getElementById('main')
   const place = r ? { client: r.client ?? '', project: r.project ?? '', repo: r.repo } : at.run ? {} : at
-  page = JSON.stringify({ ...at, file: null })
+  page = JSON.stringify({ ...at, file: null, step: null })
   drawNav(place)
   read(r, at.file)
   if (!r) return drawRuns(place)
@@ -542,8 +668,7 @@ function draw() {
     el('h1', {}, r.title),
     el('div', { class: 'meta' }, el('span', {}, link(r.url, r.ticket)), el('span', {}, day(r.created || r.updated)),
       r.branch && el('code', {}, r.branch), el('span', {}, `Correcciones: ${r.round}`), r.pr && el('span', {}, link(r.pr, 'Ver PR'))),
-    r.classification && el('div', { class: `verdict ${tone(r)}` }, tag(r),
-      r.reasons.length ? el('ul', {}, ...r.reasons.map(x => el('li', {}, x))) : null),
+    r.classification && ruling(r),
     el('div', { class: 'line' }, wayBack(r), ...Object.entries(STAGES).map(([k, [name]]) => {
       const s = r.stages[k]
       return el('button', { class: `stop ${k} ${s.status}`, 'data-file': STAGES[k][1], disabled: r.files.includes(STAGES[k][1]) ? null : '', title: s.note, onclick: () => go({ run: r.run, file: STAGES[k][1] }) },
@@ -588,7 +713,8 @@ async function read(r, file) {
   const view = `${r.run}/${file}`
   if (reading?.view !== view) {
     reading = { view }
-    reader.classList.toggle('live', !!live)
+    reader.classList.toggle('live', !!live || file === 'guide.json')
+    reader.classList.toggle('guide', file === 'guide.json')
     part('title').textContent = live ? 'Cambios y comentarios' : FILES[file] || file
     part('file').textContent = live ? r.pr.replace(/^https:\/\/[^/]+\/(.+)\/pull\//, '$1#') : `${r.ticket} · ${file}`
     part('toc').replaceChildren()
@@ -606,6 +732,10 @@ async function read(r, file) {
     const x = await fetch(`/api/file?run=${encodeURIComponent(r.run)}&name=${encodeURIComponent(file)}`)
     if (x.ok) text = await x.text()
   } catch {}
+  if (reading === now && file === 'guide.json' && text !== null) {
+    if (text !== now.text || Math.min(+here().step || 0, now.guide.length) !== now.step) { now.text = text; now.guide = JSON.parse(text); drawGuide(r, now.guide, now) }
+    return
+  }
   if (reading !== now || text === now.text) return  // closed or replaced meanwhile, or nothing new: keep the scroll
   if (text === null) return now.text === undefined && part('doc').replaceChildren('No se pudo leer el archivo.')
   now.text = text
@@ -616,12 +746,12 @@ async function read(r, file) {
   part('doc').scrollTop = top
 }
 function leave() {
-  const { file, ...at } = here()
+  const { file, step, ...at } = here()
   if (!file) return
   reading = null
   history.replaceState(null, '', `#${new URLSearchParams(at)}`)
   reader.close()
-  document.querySelector(`.files [data-file="${CSS.escape(file)}"]`)?.focus()
+  document.querySelector(file === 'guide.json' ? '[data-key=review]' : `.files [data-file="${CSS.escape(file)}"]`)?.focus()
 }
 part('close').onclick = leave
 reader.onclick = e => { if (e.target === reader) leave() }

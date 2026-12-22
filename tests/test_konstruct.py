@@ -495,8 +495,28 @@ class Review(Base):
         self.commit()
         out = self.k("stage", "approve", "done", "--classification", "safe", refused="sensitive path: calc.py")
         self.assertIn("over the limit", out["refused"])
-        self.k("stage", "approve", "done", "--classification", "human", "--reason", self.text("mine\nyours"))
+        human = ("stage", "approve", "done", "--classification", "human", "--reason", self.text("mine\nyours"))
+        self.k(*human, refused="missing")
+        good = {"kind": "decide", "title": "t", "why": "w", "where": ["calc.py:1-2"], "options": [{"label": "a", "fix": True, "recommended": True}, {"label": "b", "fix": False}]}
+        for change, why in (({"kind": "think"}, "decide, try or read"), ({"why": ""}, "needs `why`"), ({"where": ["calc.py:99"]}, "not a line"), ({"where": ["calc.py"]}, "not a line"),
+                            ({"options": good["options"][:1]}, "two options"), ({"options": [good["options"][1]] * 2}, "recommended"), ({"kind": "try"}, "needs `steps`")):
+            self.artifact("guide.json", [{**good, **change}])
+            self.k(*human, refused=why)
+        self.artifact("guide.json", [good, {"kind": "read", "title": "r", "why": "w", "where": ["calc.py:1"]}])
+        self.k(*human)
+        self.assertEqual(self.k("show")["guide"], [{"kind": "decide", "title": "t"}, {"kind": "read", "title": "r"}])
         self.assertEqual(self.k("show")["reasons"][-2:], ["mine", "yours"])
+        self.k("guide")  # prepared later: it says better what the approver had listed
+        self.assertEqual(len(self.k("show")["reasons"]), 2)
+        # The reviewed code, as the board shows it: whole, with the change marked, and nothing outside the commit.
+        code = f"import sys; sys.path.insert(0, {str(ROOT / 'scripts')!r}); sys.dont_write_bytecode = True; import board; r = board.runs()[0]['run'];"
+        code += "print([board.read_code(r, p) for p in ('calc.py', '.gitignore', '.env', '../shop/calc.py', '/etc/hosts')], board.read_code('x', 'calc.py'))"
+        shown = subprocess.run([sys.executable, "-c", code], env=self.env, capture_output=True, text=True).stdout
+        patch, same, *no = eval(shown.replace("] None", ", None]"))
+        self.assertIn(b"-    return 0\n+", patch)
+        self.assertEqual((same, no), (b"@@ -1 +1 @@\n __pycache__/\n .env\n", [None] * 4))
+        self.k("repair", "--to", "build", "--pr-comments", "--reason", self.text("x"), refused="approved no comment")
+        self.k("repair", "--to", "build", "--pr-comments", "--reason", self.text("x"), "--user-decision", self.text("change the label"))
 
     def test_default_sensitive_paths(self):
         self.to_verify()
@@ -669,14 +689,15 @@ class N { constructor(t) { this.t = t; this.childNodes = []; this.dataset = {} }
   setAttribute() {} addEventListener() {} append(...x) { this.childNodes.push(...x) } replaceChildren(...x) { this.childNodes = x }
   querySelector() { return new N('summary') } get text() { return this.childNodes.map(n => n.text ?? n).join(' ') } }
 const page_ = { main: new N('main'), nav: new N('nav') }
-const document = { createElement: t => new N(t), getElementById: id => page_[id] }, localStorage = {}, location = { hash: '#run=r' }, read = () => {}
+const document = { createElement: t => new N(t), getElementById: id => page_[id] }, localStorage = { "review:r:abc": '{"0":{"label":"Yes","fix":true}}' }, location = { hash: '#run=r' }, read = () => {}
 """
         passes = lambda n, *kinds: [{"round": n, "stage": s, "kind": k, "text": t, "at": f"2026-01-01T00:{n}{i}:00Z"} for i, (s, k, t) in enumerate(kinds)]
         first = passes(0, ("intake", "running", ""), ("intake", "done", ""), ("verify", "running", ""), ("verify", "check:mutate", "1/2 FAILED"), ("verify", "changes", ""))
         again = passes(1, ("spec", "repair", "a test is missing"), ("spec", "running", ""), ("approve", "running", ""), ("approve", "done", ""))
         stages = lambda s: {k: {"status": s} for k in ("intake", "spec", "build", "verify", "security", "review", "approve")}
         cases = [{"run": "r", "repo": "/x", "repo_name": "x", "title": "Title", "ticket": "T-1", "created": "2026-01-01T00:00:00Z", "updated": "2026-01-01T00:00:00Z", "reasons": ["why"],
-                  "files": ["brief.md", "check-mutate.json", "odd.md"], "round": len(events) and events[-1]["round"], "events": events, "status": status, "stages": stages(stage), "pr": pr, "classification": kind}
+                  "files": ["brief.md", "check-mutate.json", "odd.md"], "round": len(events) and events[-1]["round"], "events": events, "status": status, "stages": stages(stage), "pr": pr, "classification": kind,
+                  "guide_tree": "abc" if events else "old", "guide": kind and [{"kind": "decide", "title": "Which one?"}, {"kind": "try", "title": "Run it"}]}
                  for events in ([], first, first + again) for status, stage, pr, kind in (("running", "running", None, None), ("blocked", "blocked", None, None),
                                                                                           ("done", "done", "https://github.com/a/b/pull/1", "human"), ("abandoned", "pending", None, None))]
         run = "\nconsole.log(JSON.stringify(JSON.parse(process.argv[1]).map(r => { runs = [r]; draw(); return page_.main.text })))"
@@ -685,7 +706,23 @@ const document = { createElement: t => new N(t), getElementById: id => page_[id]
         for case, shown in zip(cases, json.loads(r.stdout)):
             with self.subTest(status=case["status"], events=len(case["events"])):
                 self.assertIn("Artefactos", shown)
+                if case["guide"]:
+                    self.assertIn("Te faltan 1 de 2" if case["events"] else "2 pasos", shown)
                 self.assertEqual("Ver por qué" in shown, case["round"] == 1 and case["status"] in ("running", "blocked"))
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_review_shows_only_its_lines(self):
+        html = (ROOT / "scripts/board.html").read_text()
+        code = html[html.index("function because("):html.index("// The answers live")] + html[html.index("function piece("):html.index("// --- end your review")]
+        patch = "@@ -1,9 +1,10 @@\n" + "".join(f" {n}\n" for n in range(1, 6)) + "-old\n+new\n+more\n" + "".join(f" {n}\n" for n in range(7, 11)) + "\\ No newline at end of file\n"
+        run = "const [p, r] = JSON.parse(process.argv[1]); console.log(JSON.stringify([piece(p, 9, 9), piece(p, 1, 1), piece(p, 50, 60), because(r)]))"
+        reasons = ["sensitive path: a/b.json (**/a/**)", "1890 changed lines, over the limit of 400", "criteria without an automated test: AC1, AC2", "mine"]
+        r = subprocess.run(["node", "-e", code + run, "--", json.dumps([patch, reasons])], capture_output=True, text=True, timeout=20)
+        self.assertEqual(r.stderr, "")
+        near, top, none, why = json.loads(r.stdout)
+        self.assertEqual(near.split("\n"), ["@@ -6 +6 @@", "-old", "+new", "+more", " 7", " 8", " 9", " 10"])
+        self.assertEqual((top.split("\n"), none), (["@@ -1 +1 @@", " 1", " 2", " 3", " 4"], ""))
+        self.assertEqual(why, ["1890 líneas cambiadas, sobre el límite de 400", "2 criterios sin test automático", "mine", "archivos delicados: a/b.json"])
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_activity_by_round(self):

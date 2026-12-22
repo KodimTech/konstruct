@@ -1,13 +1,13 @@
 ---
 name: run
 description: Takes one existing ticket or issue (ID or URL) to a reviewed pull request by orchestrating konstruct's subagents - intake, spec writer, builder, security review, code review and approver. Use when the user asks to run, build or resume a specific ticket with konstruct. Not for creating tickets or for ideas without one.
-argument-hint: <ticket ID, URL or markdown file>
+argument-hint: "<ticket ID, URL or markdown file> [what to fix, after your review]"
 allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/konstruct.py" *), Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/board.py" *)
 ---
 
 # konstruct run
 
-Ticket: $ARGUMENTS
+Ticket, and maybe what the user's own review asks for: $ARGUMENTS
 
 You are the coordinator. You dispatch one subagent per stage, record the result and decide the next step. **You never do a stage's work yourself**: no specs, code, reviews or PR from the main thread.
 
@@ -39,7 +39,7 @@ For each stage: `K stage <name> start`, dispatch, wait, check the artifact, then
 | `build` | `konstruct:builder` | `done` |
 | `verify` | `konstruct:spec-writer`, mode `verify` (a new agent) | `done --verdict approved\|changes` |
 | `security` and `review` | `konstruct:security-reviewer` and `konstruct:code-reviewer`, **both in one message**, in parallel | `done --verdict approved\|changes` for each |
-| `approve` | `konstruct:approver` | `done --classification safe\|human --pr <url> --reason @<file>`. This puts the tag on the board, its only place |
+| `approve` | `konstruct:approver` | `done --classification safe\|human --pr <url> --reason @<file>`. `--reason` only if it returned any. This puts the tag on the board, its only place |
 
 Give every subagent: the ticket reference, `<run>`, the worktree, the main checkout, the base commit, the absolute path of `konstruct.py`, and what its definition asks for. The reference files are in `${CLAUDE_PLUGIN_ROOT}/skills/run/references/`: `brief-template.md` for intake, `spec-format.md` for the spec writer, `pr-template.md` for the approver. Give all of them `code-map.md` too, with the `graph` path that `start` returned: it is how they find where to change the code. The script rebuilds that graph when `build` finishes. Pass facts and paths, not your opinion of the work.
 
@@ -69,6 +69,12 @@ The run is already `done` → its PR may have comments. Nobody is right because 
 7. Something to fix → `repair --pr-comments --to build|spec --reason @<file>` (`spec` if any approved one says `to: spec`, or the pull changed the spec's tests), then the whole line again. Builder and spec writer get the approved comments from `state.json` → `comments`: `fix`, `reason` and `decision`, which wins over both. The approver answers all of them.
    Nothing to fix → dispatch `konstruct:approver` in mode `answers` for the replies. No stage starts.
 
+## The user's own review
+
+Words after the ticket, on a run that is `done`: the user finished the review the board guides (`guide.json`) and says what to fix. They already decided, so there is no judge. Bring the worktree up to date as above, record what changes the ticket in `brief.md`, and `repair --pr-comments --to build|spec --reason @<file> --user-decision @<file>`, with their exact words in the second; `spec` when behaviour or tests change. Give those words to every agent, then the whole line. Something they ask is unclear → ask before `repair`.
+
+A delivered `human` run without `guide.json` → offer to prepare it: `konstruct:approver` in mode `guide`.
+
 ## When to stop and ask
 
 Only for these; otherwise continue to the PR without asking for confirmation:
@@ -82,4 +88,4 @@ Record it as `blocked`, ask with a recommendation, and after the answer append i
 
 ## Finish
 
-In `language.chat`, briefly: classification and its reasons, PR link and CI state, what the person should look at, repair rounds, problems found outside the change, anything the permissions skipped, and the board URL. Do not merge. `allow` only covers what leaves the machine: the local commit is always made, even when it is empty. The worktree stays until the PR is merged; then `clean --run <run>` removes it and keeps the history.
+In `language.chat`, briefly: classification, PR link and CI state, for `human` the titles of the steps in `guide.json` and that the board guides them one by one, repair rounds, problems found outside the change, anything the permissions skipped, and the board URL. Do not merge. `allow` only covers what leaves the machine: the local commit is always made, even when it is empty. The worktree stays until the PR is merged; then `clean --run <run>` removes it and keeps the history.
