@@ -660,6 +660,21 @@ const document = { createElement: t => new N(t) }
                 self.assertEqual(got, want)
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_activity_by_round(self):
+        html = (ROOT / "scripts/board.html").read_text()
+        code = "const STATUS = { pending: 1, running: 1, done: 1, changes: 1, blocked: 1 };" + html[html.index("const askers ="):html.index("// --- end activity")]
+        log = [(0, "intake", "created", ""), (0, "intake", "running", ""), (0, "intake", "branch", ""), (0, "intake", "blocked", "ask"), (0, "intake", "running", ""), (0, "intake", "done", ""),
+               (0, "verify", "running", ""), (0, "verify", "check:mutate", "1/3 FAILED"), (0, "verify", "check:mutate", "2/3 FAILED"), (0, "verify", "changes", ""),
+               (1, "build", "repair", "fix it"), (1, "security", "running", ""), (1, "review", "running", ""), (1, "security", "done", "")]
+        events = [{"round": r, "stage": s, "kind": k, "text": t, "at": n} for n, (r, s, k, t) in enumerate(log, 1)]
+        run = "console.log(JSON.stringify(rounds(JSON.parse(process.argv[1])).map(r => [r.n, r.at, r.end, r.rows.map(x => [x.stage, x.kind, x.text || '', x.started || 0, x.ended || 0, x.from ? x.from.map(p => p.stage).join() : x.check?.text || ''])])))"
+        r = subprocess.run(["node", "-e", code + run, "--", json.dumps(events)], capture_output=True, text=True, timeout=20)
+        self.assertEqual(r.stderr, "")
+        self.assertEqual(json.loads(r.stdout), [
+            [0, 1, 10, [["intake", "blocked", "ask", 2, 4, ""], ["intake", "done", "", 5, 6, ""], ["verify", "changes", "", 7, 10, "2/3 FAILED"]]],
+            [1, 11, 14, [["build", "repair", "fix it", 0, 0, "verify"], ["security", "done", "", 12, 14, ""], ["review", "running", "", 13, 0, ""]]]])
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_pull_request_page(self):
         html = (ROOT / "scripts/board.html").read_text()
         code = html[html.index("const plain ="):html.index("const REVIEW =")] + html[html.index("function diff("):html.index("function drawPull(")]
