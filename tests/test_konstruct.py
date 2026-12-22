@@ -660,6 +660,34 @@ const document = { createElement: t => new N(t) }
                 self.assertEqual(got, want)
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_page_draws_a_run_in_every_state(self):
+        html = (ROOT / "scripts/board.html").read_text()
+        code = html[html.index("const STAGES ="):html.index("// The artifact on screen is part")] + html[html.index("function keep("):html.index("function diff(")]
+        code += "\n" + next(line for line in html.splitlines() if line.startswith("const when ="))
+        dom = """
+class N { constructor(t) { this.t = t; this.childNodes = []; this.dataset = {} } get tagName() { return this.t.toUpperCase() }
+  setAttribute() {} addEventListener() {} append(...x) { this.childNodes.push(...x) } replaceChildren(...x) { this.childNodes = x }
+  querySelector() { return new N('summary') } get text() { return this.childNodes.map(n => n.text ?? n).join(' ') } }
+const page_ = { main: new N('main'), nav: new N('nav') }
+const document = { createElement: t => new N(t), getElementById: id => page_[id] }, localStorage = {}, location = { hash: '#run=r' }, read = () => {}
+"""
+        passes = lambda n, *kinds: [{"round": n, "stage": s, "kind": k, "text": t, "at": f"2026-01-01T00:{n}{i}:00Z"} for i, (s, k, t) in enumerate(kinds)]
+        first = passes(0, ("intake", "running", ""), ("intake", "done", ""), ("verify", "running", ""), ("verify", "check:mutate", "1/2 FAILED"), ("verify", "changes", ""))
+        again = passes(1, ("spec", "repair", "a test is missing"), ("spec", "running", ""), ("approve", "running", ""), ("approve", "done", ""))
+        stages = lambda s: {k: {"status": s} for k in ("intake", "spec", "build", "verify", "security", "review", "approve")}
+        cases = [{"run": "r", "repo": "/x", "repo_name": "x", "title": "Title", "ticket": "T-1", "created": "2026-01-01T00:00:00Z", "updated": "2026-01-01T00:00:00Z", "reasons": ["why"],
+                  "files": ["brief.md", "check-mutate.json", "odd.md"], "round": len(events) and events[-1]["round"], "events": events, "status": status, "stages": stages(stage), "pr": pr, "classification": kind}
+                 for events in ([], first, first + again) for status, stage, pr, kind in (("running", "running", None, None), ("blocked", "blocked", None, None),
+                                                                                          ("done", "done", "https://github.com/a/b/pull/1", "human"), ("abandoned", "pending", None, None))]
+        run = "\nconsole.log(JSON.stringify(JSON.parse(process.argv[1]).map(r => { runs = [r]; draw(); return page_.main.text })))"
+        r = subprocess.run(["node", "-e", dom + code + run, "--", json.dumps(cases)], capture_output=True, text=True, timeout=20)
+        self.assertEqual(r.stderr, "")
+        for case, shown in zip(cases, json.loads(r.stdout)):
+            with self.subTest(status=case["status"], events=len(case["events"])):
+                self.assertIn("Artefactos", shown)
+                self.assertEqual("Ver por qué" in shown, case["round"] == 1 and case["status"] in ("running", "blocked"))
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_activity_by_round(self):
         html = (ROOT / "scripts/board.html").read_text()
         code = "const STATUS = { pending: 1, running: 1, done: 1, changes: 1, blocked: 1 };" + html[html.index("const askers ="):html.index("// --- end activity")]

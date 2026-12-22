@@ -496,8 +496,8 @@ const sentBack = x => `${sender(x)} ${x.from.length > 1 || x.from[0]?.stage === 
 
 // The last way back, over the line, while the work it asked for is under way.
 function wayBack(r) {
-  const round = open(r) && rounds(r.events).at(-1), x = round?.rows.find(x => x.kind === 'repair')
-  if (!x?.from.length) return null
+  const round = open(r) && rounds(r.events).at(-1), x = round && round.rows.find(x => x.kind === 'repair')
+  if (!x || !x.from.length) return null
   const column = k => ({ review: 5, approve: 6 })[k] || Object.keys(STAGES).indexOf(k) + 1, check = x.from.map(p => p.check).find(Boolean), id = `${r.run}/${round.n}`
   return el('button', { class: 'back', style: `grid-column: ${column(x.stage)} / ${Math.max(...x.from.map(p => column(p.stage)))}`, 'data-key': 'back', onclick: () => {
     shown.opened.set(id, true).set(`${id}/${round.rows.indexOf(x)}`, true)
