@@ -874,7 +874,7 @@ class Board(Base):
         (self.tmp / "tools/gh").write_text(f"""#!/bin/sh
 echo "$@" | tr '\\n' ' ' >> {calls}; echo >> {calls}
 if [ -f {answers}/error ]; then cat {answers}/error >&2; exit 1; fi
-case "$*" in *pulls/7/files*) cat {answers}/files;; *p0:repository*) cat {answers}/counts;; *after=*) cat {answers}/page2;; *) cat {answers}/page1;; esac
+case "$*" in *pulls/7/files*) cat {answers}/files;; *p0:repository*) cat {answers}/counts;; *mutation*) echo '{{"data":{{"markPullRequestReadyForReview":{{}}}}}}';; *"{{id isDraft}}"*) cat {answers}/draft;; *after=*) cat {answers}/page2;; *) cat {answers}/page1;; esac
 """)
         (self.tmp / "tools/gh").chmod(0o755)
 
@@ -893,7 +893,7 @@ case "$*" in *pulls/7/files*) cat {answers}/files;; *p0:repository*) cat {answer
         (answers / "page1").write_text(page([1, 2], after="next"))
         (answers / "page2").write_text(page([3]))
         (answers / "files").write_text(json.dumps([[{"filename": "calc.py", "status": "modified", "additions": 1, "deletions": 0, "patch": "@@ -1 +1 @@\n+x"}], [{"filename": "logo.png", "status": "added", "additions": 0, "deletions": 0}]]))
-        (answers / "counts").write_text(json.dumps({"data": {"p0": {"pullRequest": {"state": "OPEN", "reviewThreads": {"nodes": [{"isResolved": True}, {"isResolved": False}]}}}}}))
+        (answers / "counts").write_text(json.dumps({"data": {"p0": {"pullRequest": {"state": "OPEN", "isDraft": True, "reviewThreads": {"nodes": [{"isResolved": True}, {"isResolved": False}]}}}}}))
 
         code = f"import sys, json; sys.path.insert(0, {str(ROOT / 'scripts')!r}); sys.dont_write_bytecode = True; import github; u = {url!r}; show = lambda x: print(json.dumps(x));"
 
@@ -921,23 +921,41 @@ case "$*" in *pulls/7/files*) cat {answers}/files;; *p0:repository*) cat {answer
         (self.tmp / "gh-away").rename(self.tmp / "tools/gh")
         (answers / "error").unlink()
         calls.write_text("")
-        self.assertEqual(ask("show(github.pending([u])); show(github.pending([u]))"), [{url: {"state": "OPEN", "open": 1}}] * 2)
+        self.assertEqual(ask("show(github.pending([u])); show(github.pending([u]))"), [{url: {"state": "OPEN", "draft": True, "open": 1}}] * 2)
         self.assertEqual(calls.read_text().count("graphql"), 1)
         # Through the board: only a run's own pull request can be read.
         port = "45919"
         self.addCleanup(subprocess.run, [sys.executable, str(BOARD), "stop", "--port", port], env=self.env, capture_output=True)
         subprocess.run([sys.executable, str(BOARD), "start", "--port", port], env=self.env, check=True, capture_output=True)
 
-        def get(path):
+        def get(path, method="GET", **headers):
             c = http.client.HTTPConnection("127.0.0.1", int(port), timeout=10)
-            c.request("GET", path)
+            c.request(method, path, headers=headers)
             r = c.getresponse()
             return r.status, json.loads(r.read())
 
         run = get("/api/runs")[1]["runs"][0]["run"]
         self.assertEqual(get(f"/api/pr?run={run}")[1]["name"], "acme/shop#7")
-        self.assertEqual(get("/api/pending")[1], {run: {"state": "OPEN", "open": 1}})
+        self.assertEqual(get("/api/pending")[1], {run: {"state": "OPEN", "draft": True, "open": 1}})
         self.assertEqual(get("/api/pr?run=" + url)[0], 404)
+        # Approving takes it out of draft, once, and only when the board's own page asks.
+        draft = lambda is_draft: (answers / "draft").write_text(json.dumps({"data": {"repository": {"pullRequest": {"id": "PR_7", "isDraft": is_draft}}}}))
+        draft(True)
+        calls.write_text("")
+        ours, press = {"Origin": f"http://127.0.0.1:{port}"}, f"/api/ready?run={run}"
+        for headers in ({}, {"Origin": "https://evil.example"}, {"Origin": "http://127.0.0.1:3000"}, {"Origin": f"http://evil.example:{port}", "Host": f"evil.example:{port}"}):
+            self.assertEqual(get(press, "POST", **headers)[0], 403)
+        self.assertEqual(get("/api/ready?run=" + url, "POST", **ours)[0], 404)
+        self.assertEqual(get(press)[0], 404)  # a link cannot do it
+        self.assertEqual(calls.read_text(), "")
+        self.assertEqual(get(press, "POST", **ours), (200, {"error": None}))
+        self.assertIn("id=PR_7", calls.read_text())
+        self.assertEqual(get("/api/pending")[1], {run: {"state": "OPEN", "draft": False, "open": 1}})
+        draft(False)
+        self.assertEqual(get(press, "POST", **ours), (200, {"error": None}))
+        self.assertEqual(calls.read_text().count("mutation"), 1)
+        (answers / "error").write_text("gh auth login")
+        self.assertEqual(get(press, "POST", **ours)[1]["error"], "auth")
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_markdown_reader(self):
@@ -1034,11 +1052,15 @@ console.log(JSON.stringify([...lists, told([api, web]), el('div', {}, ...report(
 
         # Every answer given: the page says what is next, and a merged pull request asks for nothing.
         run = """
-const r = JSON.parse(process.argv[1]), told = (fix, state) => { localStorage['review:r:abc'] = JSON.stringify([{ label: 'Yes', fix }, { label: 'Works', fix: false }]); pulls = { r: { state, open: 0 } }; runs = [r]; draw(); return page_.main.text }
-console.log(JSON.stringify([told(true, 'OPEN'), told(false, 'OPEN'), told(true, 'MERGED')]))"""
+const r = JSON.parse(process.argv[1]), told = (fix, state, draft) => { localStorage['review:r:abc'] = JSON.stringify([{ label: 'Yes', fix }, { label: 'Works', fix: false }]); pulls = { r: { state, draft, open: 0 } }; runs = [r]; draw(); return page_.main.text }
+console.log(JSON.stringify([told(true, 'OPEN'), told(false, 'OPEN'), told(true, 'MERGED'), told(false, 'OPEN', true), told(true, 'OPEN', true)]))"""
         r = subprocess.run(["node", "-e", dom + code + run, "--", json.dumps(cases[-2])], capture_output=True, text=True, timeout=20)
         self.assertEqual(r.stderr, "")
-        fix, clean, merged = json.loads(r.stdout)
+        fix, clean, merged, draft, draft_fix = json.loads(r.stdout)
+        self.assertIn("Aprobar", draft)
+        self.assertNotIn("Abrir el PR en GitHub", draft)
+        self.assertIn("Abrir el PR en GitHub", clean)
+        self.assertNotIn("Aprobar", fix + clean + merged + draft_fix)
         for text in ("Falta pedir 1 corrección", "Ver y copiar el pedido", "Se corrige antes de unir (1)", "Sin cambios (1)", "Tu respuesta: Yes"):
             self.assertIn(text, fix)
         self.assertIn("No pediste cambios", clean)

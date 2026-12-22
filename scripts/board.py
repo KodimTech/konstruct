@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""konstruct board: read-only local web page over every run in ~/.konstruct.
+"""konstruct board: local web page over every run in ~/.konstruct. It only writes to take a pull request out of draft.
 
 board.py start | always | stop | serve   [--port N]
 
@@ -66,6 +66,10 @@ def runs():
     return sorted(out, key=lambda s: s["updated"], reverse=True)
 
 
+def pr_of(run):
+    return next((s["pr"] for s in runs() if s["run"] == run and s.get("pr")), None)
+
+
 def read_file(run, name):
     """Only a listed file of an existing run: anything else is None."""
     root = runs_dir()
@@ -94,9 +98,20 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def local(self):
+        """Another website resolving its own name to 127.0.0.1 must not reach the runs."""
+        return (self.headers.get("Host") or "").rsplit(":", 1)[0] in ("localhost", "127.0.0.1")
+
+    def do_POST(self):
+        # Any website can send a POST here: only the board's own page may write.
+        if not self.local() or self.headers.get("Origin") != f"http://{self.headers['Host']}":
+            return self.reply(403, b"{}")
+        url = urlparse(self.path)
+        found = pr_of(parse_qs(url.query).get("run", [""])[0]) if url.path == "/api/ready" else None
+        self.reply(200, json.dumps(github.ready(found)).encode()) if found else self.reply(404, b"{}")
+
     def do_GET(self):
-        # Another website resolving its own name to 127.0.0.1 must not read the runs.
-        if (self.headers.get("Host") or "").rsplit(":", 1)[0] not in ("localhost", "127.0.0.1"):
+        if not self.local():
             return self.reply(403, b"{}")
         url = urlparse(self.path)
         if url.path == "/":
@@ -106,8 +121,7 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/runs":
             return self.reply(200, json.dumps(board()).encode())
         if url.path == "/api/pr":
-            run = parse_qs(url.query).get("run", [""])[0]
-            found = next((s["pr"] for s in runs() if s["run"] == run and s.get("pr")), None)
+            found = pr_of(parse_qs(url.query).get("run", [""])[0])
             return self.reply(200, json.dumps(github.pull(found)).encode()) if found else self.reply(404, b"{}")
         if url.path == "/api/pending":
             prs = {s["run"]: s["pr"] for s in runs() if s.get("pr")}

@@ -629,6 +629,27 @@ function because(reasons) {
 const answersKey = r => `review:${r.run}:${r.guide_tree}`
 const answersOf = r => { try { return JSON.parse(localStorage[answersKey(r)]) } catch { return {} } }
 
+const isDraft = r => pulls[r.run]?.state === 'OPEN' && pulls[r.run].draft
+// The last step: a draft is approved from here, the only thing the board writes. The rest is done in GitHub.
+function finish(r) {
+  if (!isDraft(r)) return r.pr && link(r.pr, 'Abrir el PR en GitHub', 'act')
+  const note = el('p', { role: 'status' }), button = el('button', { class: 'act', 'data-key': 'ready', onclick: async () => {
+    button.disabled = true
+    button.textContent = 'Aprobando…'
+    note.textContent = ''
+    let got
+    try { const x = await fetch(`/api/ready?run=${encodeURIComponent(r.run)}`, { method: 'POST' }); got = x.ok ? await x.json() : { error: 'other' } } catch { got = { error: 'network' } }
+    if (got.error) {
+      button.disabled = false
+      button.textContent = 'Aprobar'
+      return note.textContent = `No se pudo aprobar. ${TROUBLE[got.error] || TROUBLE.other} ${got.detail || ''}`
+    }
+    pulls = { ...pulls, [r.run]: { ...pulls[r.run], draft: false } }
+    draw()
+  } }, 'Aprobar')
+  return el('div', {}, button, note)
+}
+
 // What the person has to do now: one line, and one sentence that says how.
 function standing(r, guide, answers) {
   const all = guide.length, left = guide.filter((_, i) => !answers[i]?.label).length, fixes = guide.filter((_, i) => answers[i]?.fix).length
@@ -636,7 +657,8 @@ function standing(r, guide, answers) {
     : left === all ? [`Falta tu revisión: ${all} ${all === 1 ? 'paso' : 'pasos'}`, 'Los agentes terminaron el cambio y ya lo revisaron. Aquí queda solo lo que no pudieron comprobar o no les toca decidir. Al terminar sabrás si se puede unir o qué pedirles que corrijan.']
     : left ? [`Te ${left === 1 ? 'falta' : 'faltan'} ${left} de ${all}`, 'Tus respuestas están guardadas en este navegador.']
     : fixes ? [`Terminaste. Falta pedir ${fixes === 1 ? '1 corrección' : `${fixes} correcciones`}`, 'Pega el pedido en Claude Code, en el repositorio. Los agentes lo corrigen y actualizan el PR.']
-    : ['Terminaste. No pediste cambios', waiting(r) ? `Antes de unir el PR, míralo: tiene ${waiting(r)}.` : 'Ya puedes aprobar el PR y unirlo en GitHub.']
+    : ['Terminaste. No pediste cambios', isDraft(r) ? `${waiting(r) ? `El PR tiene ${waiting(r)}. ` : ''}Al aprobar, deja de ser borrador y queda listo para revisión en GitHub.`
+      : waiting(r) ? `Antes de unir el PR, míralo: tiene ${waiting(r)}.` : 'Ya puedes unir el PR en GitHub.']
   return { left, fixes, title, about, merged: pulls[r.run]?.state === 'MERGED' }
 }
 // The steps by what comes out of them, each answer under its question.
@@ -653,7 +675,7 @@ function ruling(r) {
   const guide = r.classification === 'human' && r.guide || [], answers = answersOf(r), reasons = because(r.reasons)
   if (!guide.length) return el('div', { class: `verdict ${tone(r)}` }, tag(r), reasons.length ? el('ul', {}, ...reasons.map(x => el('li', {}, x))) : null)
   const step = i => go({ run: r.run, file: 'guide.json', step: i }), { left, fixes, title, about, merged } = standing(r, guide, answers)
-  const act = merged || (!left && !fixes) ? r.pr && link(r.pr, 'Abrir el PR en GitHub', 'act')
+  const act = merged || (!left && !fixes) ? finish(r)
     : el('button', { class: 'act', 'data-key': 'review', 'aria-haspopup': 'dialog', onclick: () => step(left ? guide.findIndex((_, i) => !answers[i]?.label) : guide.length) }, left === guide.length ? 'Empezar la revisión' : left ? 'Continuar' : 'Ver y copiar el pedido')
   return el('div', { class: 'verdict' },
     el('div', { class: 'ask' }, el('div', {}, el('h2', {}, title), el('p', {}, about)), act),
@@ -698,6 +720,7 @@ function drawGuide(r, guide, now) {
   index()
   const nav = next => el('div', { class: 'nav' }, at ? el('button', { onclick: () => step(at - 1) }, 'Anterior') : null, next)
   now.step = at
+  now.pull = JSON.stringify(pulls[r.run])
   if (!x) doc.replaceChildren(...result(r, guide, answers, step), nav())
   else {
     const places = (x.where || []).map(w => code(r, w)), options = x.options || OPTIONS[x.kind], note = el('textarea', { id: 'note', rows: 3, oninput: e => save({ note: e.target.value }) })
@@ -723,7 +746,7 @@ function result(r, guide, answers, step) {
   const copy = el('button', { class: 'act', onclick: async () => { try { await navigator.clipboard.writeText(text); copy.textContent = 'Copiado' } catch { copy.textContent = 'Selecciona el texto y cópialo' } } }, 'Copiar el pedido')
   return [el('h1', {}, title), el('p', {}, about),
     ...(fixes && !merged ? [left ? el('p', {}, 'Si no quieres terminar ahora, puedes pedir ya lo que respondiste: pégalo en Claude Code, en el repositorio.') : '', el('pre', {}, text), copy]
-      : r.pr && (merged || !left) ? [link(r.pr, 'Abrir el PR en GitHub', 'act')] : []),
+      : r.pr && (merged || !left) ? [finish(r)] : []),
     ...checklist(guide, answers, step)]
 }
 
@@ -821,7 +844,8 @@ async function read(r, file) {
     if (x.ok) text = await x.text()
   } catch {}
   if (reading === now && file === 'guide.json' && text !== null) {
-    if (text !== now.text || Math.min(+here().step || 0, now.guide.length) !== now.step) { now.text = text; now.guide = JSON.parse(text); drawGuide(r, now.guide, now) }
+    // The result also depends on the pull request, which may arrive later.
+    if (text !== now.text || Math.min(+here().step || 0, now.guide.length) !== now.step || (now.step === now.guide.length && now.pull !== JSON.stringify(pulls[r.run]))) { now.text = text; now.guide = JSON.parse(text); drawGuide(r, now.guide, now) }
     return
   }
   if (reading !== now || text === now.text) return  // closed or replaced meanwhile, or nothing new: keep the scroll

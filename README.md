@@ -49,7 +49,8 @@ Ponytail se instala como dependencia. Para probar sin instalar: `claude --plugin
 - **Se detiene solo** si falta una regla de negocio, hay una dependencia sin cumplir o las correcciones no convergen.
 - **El board** reúne todos los repos por cliente, proyecto y repositorio, con lo que está en curso y el historial completo. En cada tarea ves sus artefactos por etapa, con su resultado, y la actividad por corrección: si pide revisión humana, te guía paso a paso (decidir, probar o leer) con el código delante y te da el texto para pedir las correcciones; cuando una etapa devuelve el trabajo, el recorrido muestra quién, adónde y por qué. Esa organización se guarda en `~/.konstruct/projects.json`, nunca en el repo.
 - **Siempre encendido** (macOS): `/konstruct:board always` lo instala como servicio de inicio de sesión. Usa una copia en `~/.konstruct/board/`, que se actualiza sola con el plugin.
-- **Es** de solo lectura y escucha solo en tu máquina, en `http://localhost:4517` (`KONSTRUCT_PORT` lo cambia).
+- **Aprobar desde el board:** si terminas tu revisión sin pedir cambios y el PR está en borrador, el botón "Aprobar" lo pasa a listo para revisión con tu sesión de `gh`. No deja una aprobación en GitHub ni hace merge, y es lo único que el board escribe.
+- **Escucha** solo en tu máquina, en `http://localhost:4517` (`KONSTRUCT_PORT` lo cambia).
 - El estado y los artefactos viven en `~/.konstruct/runs/`, fuera del repo. Fuera del modo sin confirmaciones, agrega esa carpeta y la de worktrees a `permissions.additionalDirectories`.
 
 ## Configuración

@@ -1,4 +1,4 @@
-"""Reads pull requests for the board through the user's own `gh`. Never writes to GitHub."""
+"""Reads pull requests for the board through the user's own `gh`. Its only write is `ready`."""
 import json
 import os
 import re
@@ -137,7 +137,7 @@ def pull(url, fresh_for=10):
 
 
 def pending(urls, fresh_for=60):
-    """{url: {state, open}} with the unresolved threads of each pull request, in one request per 40."""
+    """{url: {state, draft, open}} with the unresolved threads of each pull request, in one request per 40."""
     with count_lock:
         if time.monotonic() - counts["at"] < fresh_for and all(u in counts["data"] for u in urls):
             return counts["data"]
@@ -150,7 +150,7 @@ def pending(urls, fresh_for=60):
             for i in range(0, len(prs), 40):
                 some = prs[i:i + 40]
                 heads = ",".join(f"$o{n}:String!,$r{n}:String!,$n{n}:Int!" for n in range(len(some)))
-                body = " ".join(f"p{n}:repository(owner:$o{n},name:$r{n}){{pullRequest(number:$n{n}){{state reviewThreads(first:100){{nodes{{isResolved}}}}}}}}"
+                body = " ".join(f"p{n}:repository(owner:$o{n},name:$r{n}){{pullRequest(number:$n{n}){{state isDraft reviewThreads(first:100){{nodes{{isResolved}}}}}}}}"
                                 for n in range(len(some)))
                 args = [x for n, (_, o, r, k) in enumerate(some) for x in ("-f", f"o{n}={o}", "-f", f"r{n}={r}", "-F", f"n{n}={k}")]
                 try:
@@ -159,8 +159,28 @@ def pending(urls, fresh_for=60):
                     continue  # the numbers are an extra: keep the last ones
                 for n, (u, *_) in enumerate(some):
                     if pr := (got.get(f"p{n}") or {}).get("pullRequest"):
-                        data[u] = {"state": pr["state"], "open": sum(not t["isResolved"] for t in pr["reviewThreads"]["nodes"])}
+                        data[u] = {"state": pr["state"], "draft": pr["isDraft"], "open": sum(not t["isResolved"] for t in pr["reviewThreads"]["nodes"])}
                         if pr["state"] != "OPEN":
                             closed[u] = data[u]
         counts.update(at=time.monotonic(), data=data)
         return data
+
+
+def ready(url):
+    """Takes the pull request out of draft. One that is not a draft stays as it is."""
+    if not (m := URL.fullmatch(url or "")):
+        return {"error": "access", "detail": "not a pull request URL"}
+    host, owner, repo, number = m.groups()
+    try:
+        got = gh(host, "graphql", "-f", f"owner={owner}", "-f", f"repo={repo}", "-F", f"number={number}",
+                 "-f", "query=query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){id isDraft}}}")
+        pr = got["data"]["repository"]["pullRequest"]
+        if pr["isDraft"]:
+            gh(host, "graphql", "-f", f"id={pr['id']}", "-f", "query=mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{isDraft}}}")
+    except Unavailable as e:
+        return {"error": e.kind, "detail": e.detail}
+    cache.pop(url, None)
+    with count_lock:
+        if old := counts["data"].get(url):
+            counts["data"] = {**counts["data"], url: {**old, "draft": False}}
+    return {"error": None}
