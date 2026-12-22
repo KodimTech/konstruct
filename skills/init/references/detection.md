@@ -30,7 +30,7 @@ Run each candidate from the root. `test_one` keeps `{path}` as placeholder and i
 
 ## Importing `.shipit/`
 
-`.shipit/config.json` exists → read it as recorded answers, tell the user what was reused, and ask only what is missing. Never edit or delete `.shipit/`.
+`.shipit/config.json` exists → read it as recorded answers, tell the user what was reused, and ask only what is missing, plus every permission. Never edit or delete `.shipit/`.
 
 | Shipit | konstruct |
 | --- | --- |
@@ -40,8 +40,8 @@ Run each candidate from the root. `test_one` keeps `{path}` as placeholder and i
 | `language.pr`, `language.code` | same; `commit` starts as `en` |
 | `commands.*` | same keys, verified again |
 | `tracker.adapter`, `workspace`, `create.project` | `tracker.adapter`, `workspace`, `project` |
-| `handoff.allow`: `push`, `tracker_status`, `tracker_comment` | same |
-| `handoff.allow`: `pr_body` or `pr_ready` | `pr`; propose `pr_label` |
+| `handoff.allow`: `push`, `pr_ready`, `thread_replies`, `tracker_status`, `tracker_comment`, `issue_create` | same names in `allow`, as preselection only: the user still answers each one |
+| `handoff.allow`: `pr_body` | `pr`, same condition |
 | `worktree.setup`, `worktree.link` | `worktree.setup`, `worktree.copy` |
 | `stack.md`, `conventions.md`, `rules/**` | source for the three documents; check that each exemplar still exists |
 | `product/**`, `design-system.md` | not imported |

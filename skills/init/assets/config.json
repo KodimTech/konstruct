@@ -6,7 +6,10 @@
     "commit_convention": "unknown"
   },
   "language": { "chat": "es", "artifacts": "es", "pr": "es", "commit": "en", "code": "en", "tracker": "es" },
-  "allow": ["push", "pr", "pr_label", "tracker_status"],
+  "allow": {
+    "push": null, "pr": null, "pr_ready": null, "pr_label": null, "thread_replies": null,
+    "tracker_status": null, "tracker_comment": null, "issue_create": null
+  },
   "rules": { "new_dependencies": "ask", "migrations": "ask" },
   "commands": { "test_all": null, "test_one": null, "lint": null, "typecheck": null, "security": null, "build": null, "gate": [] },
   "tracker": { "adapter": "none", "workspace": null, "project": null, "in_progress_state": null, "review_state": null },

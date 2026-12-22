@@ -28,7 +28,7 @@ class Base(unittest.TestCase):
         self.git("init", "-q", "-b", "main")
         self.config = json.loads((ROOT / "skills/init/assets/config.json").read_text())
         self.config["repo"]["remote"] = None
-        self.config["allow"] = []
+        self.config["allow"] = dict.fromkeys(self.config["allow"], False)
         self.config["limits"].update(command_timeout=20, repair_rounds=1)
         self.config["worktree"]["copy"] = [".env*", "calc.py"]
         self.save_config()
@@ -153,7 +153,7 @@ class Flow(Base):
         self.git("push", "-q", "origin", "main", cwd=other)
         self.git("remote", "add", "origin", str(bare))
         self.config["repo"]["remote"] = "origin"
-        self.config["allow"] = ["push", "pr"]
+        self.config["allow"].update(push=True, pr=True)
         self.save_config()
         self.to_approve()
         self.assertEqual(self.k("show")["base_sha"], self.git("rev-parse", "HEAD", cwd=other))
@@ -182,14 +182,23 @@ class Flow(Base):
         self.k("branch", "--name", "feat/$(boom)", refused="only letters")
 
     def test_push_needs_a_remote_and_paths_are_required(self):
-        self.config["allow"] = ["push"]
+        self.config["allow"]["push"] = True
         self.config["human_review"] = {"max_lines": 400, "path": []}
         self.save_config()
         out = self.k("config", refused="`push` needs `repo.remote`")["refused"]
         self.assertIn("human_review.paths", out)
 
+    def test_every_permission_needs_an_answer(self):
+        self.config["allow"]["thread_replies"] = None  # as in the template: never asked
+        del self.config["allow"]["issue_create"]
+        self.save_config()
+        self.k("config", refused="thread_replies, issue_create must be true or false")
+        self.config["allow"] = ["push"]
+        self.save_config()
+        self.k("config", refused="must be true or false")
+
     def test_bad_config(self):
-        self.config.update(allow=["pr", "merge"])
+        self.config["allow"].update(pr=True, merge=True)
         self.config["commands"]["gate"] = ["lint"]
         self.save_config()
         out = self.k("config", refused="unknown ['merge']")["refused"]
@@ -337,6 +346,18 @@ class Review(Base):
         self.assertEqual(self.k("show")["stages"]["verify"]["status"], "pending")
         self.k("repair", "--to", "build", "--reason", self.text("again"), refused="ask the user")
         self.k("repair", "--to", "spec", "--reason", self.text("again"), "--user-decision", self.text("one more"))
+
+    def test_pr_comments_reopen_a_delivered_run(self):
+        self.to_approve()
+        self.k("repair", "--to", "build", "--pr-comments", "--reason", self.text("x"), refused="not delivered yet")
+        self.commit()
+        self.k("stage", "approve", "done", "--classification", "safe")
+        self.k("repair", "--to", "build", "--reason", self.text("x"), refused="already delivered")
+        self.k("repair", "--to", "build", "--pr-comments", "--reason", self.text("rename it"))
+        s = self.k("show")
+        self.assertEqual((s["status"], s["classification"], s["stages"]["build"]["status"]), ("running", None, "pending"))
+        self.k("repair", "--to", "build", "--reason", self.text("own round"))  # the limit of 1 counts from here
+        self.k("repair", "--to", "build", "--reason", self.text("another"), refused="ask the user")
 
     def test_reopening_a_review_needs_the_user(self):
         self.to_verify()

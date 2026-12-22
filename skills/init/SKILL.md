@@ -25,7 +25,7 @@ The user asked for: $ARGUMENTS
 4. **Interview**, following `references/interview.md`.
 5. **Write.** The config from `assets/config.json` with all its keys; the documents short, one fact or rule per line with its `path:line`. A convention needs at least two files that follow it. Files disagree → write down both and which one is newer, or ask.
 6. **Check.** `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/konstruct.py" config --repo .` must return `ok`. Every path you cited exists. `unknown[]` matches what you could not determine.
-7. **Report**, in `language.chat`: what was detected and imported, commands with their exit code, what is allowed, when human review is forced and, prominently, everything in `unknown[]`. Recommend committing `.konstruct/` so the team shares it; do not commit it yourself. Next: `/konstruct:run <ticket>`.
+7. **Report**, in `language.chat`: what was detected and imported, commands with their exit code, every permission with its yes or no, when human review is forced and, prominently, everything in `unknown[]`. Recommend committing `.konstruct/` so the team shares it; do not commit it yourself. Next: `/konstruct:run <ticket>`.
 
 ## Limits
 

@@ -1,17 +1,26 @@
 # Interview
 
-Ask after detecting, so every question shows what was found and recommends an answer. Use AskUserQuestion, up to four questions at a time, in the user's language. One line per option on what changes in practice. Never ask what the repo or a previous answer already settles.
+Ask after detecting, so every question shows what was found and recommends an answer. Use AskUserQuestion, up to four questions at a time, in the user's language. One line per option on what changes in practice. Never ask what the repo or a previous answer already settles. Merging is never offered: konstruct does not merge.
 
 ## Round 1: what is allowed
 
-1. **External actions** (multiple choice, `allow`): push the branch · create the PR · label the PR · move the ticket · comment on the ticket. Each depends on the previous one where it applies: `pr` needs `push`, `pr_label` needs `pr`. No remote → none of the first three can be chosen. Merging is not an option: konstruct never merges.
-2. **New dependencies** (`rules.new_dependencies`): ask (recommended) · allowed when nothing else covers it · never.
-3. **Database migrations** (`rules.migrations`), only when the repo has them: ask (recommended) · allowed · never.
+Every permission in `allow` gets an explicit `true` or `false` from the user: what they do not choose is `false`. An imported `.shipit/` only preselects the recommendation, because Shipit writes its defaults without asking. On an update, ask only for the ones still `null` or missing.
+
+1. **Delivery** (one choice; sets `push`, `pr`, `pr_ready`): PR ready for review (recommended) · draft PR · only push the branch · nothing leaves the machine, only a local commit. No git remote → do not ask, all three are `false`, and say so.
+2. **On the PR** (multiple choice), when there will be one:
+   - `pr_label`: label it safe to merge or needing human review.
+   - `thread_replies`: when you run a delivered ticket again to address its PR comments, answer each thread with what was done. Without it, the answers are left in `pr.md` for you to post.
+3. **In the tracker** (multiple choice), when there is one; otherwise all `false`:
+   - `tracker_status`: move the ticket to in progress and to review.
+   - `tracker_comment`: comment the PR link and its classification.
+   - `issue_create`: create tickets for problems the reviews find outside the change. Without it they are only reported.
 4. **Gate commands** (multiple choice, `commands.gate`): which of the verified commands must pass before review. Say how long each took. Recommend lint, types and the full suite if it takes under ten minutes; otherwise leave the suite to CI.
 
-## Round 2: language per action
+## Round 2: rules and language
 
-One question for the usual case: "everything in <detected or user's language>, with code and commits in English" (recommended), everything in English, or choose one by one. One by one → chat, artifacts (brief, spec, reports), PR, commits, code comments, tracker comments. Store tags (`es`, `en`, `pt-BR`). Identifiers always follow the repo.
+1. **New dependencies** (`rules.new_dependencies`): ask (recommended) · allowed when nothing else covers it · never.
+2. **Database migrations** (`rules.migrations`), only when the repo has them: ask (recommended) · allowed · never.
+3. **Language per action.** One question for the usual case: "everything in <detected or user's language>, with code and commits in English" (recommended), everything in English, or choose one by one. One by one → chat, artifacts (brief, spec, reports), PR, commits, code comments, tracker comments. Store tags (`es`, `en`, `pt-BR`). Identifiers always follow the repo.
 
 ## Round 3: when a person must review
 

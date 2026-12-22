@@ -40,6 +40,7 @@ Ponytail se instala como dependencia. Para probar sin instalar: `claude --plugin
 ```
 
 - **Un ticket por run**, cada uno en su worktree. Para varios, abre una sesión por ticket: el board los muestra todos.
+- **Para atender los comentarios de un PR ya entregado**, repite `/konstruct:run` con el mismo ticket.
 - **Se detiene solo** si falta una regla de negocio, hay una dependencia sin cumplir o las correcciones no convergen.
 - **El board** es de solo lectura y escucha solo en tu máquina, en `http://localhost:4517` (`KONSTRUCT_PORT` lo cambia).
 - El estado y los artefactos viven en `~/.konstruct/runs/`, fuera del repo. Fuera del modo sin confirmaciones, agrega esa carpeta y la de worktrees a `permissions.additionalDirectories`.
@@ -50,13 +51,26 @@ Ponytail se instala como dependencia. Para probar sin instalar: `claude --plugin
 
 | Clave | Decide |
 | --- | --- |
-| `allow` | Efectos externos: `push`, `pr`, `pr_label`, `tracker_status`, `tracker_comment` |
+| `allow` | Permisos externos, cada uno con sí o no (ver abajo) |
 | `language` | Idioma de chat, artefactos, PR, commits, comentarios de código y tracker |
 | `rules` | Dependencias nuevas y migraciones: `ask`, `allowed` o `never` |
 | `commands.gate` | Comandos que deben pasar antes de revisar |
 | `human_review` | Rutas sensibles y tamaño máximo que obligan a revisión humana |
 | `limits` | Rondas de corrección y tiempo máximo por comando |
 | `worktree` | Carpeta, preparación y archivos ignorados que se copian |
+
+Permisos de `allow`. `init` los pregunta todos y un run no empieza si falta alguna respuesta:
+
+| Permiso | Autoriza |
+| --- | --- |
+| `push` | Subir la rama. Sin él, la entrega es un commit local |
+| `pr` | Crear y actualizar el PR |
+| `pr_ready` | Crearlo listo para revisar; sin él, queda en borrador |
+| `pr_label` | Etiquetarlo como seguro para merge o revisión humana |
+| `thread_replies` | Responder los comentarios del PR después de atenderlos |
+| `tracker_status` | Mover el ticket a en curso y a revisión |
+| `tracker_comment` | Comentar en el ticket el PR y su clasificación |
+| `issue_create` | Crear tickets para problemas encontrados fuera del cambio |
 
 Si el repo ya tiene `.shipit/`, `init` importa sus respuestas sin modificarlo. Cada run usa una copia de la configuración: no puede relajar sus propias reglas.
 

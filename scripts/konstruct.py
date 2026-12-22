@@ -32,7 +32,10 @@ STAGES = {  # stage: (stages that must be done first, artifact it must write)
     "review": (["verify"], "review.md"),
     "approve": (["security", "review"], "pr.md"),
 }
-ALLOW = {"push", "pr", "pr_label", "tracker_status", "tracker_comment"}
+ALLOW = {  # permission: the one it depends on
+    "push": None, "pr": "push", "pr_ready": "pr", "pr_label": "pr", "thread_replies": "pr",
+    "tracker_status": None, "tracker_comment": None, "issue_create": None,
+}
 LANGUAGES = {"chat", "artifacts", "pr", "commit", "code", "tracker"}
 
 
@@ -114,14 +117,14 @@ def load_config(repo):
         if key not in c:
             bad.append(f"missing key `{key}`")
     if not bad:
-        if unknown := set(c["allow"]) - ALLOW:
-            bad.append(f"allow: unknown {sorted(unknown)}; valid: {sorted(ALLOW)}")
-        if "push" in c["allow"] and not c["repo"].get("remote"):
+        allow = c["allow"] if isinstance(c["allow"], dict) else {}
+        if unanswered := [p for p in ALLOW if not isinstance(allow.get(p), bool)]:
+            bad.append(f"allow: {', '.join(unanswered)} must be true or false; run /konstruct:init to answer")
+        if unknown := sorted(set(allow) - set(ALLOW)):
+            bad.append(f"allow: unknown {unknown}; valid: {list(ALLOW)}")
+        bad += [f"allow: `{p}` needs `{need}`" for p, need in ALLOW.items() if need and allow.get(p) and not allow.get(need)]
+        if allow.get("push") and not c["repo"].get("remote"):
             bad.append("allow: `push` needs `repo.remote`")
-        if "pr" in c["allow"] and "push" not in c["allow"]:
-            bad.append("allow: `pr` needs `push`")
-        if "pr_label" in c["allow"] and "pr" not in c["allow"]:
-            bad.append("allow: `pr_label` needs `pr`")
         if missing := LANGUAGES - set(c["language"]):
             bad.append(f"language: missing {sorted(missing)}")
         for name in c["commands"].get("gate", []):
@@ -222,7 +225,7 @@ def cmd_start(a):
         "ticket": a.ticket, "url": a.url, "title": a.ticket, "repo": str(repo), "repo_name": repo.name,
         "worktree": str(wt), "branch": None, "base": branch, "base_sha": base_sha,
         # Snapshot: a run cannot loosen its own gates by editing the config.
-        "config": config, "round": 0, "status": "running", "created": now(), "updated": now(),
+        "config": config, "round": 0, "reopened": 0, "status": "running", "created": now(), "updated": now(),
         "stages": {n: {"status": "pending"} for n in STAGES}, "events": [],
         "locked": {}, "spec": None, "tree": None, "accepted": [], "pr": None, "classification": None, "reasons": [],
     }
@@ -504,7 +507,7 @@ def finish(a, run, s, stage):
             raise Refused("--classification safe|human is required")
         if git(wt, "rev-parse", "HEAD^{tree}") != s["tree"] or tree(wt) != s["tree"]:
             raise Refused("the commit is not exactly what was reviewed")
-        if "pr" in s["config"]["allow"] and not (a.pr or "").startswith("https://"):
+        if s["config"]["allow"]["pr"] and not (a.pr or "").startswith("https://"):
             raise Refused("--pr <url> is required")
         forced = risk(run, s)
         if a.classification == "safe" and forced:
@@ -543,13 +546,18 @@ def cmd_stage(a):
 def cmd_repair(a):
     with no_check_running(a.run), state_of(a.run) as s:
         limit = s["config"]["limits"]["repair_rounds"]
-        if s["stages"]["approve"]["status"] == "done":
-            raise Refused("the run is already delivered")
+        delivered = s["stages"]["approve"]["status"] == "done"
+        if delivered != a.pr_comments:
+            raise Refused("the run is already delivered; --pr-comments reopens it" if delivered else "the run is not delivered yet")
+        if not Path(s["worktree"]).is_dir():
+            raise Refused(f"worktree {s['worktree']} is gone")
         if any(x["status"] == "running" for x in s["stages"].values()):
             raise Refused("a stage is still running; finish it first")
-        if s["round"] >= limit and not a.user_decision:
+        if not delivered and s["round"] - s["reopened"] >= limit and not a.user_decision:
             raise Refused(f"{limit} repair rounds used; ask the user, then pass --user-decision")
         s["round"] += 1
+        if delivered:  # people asked for this: the agents' repair budget starts again
+            s.update(reopened=s["round"], classification=None, reasons=[])
         names = list(STAGES)
         for n in names[names.index(a.to):]:
             s["stages"][n] = {"status": "pending"}
@@ -634,6 +642,7 @@ def main():
     c.add_argument("--to", choices=["spec", "build"], required=True)
     c.add_argument("--reason", type=text, required=True, help="@file")
     c.add_argument("--user-decision", type=text, help="@file")
+    c.add_argument("--pr-comments", action="store_true", help="reopen a delivered run to address its PR comments")
     add("risk", cmd_risk)
     add("show", cmd_show)
     add("clean", cmd_clean)
