@@ -1,0 +1,15 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "konstruct",
+  "description": "From ticket to reviewed pull request, code only.",
+  "owner": { "name": "Kodim Tech", "url": "https://github.com/KodimTech" },
+  "allowCrossMarketplaceDependenciesOn": ["ponytail"],
+  "plugins": [
+    {
+      "name": "konstruct",
+      "description": "Subagent line that takes one ticket to a reviewed, classified pull request, with a local board.",
+      "source": "./",
+      "category": "development"
+    }
+  ]
+}

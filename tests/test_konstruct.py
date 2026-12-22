@@ -1,0 +1,400 @@
+"""End-to-end over a real temporary repo. Run: tests/run.sh"""
+import http.client
+import json
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+CLI, BOARD = ROOT / "scripts/konstruct.py", ROOT / "scripts/board.py"
+TEST = "import unittest\nfrom calc import fee\nclass T(unittest.TestCase):\n    def test_fee(self):\n        self.assertEqual(fee(100), {expected})\n"
+RUN = f"{sys.executable} -m unittest test_fee"
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name).resolve()
+        self.env = {**os.environ, "KONSTRUCT_HOME": str(self.tmp / "home"), "GIT_CONFIG_GLOBAL": "/dev/null",
+                    **{f"GIT_{w}_{k}": "t@example.com" for w in ("AUTHOR", "COMMITTER") for k in ("NAME", "EMAIL")}}
+        self.repo = self.tmp / "shop"
+        self.repo.mkdir()
+        self.git("init", "-q", "-b", "main")
+        self.config = json.loads((ROOT / "skills/init/assets/config.json").read_text())
+        self.config["repo"]["remote"] = None
+        self.config["allow"] = []
+        self.config["limits"].update(command_timeout=20, repair_rounds=1)
+        self.config["worktree"]["copy"] = [".env*", "calc.py"]
+        self.save_config()
+        (self.repo / "calc.py").write_text("def fee(x):\n    return 0\n")
+        (self.repo / ".gitignore").write_text("__pycache__/\n.env\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "base")
+        (self.repo / ".env").write_text("SECRET=1\n")
+
+    def save_config(self):
+        (self.repo / ".konstruct").mkdir(exist_ok=True)
+        (self.repo / ".konstruct/config.json").write_text(json.dumps(self.config))
+
+    def git(self, *args, cwd=None):
+        return subprocess.run(["git", *args], cwd=cwd or self.repo, env=self.env, check=True, capture_output=True, text=True).stdout.strip()
+
+    def k(self, *args, refused=None):
+        if args[0] not in ("start", "config", "list"):
+            args = (*args, "--run", str(self.run_dir))
+        r = subprocess.run([sys.executable, str(CLI), *map(str, args)], cwd=self.repo, env=self.env, capture_output=True, text=True)
+        self.assertEqual(r.stderr, "")
+        out = json.loads(r.stdout)
+        if refused:
+            self.assertIn(refused, out.get("refused", f"NOT REFUSED: {out}"))
+        else:
+            self.assertNotIn("refused", out)
+        return out
+
+    def text(self, words):
+        f = self.tmp / "message.txt"
+        f.write_text(words)
+        return f"@{f}"
+
+    def artifact(self, name, text="x"):
+        (self.run_dir / name).write_text(text if isinstance(text, str) else json.dumps(text))
+
+    def start(self):
+        out = self.k("start", "--ticket", "SHOP-1", "--url", "https://example.com/1")
+        self.run_dir, self.wt = Path(out["run"]), Path(out["state"]["worktree"])
+        return out
+
+    def intake(self):
+        self.start()
+        self.k("stage", "intake", "start")
+        self.artifact("brief.md", "# Add `fee` $(boom)\n\n- [ ] AC1: fee is 10%")
+        self.k("branch", "--name", "feat/fee")
+        self.k("stage", "intake", "done")
+
+    def spec(self, expected=10, **criterion):
+        self.k("stage", "spec", "start")
+        (self.wt / "test_fee.py").write_text(TEST.format(expected=expected))
+        self.artifact("spec.md")
+        self.artifact("spec.json", {"criteria": [{"id": "AC1", "tests": ["test_fee.py"], "run": RUN, "red_match": "0 != 10", **criterion}]})
+        return self.k("check", "red")
+
+    def build(self, code="def fee(x):\n    return x * 10 // 100\n"):
+        self.k("stage", "build", "start")
+        (self.wt / "calc.py").write_text(code)
+        self.artifact("build.md")
+        return self.k("check", "green")
+
+    def to_verify(self):
+        self.intake()
+        self.assertTrue(self.spec()["ok"])
+        self.k("stage", "spec", "done")
+        self.assertTrue(self.build()["ok"])
+        self.k("stage", "build", "done")
+        self.k("stage", "verify", "start")
+        self.artifact("verify.md")
+
+    def mutate(self, old="* 10", new="* 11"):
+        self.artifact("mutations.json", [{"ac": "AC1", "file": "calc.py", "old": old, "new": new}])
+        return self.k("check", "mutate")
+
+    def to_approve(self):
+        self.to_verify()
+        self.assertTrue(self.mutate()["ok"])
+        self.k("stage", "verify", "done", "--verdict", "approved")
+        for name in ("security", "review"):
+            self.k("stage", name, "start")
+        for name in ("security", "review"):
+            self.artifact(f"{name}.md")
+            self.k("stage", name, "done", "--verdict", "approved")
+        self.k("stage", "approve", "start")
+        self.artifact("pr.md")
+
+    def commit(self):
+        self.git("add", "-A", cwd=self.wt)
+        self.git("commit", "-qm", "feat: fee", cwd=self.wt)
+
+
+class Flow(Base):
+    def test_ticket_to_safe(self):
+        self.to_approve()
+        self.k("stage", "approve", "done", "--classification", "safe", refused="not exactly what was reviewed")
+        self.commit()
+        self.k("stage", "approve", "done", "--classification", "safe")
+        s = self.k("show")
+        self.assertEqual((s["status"], s["classification"], s["reasons"]), ("done", "safe", []))
+        self.assertEqual(self.git("status", "--porcelain"), "")  # the main checkout was never touched
+        self.k("clean")
+        self.assertFalse(self.wt.exists())
+        self.assertEqual(self.k("list")[0]["ticket"], "SHOP-1")
+
+    def test_start_copies_only_ignored_files_and_resumes(self):
+        self.assertEqual(self.start()["copied"], [".env"])
+        self.assertEqual(self.start()["mode"], "resume")
+
+    def test_order_is_enforced(self):
+        self.start()
+        self.k("stage", "build", "start", refused="needs spec")
+        self.k("stage", "intake", "done", refused="not running")
+        self.k("stage", "intake", "start")
+        self.k("stage", "intake", "done", refused="brief.md")
+
+    def test_with_remote_the_pr_is_required(self):
+        bare = self.tmp / "origin.git"
+        self.git("clone", "-q", "--bare", str(self.repo), str(bare))
+        other = self.tmp / "other"  # a teammate moves main: the run must start from there
+        self.git("clone", "-q", str(bare), str(other))
+        self.git("commit", "-q", "--allow-empty", "-m", "newer", cwd=other)
+        self.git("push", "-q", "origin", "main", cwd=other)
+        self.git("remote", "add", "origin", str(bare))
+        self.config["repo"]["remote"] = "origin"
+        self.config["allow"] = ["push", "pr"]
+        self.save_config()
+        self.to_approve()
+        self.assertEqual(self.k("show")["base_sha"], self.git("rev-parse", "HEAD", cwd=other))
+        self.commit()
+        self.k("stage", "approve", "done", "--classification", "safe", refused="--pr <url>")
+        self.k("stage", "approve", "done", "--classification", "safe", "--pr", "https://example.com/pr/1")
+
+    def test_failed_start_leaves_nothing_behind(self):
+        self.config["worktree"]["copy"] = ["/etc/hosts"]
+        self.save_config()
+        self.k("start", "--ticket", "SHOP-1", refused="worktree.copy")
+        self.config["worktree"]["copy"] = []
+        self.save_config()
+        self.assertEqual(self.start()["mode"], "new")
+
+    def test_free_text_only_from_a_file(self):
+        self.start()
+        self.k("stage", "intake", "start")
+        self.k("stage", "intake", "blocked", "--note", "inline", refused="@<file>")
+        self.k("stage", "intake", "blocked", "--note", self.text("`rm x`"))
+        self.assertEqual(self.k("show")["stages"]["intake"]["note"], "`rm x`")
+
+    def test_branch_name_is_plain(self):
+        self.start()
+        self.artifact("brief.md", "# T\nAC1")
+        self.k("branch", "--name", "feat/$(boom)", refused="only letters")
+
+    def test_push_needs_a_remote_and_paths_are_required(self):
+        self.config["allow"] = ["push"]
+        self.config["human_review"] = {"max_lines": 400, "path": []}
+        self.save_config()
+        out = self.k("config", refused="`push` needs `repo.remote`")["refused"]
+        self.assertIn("human_review.paths", out)
+
+    def test_bad_config(self):
+        self.config.update(allow=["pr", "merge"])
+        self.config["commands"]["gate"] = ["lint"]
+        self.save_config()
+        out = self.k("config", refused="unknown ['merge']")["refused"]
+        self.assertIn("`pr` needs `push`", out)
+        self.assertIn("`lint`, which has no command", out)
+
+
+class Spec(Base):
+    def test_red_must_fail_for_the_predicted_reason(self):
+        self.intake()
+        self.assertFalse(self.spec(red_match="another reason")["ok"])
+        self.k("stage", "spec", "done", refused="did not pass")
+
+    def test_missing_command_is_not_red(self):
+        self.intake()
+        self.assertFalse(self.spec(run="no_such_command", red_match="no_such_command")["ok"])
+
+    def test_already_green_is_not_red(self):
+        self.intake()
+        self.assertFalse(self.spec(expected=0)["ok"])
+
+    def test_every_brief_criterion_is_covered(self):
+        self.intake()
+        self.spec()
+        self.artifact("brief.md", "# x\nAC1 and AC2")
+        self.k("check", "red", refused="AC2")
+
+    def test_editing_after_the_check_makes_it_stale(self):
+        self.intake()
+        self.spec()
+        (self.wt / "test_fee.py").write_text(TEST.format(expected=0))
+        self.k("stage", "spec", "done", refused="stale")
+
+
+class Build(Base):
+    def test_builder_cannot_change_the_tests(self):
+        self.intake()
+        self.spec()
+        self.k("stage", "spec", "done")
+        (self.wt / "test_fee.py").write_text(TEST.format(expected=0))
+        self.assertTrue(self.build("def fee(x):\n    return 0\n")["ok"])
+        self.k("stage", "build", "done", refused="test_fee.py")
+
+    def test_builder_cannot_change_how_the_tests_run(self):
+        self.intake()
+        self.spec()
+        self.k("stage", "spec", "done")
+        spec = json.loads((self.run_dir / "spec.json").read_text())
+        spec["criteria"][0]["run"] = "true"
+        self.artifact("spec.json", spec)
+        self.assertTrue(self.build("def fee(x):\n    return 999\n")["ok"])
+        self.k("stage", "build", "done", refused="spec.json")
+
+    def test_gate_commands_must_pass(self):
+        self.config["commands"].update(lint="exit 3", gate=["lint"])
+        self.save_config()
+        self.intake()
+        self.spec()
+        self.k("stage", "spec", "done")
+        self.assertEqual(self.build()["failed"][0]["id"], "lint")
+
+
+class Verify(Base):
+    def test_surviving_mutation_blocks_and_code_is_restored(self):
+        self.to_verify()
+        before = (self.wt / "calc.py").read_text()
+        out = self.mutate(old="// 100", new="/ 100")  # 10.0 == 10: the test does not notice
+        self.assertIn("survived", out["failed"][0]["why"])
+        self.assertEqual((self.wt / "calc.py").read_text(), before)
+        self.k("stage", "verify", "done", "--verdict", "approved", refused="did not pass")
+
+    def test_cannot_mutate_the_test_or_leave_the_worktree(self):
+        self.to_verify()
+        for file, why in (("test_fee.py", "not the test"), ("./test_fee.py", "not the test"), ("../../shop/calc.py", "outside")):
+            self.artifact("mutations.json", [{"ac": "AC1", "file": file, "old": "10", "new": "11"}])
+            self.k("check", "mutate", refused=why)
+
+    def test_bad_mutations_are_refused(self):
+        self.to_verify()
+        (self.wt / "latin.py").write_bytes(b"a = '\xe9'\n")
+        self.artifact("mutations.json", [{"ac": "AC1", "file": "latin.py", "old": "a", "new": "b"}])
+        self.k("check", "mutate", refused="not UTF-8")
+        self.artifact("mutations.json", [{"ac": "AC1", "file": "calc.py"}])
+        self.k("check", "mutate", refused="needs `file`")
+
+    def slow_check(self):
+        """Start a mutation check and return once the file is broken."""
+        before = (self.wt / "calc.py").read_text()
+        self.artifact("mutations.json", [{"ac": "AC1", "file": "calc.py", "old": "return", "new": "__import__('time').sleep(3)\n    return"}])
+        p = subprocess.Popen([sys.executable, str(CLI), "check", "mutate", "--run", str(self.run_dir)], env=self.env, stdout=subprocess.DEVNULL)
+        for _ in range(200):
+            if (self.wt / "calc.py").read_text() != before:
+                return p, before
+            time.sleep(0.05)
+        self.fail("the mutation was never applied")
+
+    def test_one_check_at_a_time(self):
+        self.to_verify()
+        p, before = self.slow_check()
+        self.k("check", "green", refused="still running")
+        self.k("stage", "verify", "done", "--verdict", "changes", refused="still running")
+        p.wait()
+        self.assertEqual((self.wt / "calc.py").read_text(), before)
+
+    def test_leftover_mutation_never_eats_later_work(self):
+        self.to_verify()
+        p, before = self.slow_check()
+        p.kill()
+        p.wait()
+        self.k("stage", "verify", "done", "--verdict", "changes")  # restored here, before the builder starts
+        self.assertEqual((self.wt / "calc.py").read_text(), before)
+        self.k("repair", "--to", "build", "--reason", self.text("x"))
+        self.assertTrue(self.build("def fee(x):\n    return x // 10  # new work\n")["ok"])
+        self.assertIn("new work", (self.wt / "calc.py").read_text())
+
+    def test_edited_file_is_not_restored(self):
+        self.to_verify()
+        p, _ = self.slow_check()
+        p.kill()
+        p.wait()
+        (self.wt / "calc.py").write_text("mine")
+        self.k("stage", "verify", "done", "--verdict", "changes", refused="read-only")
+        self.assertEqual((self.wt / "calc.py").read_text(), "mine")
+
+    def test_killed_check_restores_the_file(self):
+        self.to_verify()
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            p, before = self.slow_check()
+            p.send_signal(sig)
+            p.wait()
+            self.assertEqual((self.wt / "calc.py").read_text(), before)
+
+
+class Review(Base):
+    def test_reviewers_cannot_touch_the_code(self):
+        self.to_verify()
+        (self.wt / "calc.py").write_text("def fee(x):\n    return 10\n")
+        self.k("stage", "verify", "done", "--verdict", "approved", refused="read-only")
+
+    def test_changes_go_back_until_the_limit(self):
+        self.to_verify()
+        self.k("stage", "verify", "done", "--verdict", "changes")
+        self.k("stage", "security", "start", refused="needs verify")
+        self.assertEqual(self.k("repair", "--to", "build", "--reason", self.text("bug"))["round"], 1)
+        self.assertEqual(self.k("show")["stages"]["verify"]["status"], "pending")
+        self.k("repair", "--to", "build", "--reason", self.text("again"), refused="ask the user")
+        self.k("repair", "--to", "spec", "--reason", self.text("again"), "--user-decision", self.text("one more"))
+
+    def test_reopening_a_review_needs_the_user(self):
+        self.to_verify()
+        self.k("stage", "verify", "done", "--verdict", "changes")
+        self.k("stage", "verify", "start", refused="--user-decision")
+        self.k("stage", "verify", "start", "--user-decision", self.text("it is fine"))
+
+    def test_sensitive_size_and_manual_force_a_human(self):
+        self.config["human_review"].update(paths=["**/calc.py"], max_lines=1)
+        self.save_config()
+        self.to_approve()
+        self.commit()
+        out = self.k("stage", "approve", "done", "--classification", "safe", refused="sensitive path: calc.py")
+        self.assertIn("over the limit", out["refused"])
+        self.k("stage", "approve", "done", "--classification", "human", "--reason", self.text("mine\nyours"))
+        self.assertEqual(self.k("show")["reasons"][-2:], ["mine", "yours"])
+
+    def test_default_sensitive_paths(self):
+        self.to_verify()
+        self.assertFalse(self.k("risk")["must_be_human"])
+        files = ["src/PaymentService.ts", "app/AuthController.php", "src/auth.py", "auth/login.py", "db/structure.sql", "db/migrate/1_a.rb", "Gemfile.lock"]
+        for f in files:
+            (self.wt / f).parent.mkdir(parents=True, exist_ok=True)
+            (self.wt / f).write_text("x\n")
+        reasons = " ".join(self.k("risk")["reasons"])
+        self.assertEqual([f for f in files if f not in reasons], [])
+
+    def test_run_cannot_loosen_its_own_config(self):
+        self.config["human_review"]["paths"] = ["**/calc.py"]
+        self.save_config()
+        self.to_approve()
+        self.config["human_review"]["paths"] = []
+        self.save_config()
+        self.assertTrue(self.k("risk")["must_be_human"])
+
+
+class Board(Base):
+    def test_board_serves_runs_and_nothing_else(self):
+        self.intake()
+        port = "45917"
+        self.addCleanup(subprocess.run, [sys.executable, str(BOARD), "stop", "--port", port], env=self.env, capture_output=True)
+        subprocess.run([sys.executable, str(BOARD), "start", "--port", port], env=self.env, check=True, capture_output=True)
+
+        def get(path, host="localhost"):
+            c = http.client.HTTPConnection("127.0.0.1", int(port), timeout=5)
+            c.request("GET", path, headers={"Host": f"{host}:{port}"})
+            r = c.getresponse()
+            return r.status, r.read()
+
+        run = json.loads(get("/api/runs")[1])[0]
+        self.assertEqual((run["title"], run["files"]), ("Add `fee` $(boom)", ["brief.md"]))
+        self.assertNotIn("config", run)
+        self.assertIn(b"AC1", get(f"/api/file?run={run['run']}&name=brief.md")[1])
+        for name in ("state.json", "../../../../shop/.env", "/etc/passwd"):
+            self.assertEqual(get(f"/api/file?run={run['run']}&name={name}")[0], 404)
+        self.assertEqual(get("/api/file?run=../..&name=brief.md")[0], 404)
+        self.assertEqual(get("/api/runs", host="evil.example")[0], 403)
+
+
+if __name__ == "__main__":
+    unittest.main()

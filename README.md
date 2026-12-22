@@ -1,0 +1,72 @@
+# konstruct
+
+Lleva un ticket hasta un pull request revisado y clasificado, con una línea fija de subagentes. Solo código: sin PRD, MVP ni diseño. Nace de [Shipit](https://github.com/lbarroeta/shipit) y usa [Ponytail](https://github.com/DietrichGebert/ponytail) para construir y revisar.
+
+```
+Intake → Spec Writer → Builder → Cobertura → Security Review ┐→ Approver → PR
+                                           └→ Code Review ───┘
+```
+
+| Etapa | Qué hace | Qué se comprueba por script |
+| --- | --- | --- |
+| Intake | Lee el ticket y el código, y escribe el brief en el formato de `/shipit:task-create` | Hay criterios de aceptación y rama |
+| Spec Writer | Escribe el spec y sus tests antes que el código | Cada criterio tiene test, y cada test falla con el mensaje previsto |
+| Builder | Escribe el cambio mínimo que pasa los tests | Ni los tests ni `spec.json` cambiaron; pasan ellos y los comandos del repo |
+| Cobertura | El Spec Writer rompe el código a propósito | Cada mutación hace fallar su test y el código queda restaurado |
+| Security Review | Audita el cambio y lo que conecta con él | El código revisado es el construido |
+| Code Review | `ponytail-review` más las convenciones del repo | Igual |
+| Approver | Commit, PR, y clasificación | El commit es exactamente lo revisado; hay riesgos que obligan a revisión humana |
+
+Todos los subagentes usan el alias `opus` con esfuerzo `high`, así que siguen a la última versión de Opus. konstruct **nunca hace merge**.
+
+## Instalar
+
+Requiere Claude Code, git, Python 3.10+ y macOS o Linux. `gh` para crear PR y [graphify](https://pypi.org/project/graphifyy/) para el grafo (opcional; `init` lo ofrece).
+
+```
+claude plugin marketplace add DietrichGebert/ponytail
+claude plugin marketplace add <ruta o repo de konstruct>
+claude plugin install konstruct@konstruct
+```
+
+Ponytail se instala como dependencia. Para probar sin instalar: `claude --plugin-dir <ruta>`.
+
+## Usar
+
+```
+/konstruct:init            detecta el repo, te entrevista y escribe .konstruct/
+/konstruct:run KATHY-142   ejecuta un ticket (ID, URL o archivo markdown) o retoma el que quedó a medias
+/konstruct:board           abre la web local; `stop` la detiene
+```
+
+- **Un ticket por run**, cada uno en su worktree. Para varios, abre una sesión por ticket: el board los muestra todos.
+- **Se detiene solo** si falta una regla de negocio, hay una dependencia sin cumplir o las correcciones no convergen.
+- **El board** es de solo lectura y escucha solo en tu máquina, en `http://localhost:4517` (`KONSTRUCT_PORT` lo cambia).
+- El estado y los artefactos viven en `~/.konstruct/runs/`, fuera del repo. Fuera del modo sin confirmaciones, agrega esa carpeta y la de worktrees a `permissions.additionalDirectories`.
+
+## Configuración
+
+`init` pregunta y guarda en `.konstruct/config.json`:
+
+| Clave | Decide |
+| --- | --- |
+| `allow` | Efectos externos: `push`, `pr`, `pr_label`, `tracker_status`, `tracker_comment` |
+| `language` | Idioma de chat, artefactos, PR, commits, comentarios de código y tracker |
+| `rules` | Dependencias nuevas y migraciones: `ask`, `allowed` o `never` |
+| `commands.gate` | Comandos que deben pasar antes de revisar |
+| `human_review` | Rutas sensibles y tamaño máximo que obligan a revisión humana |
+| `limits` | Rondas de corrección y tiempo máximo por comando |
+| `worktree` | Carpeta, preparación y archivos ignorados que se copian |
+
+Si el repo ya tiene `.shipit/`, `init` importa sus respuestas sin modificarlo. Cada run usa una copia de la configuración: no puede relajar sus propias reglas.
+
+## Límites conocidos
+
+- Los worktrees de un repo comparten la base de datos de pruebas, salvo que `worktree.setup` cree una por worktree. Si la comparten, no corras dos tickets a la vez.
+- Las mutaciones las elige el agente: prueban que los tests detectan errores realistas, no todos los posibles.
+- Cada ticket pasa por todas las etapas con Opus, también los triviales. Uno de prueba, con 9 líneas de código y una corrección, tardó 8 minutos y costó 4,31 USD.
+- "Seguro para merge" es una recomendación basada en reglas y en el criterio del Approver, no una garantía.
+
+## Desarrollo
+
+`tests/run.sh` corre los tests en paralelo y `claude plugin validate .` revisa el plugin.

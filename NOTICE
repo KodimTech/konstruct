@@ -1,0 +1,13 @@
+konstruct
+Copyright (c) 2026 Kodim Tech
+
+Includes work derived from shipit (https://github.com/lbarroeta/shipit), MIT,
+Copyright (c) 2026 Kodim Tech:
+  - skills/run/references/brief-template.md, from its task-create template.
+  - skills/init/references/detection.md, condensed from its detection recipes.
+  - agents/security-reviewer.md, based on its security standards.
+
+The review method of agents/security-reviewer.md is adapted from ponytail's
+ponytail-audit and ponytail-review skills (https://github.com/DietrichGebert/ponytail),
+MIT, Copyright (c) 2026 DietrichGebert. The ponytail plugin itself is a runtime
+dependency and is not included here.

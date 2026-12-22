@@ -1,0 +1,25 @@
+{
+  "repo": {
+    "default_branch": "main",
+    "remote": "origin",
+    "branch_pattern": "{type}/{ticket}-{slug}",
+    "commit_convention": "unknown"
+  },
+  "language": { "chat": "es", "artifacts": "es", "pr": "es", "commit": "en", "code": "en", "tracker": "es" },
+  "allow": ["push", "pr", "pr_label", "tracker_status"],
+  "rules": { "new_dependencies": "ask", "migrations": "ask" },
+  "commands": { "test_all": null, "test_one": null, "lint": null, "typecheck": null, "security": null, "build": null, "gate": [] },
+  "tracker": { "adapter": "none", "workspace": null, "project": null, "in_progress_state": null, "review_state": null },
+  "human_review": {
+    "paths": [
+      "**/migrations/**", "**/migrate/**", "**/schema.rb", "**/*.sql", "**/*auth*", "**/*session*", "**/*password*", "**/*secret*", "**/*permission*", "**/*policy*", "**/*payment*", "**/*billing*",
+      "**/Dockerfile*", "**/.github/**", "**/.gitlab-ci.yml", "**/.env*", "**/.konstruct/**", "**/.claude/**", "**/AGENTS.md", "**/CLAUDE.md",
+      "**/package.json", "**/*lock.yaml", "**/*lock.json", "**/*.lock", "**/Gemfile", "**/pyproject.toml", "**/requirements*.txt", "**/go.mod", "**/Cargo.toml"
+    ],
+    "max_lines": 400
+  },
+  "limits": { "repair_rounds": 2, "command_timeout": 1800 },
+  "worktree": { "root": null, "setup": null, "copy": [] },
+  "graph": null,
+  "unknown": []
+}

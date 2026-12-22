@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>konstruct</title>
+<style>
+:root {
+  --bg: #e6ebe8; --panel: #f6f8f7; --ink: #10201c; --soft: #52655f; --rule: #c3cec9; --track: #a9b8b2;
+  --go: #0b7a53; --run: #0a5bd3; --warn: #a35a00; --stop: #c2271b;
+  --sans: "Avenir Next", "Segoe UI Variable", "Noto Sans", "Helvetica Neue", sans-serif;
+  --narrow: "Avenir Next Condensed", "Roboto Condensed", "Arial Narrow", var(--sans);
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0c1513; --panel: #14201d; --ink: #e3ece8; --soft: #93a69f; --rule: #263631; --track: #3c5049;
+    --go: #3ecb95; --run: #6ea8ff; --warn: #f0a94a; --stop: #ff7a6b;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--sans); }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--run); outline-offset: 2px; }
+a { color: var(--run); }
+
+.app { display: grid; grid-template-columns: 300px minmax(0, 1fr); min-height: 100vh; }
+aside { border-right: 1px solid var(--rule); padding: 22px 0; }
+.brand { margin: 0 20px 18px; font: 700 21px/1 var(--narrow); }
+.brand i { display: inline-block; width: 11px; height: 11px; margin-right: 8px; border: 3px solid var(--go); border-radius: 50%; }
+.task { display: grid; grid-template-columns: 10px minmax(0, 1fr); gap: 2px 11px; width: 100%; padding: 11px 20px; }
+.task:hover { background: color-mix(in srgb, var(--panel) 60%, transparent); }
+.task[aria-current=true] { background: var(--panel); }
+.dot { width: 10px; height: 10px; margin-top: 6px; border-radius: 50%; background: var(--c, var(--track)); }
+.task b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task small { grid-column: 2; color: var(--soft); font-size: 13px; }
+
+main { padding: 30px clamp(18px, 3.5vw, 52px) 60px; min-width: 0; }
+h1 { margin: 0 0 6px; font: 600 clamp(24px, 3vw, 34px)/1.15 var(--narrow); text-wrap: balance; overflow-wrap: anywhere; }
+.meta { display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--soft); font-size: 14px; }
+.meta code { font: 13px var(--mono); overflow-wrap: anywhere; }
+.verdict { margin: 20px 0 0; padding: 12px 16px; background: var(--panel); border-radius: 6px; color: var(--ink); }
+.verdict strong { color: var(--c); }
+.verdict ul { margin: 6px 0 0; padding-left: 18px; }
+
+/* The line: seven stations; the two reviews share a column on parallel tracks. */
+.line { display: grid; grid-template-columns: repeat(6, minmax(104px, 1fr)); grid-template-rows: auto auto; margin: 34px 0 30px; overflow-x: auto; padding-bottom: 4px; }
+.stop { position: relative; display: flex; flex-direction: column; justify-content: flex-start; padding: 36px 26px 16px 0; grid-row: 1 / span 2; }
+.stop.security { grid-column: 5; grid-row: 1; }
+.stop.review { grid-column: 5; grid-row: 2; }
+.stop.approve { grid-column: 6; }
+.stop::before { content: ""; position: absolute; top: 12px; left: 0; right: 0; height: 4px; background: var(--line, var(--track)); }
+.stop.approve::before { right: auto; width: 12px; }
+/* The siding: leaves the main track before Security, passes Code Review and joins again. */
+.stop.review::before { display: none; }
+.stop.security::after { content: ""; position: absolute; top: 12px; bottom: -16px; left: -20px; right: 16px; border: 4px solid var(--track); border-top: 0; border-radius: 0 0 8px 8px; }
+.line:has(.review.done) .security::after { border-color: var(--go); }
+.stop i { position: absolute; z-index: 1; top: 4px; left: 0; width: 20px; height: 20px; border-radius: 50%; background: var(--bg); border: 4px solid var(--c, var(--track)); }
+.stop.done i { background: var(--c); }
+.stop.running i { animation: pulse 1.6s ease-in-out infinite; }
+.stop b { display: block; font: 600 17px/1.2 var(--narrow); }
+.stop[aria-pressed=true] b { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+.stop span { display: block; font-size: 13px; color: var(--c, var(--soft)); font-variant-numeric: tabular-nums; }
+@keyframes pulse { 50% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--c) 25%, transparent); } }
+.done { --c: var(--go); --line: var(--go); } .running { --c: var(--run); }
+.changes { --c: var(--warn); } .blocked { --c: var(--stop); }
+
+.detail { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 30px; align-items: start; }
+h2 { margin: 0 0 10px; font: 600 18px/1.2 var(--narrow); }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-bottom: 10px; }
+.tabs button { font: 13px var(--mono); color: var(--soft); padding: 4px 0; border-bottom: 2px solid transparent; }
+.tabs button[aria-pressed=true] { color: var(--ink); border-color: var(--ink); }
+pre { margin: 0; padding: 18px 20px; background: var(--panel); border-radius: 6px; font: 13px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 70vh; overflow-y: auto; }
+ol { list-style: none; margin: 0; padding: 0; max-height: 74vh; overflow-y: auto; }
+ol li { padding: 8px 0; border-top: 1px solid var(--rule); font-size: 14px; overflow-wrap: anywhere; }
+ol time { color: var(--soft); font-size: 13px; font-variant-numeric: tabular-nums; margin-right: 8px; }
+ol b { font-weight: 600; color: var(--c, inherit); }
+.empty { max-width: 46ch; margin-top: 12vh; color: var(--soft); }
+.empty code { font: 14px var(--mono); color: var(--ink); }
+.offline { color: var(--stop); margin: 12px 20px; font-size: 14px; }
+
+@media (max-width: 1050px) { .detail { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 760px) {
+  .app { grid-template-columns: minmax(0, 1fr); }
+  aside { border: 0; border-bottom: 1px solid var(--rule); padding-bottom: 8px; max-height: 36vh; overflow-y: auto; }
+  .line { grid-template-columns: minmax(0, 1fr); }
+  .stop, .stop.security, .stop.review, .stop.approve { grid-column: 1; grid-row: auto; padding: 2px 0 20px 34px; }
+  .stop::before { top: 8px; bottom: -8px; left: 8px; right: auto; width: 4px; height: auto; }
+  .stop.review::before { display: block; }
+  .stop.approve::before, .stop.security::after { display: none; }
+  .stop i { top: 2px; }
+}
+@media (prefers-reduced-motion: reduce) { .stop.running i { animation: none; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside>
+    <div class="brand"><i></i>konstruct</div>
+    <div class="offline" id="offline" role="status" hidden>Sin conexión con el board. Ejecuta /konstruct:board para volver a iniciarlo.</div>
+    <nav id="tasks" aria-label="Tareas"></nav>
+  </aside>
+  <main id="main"></main>
+</div>
+<script>
+const STAGES = { intake: ['Intake', 'brief.md'], spec: ['Spec Writer', 'spec.md'], build: ['Builder', 'build.md'],
+  verify: ['Cobertura', 'verify.md'], security: ['Security Review', 'security.md'], review: ['Code Review', 'review.md'], approve: ['Approver', 'pr.md'] }
+const STATUS = { pending: 'Pendiente', running: 'En curso', done: 'Listo', changes: 'Pide cambios', blocked: 'Bloqueado' }
+const KIND = { created: 'creada', branch: 'rama', repair: 'corrección', decision: 'decisión del usuario', running: 'inicia', done: 'termina',
+  changes: 'pide cambios', blocked: 'bloqueado', 'check:red': 'tests en rojo', 'check:green': 'tests en verde', 'check:mutate': 'mutaciones' }
+let shown = '', runs = [], current = decodeURIComponent(location.hash.slice(1)), file = null, stage = null, last = ''
+
+// Everything shown comes from tickets and agents: text nodes only, never innerHTML.
+function el(tag, props = {}, ...kids) {
+  const n = document.createElement(tag)
+  for (const [k, v] of Object.entries(props)) k.startsWith('on') ? n[k] = v : v != null && n.setAttribute(k, v)
+  n.append(...kids.filter(k => k != null))
+  return n
+}
+const link = (href, text) => /^https?:\/\//.test(href || '') ? el('a', { href, target: '_blank', rel: 'noreferrer' }, text) : text
+const mins = ms => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min` }
+const spent = s => s.started ? mins((s.ended ? Date.parse(s.ended) : Date.now()) - Date.parse(s.started)) : ''
+const active = r => {
+  const is = (...want) => Object.keys(STAGES).filter(k => want.includes(r.stages[k].status))
+  return is('blocked')[0] || is('running')[0] || is('changes')[0] || is('done').pop() || 'intake'
+}
+const where = r => {
+  if (r.status === 'done') return r.classification === 'safe' ? 'Seguro para merge' : 'Revisión humana'
+  const a = active(r); return `${STAGES[a][0]}: ${STATUS[r.stages[a].status].toLowerCase()}`
+}
+const tone = r => r.status === 'done' ? (r.classification === 'safe' ? 'done' : 'changes') : r.status
+
+function draw() {
+  document.getElementById('tasks').replaceChildren(...runs.map(r =>
+    el('button', { class: `task ${tone(r)}`, 'aria-current': r.run === current, onclick: () => { current = r.run; file = stage = null; location.hash = encodeURIComponent(current); draw() } },
+      el('span', { class: 'dot' }), el('b', {}, r.title), el('small', {}, `${r.repo_name} · ${where(r)}`))))
+  const r = runs.find(x => x.run === current) || runs[0], main = document.getElementById('main')
+  if (!r) return main.replaceChildren(el('div', { class: 'empty' }, el('h1', {}, 'Aún no hay tareas'),
+    el('p', {}, 'Ejecuta ', el('code', {}, '/konstruct:run <ticket>'), ' en un repositorio inicializado y el recorrido aparecerá aquí.')))
+  current = r.run
+  stage ??= active(r)
+  const own = STAGES[stage][1]
+  if (!file || !r.files.includes(file)) file = r.files.includes(own) ? own : null
+
+  const view = `${r.run}/${file}`, scroll = view === shown ? document.querySelector('pre')?.scrollTop : 0
+  shown = view
+  const pre = el('pre', { tabindex: 0, 'aria-label': file || 'Artefacto' }, file ? 'Cargando…' : 'Esta etapa todavía no ha escrito su artefacto.')
+  main.replaceChildren(...[
+    el('h1', {}, r.title),
+    el('div', { class: 'meta' }, el('span', {}, link(r.url, r.ticket)), el('span', {}, r.repo_name),
+      r.branch && el('code', {}, r.branch), el('span', {}, `Correcciones: ${r.round}`), r.pr && el('span', {}, link(r.pr, 'Ver PR'))),
+    r.classification && el('div', { class: `verdict ${tone(r)}` }, el('strong', {}, where(r)),
+      r.reasons.length ? el('ul', {}, ...r.reasons.map(x => el('li', {}, x))) : null),
+    el('div', { class: 'line' }, ...Object.entries(STAGES).map(([k, [name]]) => {
+      const s = r.stages[k]
+      return el('button', { class: `stop ${k} ${s.status}`, 'aria-pressed': k === stage, title: s.note, onclick: () => { stage = k; file = null; draw() } },
+        el('i'), el('b', {}, name), el('span', {}, STATUS[s.status]), el('span', { 'data-since': s.status === 'running' ? s.started : null }, spent(s)))
+    })),
+    el('div', { class: 'detail' },
+      el('section', {}, el('h2', {}, 'Artefactos'),
+        el('div', { class: 'tabs' }, ...r.files.map(f => el('button', { 'aria-pressed': f === file, onclick: () => { file = f; draw() } }, f))), pre),
+      el('section', {}, el('h2', {}, 'Actividad'), el('ol', {}, ...r.events.slice().reverse().map(e =>
+        el('li', { class: e.kind }, el('time', { datetime: e.at }, new Date(e.at).toLocaleString('es', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })),
+          el('b', {}, `${STAGES[e.stage][0]}: ${KIND[e.kind] || e.kind}`), e.text ? el('div', {}, e.text) : null)))))].filter(Boolean))
+  if (file) fetch(`/api/file?run=${encodeURIComponent(r.run)}&name=${encodeURIComponent(file)}`)
+    .then(x => x.ok ? x.text() : 'No se pudo leer el archivo.').then(t => { pre.textContent = t; pre.scrollTop = scroll }, () => pre.textContent = 'No se pudo leer el archivo.')
+}
+
+async function poll() {
+  try {
+    const text = await (await fetch('/api/runs')).text()
+    document.getElementById('offline').hidden = true
+    // Redraw only on change: keeps scroll, focus and selection while nothing happens.
+    if (text !== last) { last = text; runs = JSON.parse(text); draw() }
+    for (const n of document.querySelectorAll('[data-since]')) n.textContent = spent({ started: n.dataset.since })
+  } catch { document.getElementById('offline').hidden = false }
+  setTimeout(poll, 2000)
+}
+poll()
+</script>
+</body>
+</html>
