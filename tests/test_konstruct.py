@@ -705,8 +705,21 @@ const document = { createElement: t => new N(t), getElementById: id => page_[id]
             with self.subTest(status=case["status"], events=len(case["events"])):
                 self.assertIn("Artefactos", shown)
                 if case["guide"]:
-                    self.assertIn("Te faltan 1 de 2" if case["events"] else "2 pasos", shown)
+                    self.assertIn("Te falta 1 de 2" if case["events"] else "2 pasos", shown)
                 self.assertEqual("Ver por qué" in shown, case["round"] == 1 and case["status"] in ("running", "blocked"))
+
+        # Every answer given: the page says what is next, and a merged pull request asks for nothing.
+        run = """
+const r = JSON.parse(process.argv[1]), told = (fix, state) => { localStorage['review:r:abc'] = JSON.stringify([{ label: 'Yes', fix }, { label: 'Works', fix: false }]); pulls = { r: { state, open: 0 } }; runs = [r]; draw(); return page_.main.text }
+console.log(JSON.stringify([told(true, 'OPEN'), told(false, 'OPEN'), told(true, 'MERGED')]))"""
+        r = subprocess.run(["node", "-e", dom + code + run, "--", json.dumps(cases[-2])], capture_output=True, text=True, timeout=20)
+        self.assertEqual(r.stderr, "")
+        fix, clean, merged = json.loads(r.stdout)
+        for text in ("Falta pedir 1 corrección", "Ver y copiar el pedido", "Se corrige antes de unir (1)", "Sin cambios (1)", "Tu respuesta: Yes"):
+            self.assertIn(text, fix)
+        self.assertIn("No pediste cambios", clean)
+        self.assertNotIn("Ver y copiar el pedido", clean + merged)
+        self.assertIn("ya está unido", merged)
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_review_shows_only_its_lines(self):

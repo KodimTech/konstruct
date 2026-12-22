@@ -68,22 +68,28 @@ h1 { margin: 0 0 6px; font: 600 clamp(24px, 3vw, 34px)/1.15 var(--narrow); text-
 .meta { display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--soft); font-size: 14px; }
 .meta code { font: 13px var(--mono); overflow-wrap: anywhere; }
 .tag { display: inline-block; padding: 1px 8px; border-radius: 4px; background: color-mix(in srgb, var(--c) 16%, transparent); color: var(--c); font-weight: 600; font-size: 13px; }
-.verdict { margin: 20px 0 0; padding: 12px 16px; background: var(--panel); border-radius: 6px; color: var(--ink); }
+.verdict { margin: 20px 0 0; padding: 18px 20px; background: var(--panel); border-radius: 8px; color: var(--ink); }
 .verdict .tag { font-size: 15px; padding: 3px 11px; }
 .verdict ul { margin: 10px 0 0; padding-left: 18px; }
-.ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
-.act { margin-left: auto; padding: 7px 16px; border-radius: 6px; background: var(--ink); color: var(--bg); font-weight: 600; }
+.ask { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; }
+.ask > :first-child { flex: 1 1 320px; }
+.ask h2 { margin: 0 0 4px; font-size: 24px; }
+.ask p { max-width: 68ch; margin: 0; color: var(--soft); }
+.act { display: inline-block; padding: 8px 18px; border-radius: 6px; background: var(--ink); color: var(--bg); font-weight: 600; text-decoration: none; }
 .act:hover { opacity: .88; }
-.doc .todo, .todo { max-width: none; margin: 12px 0; padding: 0; list-style: none; }
+.verdict h3 { margin: 20px 0 6px; font: 600 16px/1.3 var(--narrow); }
+.because { margin-top: 18px; color: var(--soft); font-size: 14px; }
+.because summary { width: fit-content; cursor: pointer; }
+.doc .todo, .todo { max-width: none; margin: 0; padding: 0; list-style: none; }
 .todo li, .doc .todo li { margin: 0; }
-.todo button { display: grid; grid-template-columns: 10px 58px minmax(0, 1fr) auto; gap: 2px 12px; width: 100%; padding: 6px 8px; border-radius: 5px; font-size: 15px; }
+.todo button { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 0 12px; width: 100%; padding: 8px 10px; border-radius: 5px; font-size: 15px; }
 .todo button:hover { background: color-mix(in srgb, var(--track) 22%, transparent); }
 .todo button:not(.done, .changes) { --c: var(--track); }
-.todo small { color: var(--soft); font-size: 13px; line-height: 22px; }
-.todo .result { color: var(--c, var(--soft)); }
+.todo small { display: block; color: var(--soft); font-size: 14px; }
+.todo .go { align-self: center; color: var(--run); text-decoration: underline; }
 
 /* The line: seven stations; the two reviews share a column on parallel tracks. */
-.line { display: grid; grid-template-columns: repeat(6, minmax(104px, 1fr)); grid-template-rows: auto auto auto; margin: 34px 0 30px; overflow-x: auto; padding-bottom: 4px; }
+.line { display: grid; grid-template-columns: repeat(6, minmax(104px, 1fr)); grid-template-rows: auto auto auto; margin: 0 0 30px; overflow-x: auto; padding-bottom: 4px; }
 .stop { position: relative; display: flex; flex-direction: column; justify-content: flex-start; padding: 36px 26px 16px 0; grid-row: 2 / span 2; }
 .stop.security { grid-column: 5; grid-row: 2; }
 .stop.review { grid-column: 5; grid-row: 3; }
@@ -103,10 +109,12 @@ h1 { margin: 0 0 6px; font: 600 clamp(24px, 3vw, 34px)/1.15 var(--narrow); text-
 .stop i { position: absolute; z-index: 1; top: 4px; left: 0; width: 20px; height: 20px; border-radius: 50%; background: var(--bg); border: 4px solid var(--c, var(--track)); }
 .stop.done i { background: var(--c); }
 .stop.running i { animation: pulse 1.6s ease-in-out infinite; }
+.way { margin: 34px 0 6px; }
 .stop b { display: block; font: 600 17px/1.2 var(--narrow); }
 .stop:disabled { cursor: default; }
 .stop:enabled:hover b { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
 .stop span { display: block; font-size: 13px; color: var(--c, var(--soft)); font-variant-numeric: tabular-nums; }
+.stop .does { margin: 2px 0; color: var(--soft); line-height: 1.35; }
 @keyframes pulse { 50% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--c) 25%, transparent); } }
 .done { --c: var(--go); --line: var(--go); } .running { --c: var(--run); }
 .changes { --c: var(--warn); } .blocked { --c: var(--stop); }
@@ -267,8 +275,6 @@ dialog.live { width: min(1560px, 97vw); }
   .diff .talk td { padding-left: 8px; }
   .app { grid-template-columns: minmax(0, 1fr); }
   .files > div { grid-template-columns: minmax(0, 1fr); }
-  .todo button { grid-template-columns: 10px minmax(0, 1fr); }
-  .todo button > :not(.dot) { grid-column: 2; }
   aside { border: 0; border-bottom: 1px solid var(--rule); padding-bottom: 8px; max-height: 36vh; overflow-y: auto; }
   .run { grid-template-columns: 10px minmax(0, 1fr); }
   .run > span:not(.dot) { grid-column: 2; padding: 0; }
@@ -313,8 +319,9 @@ toggle.onclick = () => {
   localStorage.sidebar = localStorage.sidebar === 'closed' ? 'open' : 'closed'
   setSidebar(localStorage.sidebar === 'closed')
 }
-const STAGES = { intake: ['Intake', 'brief.md'], spec: ['Spec Writer', 'spec.md'], build: ['Builder', 'build.md'],
-  verify: ['Cobertura', 'verify.md'], security: ['Security Review', 'security.md'], review: ['Code Review', 'review.md'], approve: ['Approver', 'pr.md'] }
+// Name, document and what it does, for who does not know the line.
+const STAGES = { intake: ['Intake', 'brief.md', 'Entiende el ticket'], spec: ['Spec Writer', 'spec.md', 'Escribe los tests'], build: ['Builder', 'build.md', 'Escribe el código'],
+  verify: ['Cobertura', 'verify.md', 'Pone a prueba los tests'], security: ['Security Review', 'security.md', 'Busca fallos de seguridad'], review: ['Code Review', 'review.md', 'Revisa el código'], approve: ['Approver', 'pr.md', 'Entrega el PR'] }
 const STATUS = { pending: 'Pendiente', running: 'En curso', done: 'Listo', changes: 'Pide cambios', blocked: 'Bloqueado' }
 const KIND = { decision: 'Tu decisión', comments: 'Comentarios del PR', verdicts: 'Veredictos' }
 const CHECK = { red: 'como se esperaba', green: 'en verde', mutate: 'detectadas' }
@@ -403,7 +410,7 @@ function markdown(text) {
   return out
 }
 // --- end markdown
-const link = (href, text) => /^https?:\/\//.test(href || '') ? el('a', { href, target: '_blank', rel: 'noreferrer' }, text) : text
+const link = (href, text, cls) => /^https?:\/\//.test(href || '') ? el('a', { href, target: '_blank', rel: 'noreferrer', class: cls }, text) : text
 const mins = ms => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min` }
 const spent = s => s.started ? mins((s.ended ? Date.parse(s.ended) : Date.now()) - Date.parse(s.started)) : ''
 const active = r => {
@@ -576,15 +583,36 @@ function because(reasons) {
 const answersKey = r => `review:${r.run}:${r.guide_tree}`
 const answersOf = r => { try { return JSON.parse(localStorage[answersKey(r)]) } catch { return {} } }
 
+// What the person has to do now: one line, and one sentence that says how.
+function standing(r, guide, answers) {
+  const all = guide.length, left = guide.filter((_, i) => !answers[i]?.label).length, fixes = guide.filter((_, i) => answers[i]?.fix).length
+  const [title, about] = pulls[r.run]?.state === 'MERGED' ? ['El PR ya está unido', 'Lo que falte por corregir va en otro ticket.']
+    : left === all ? [`Falta tu revisión: ${all} ${all === 1 ? 'paso' : 'pasos'}`, 'Los agentes terminaron. Esto solo lo puede resolver una persona antes de unir el cambio.']
+    : left ? [`Te ${left === 1 ? 'falta' : 'faltan'} ${left} de ${all}`, 'Tus respuestas están guardadas en este navegador.']
+    : fixes ? [`Terminaste. Falta pedir ${fixes === 1 ? '1 corrección' : `${fixes} correcciones`}`, 'Pega el pedido en Claude Code, en el repositorio. Los agentes lo corrigen y actualizan el PR.']
+    : ['Terminaste. No pediste cambios', waiting(r) ? `Antes de unir el PR, míralo: tiene ${waiting(r)}.` : 'Ya puedes aprobar el PR y unirlo en GitHub.']
+  return { left, fixes, title, about, merged: pulls[r.run]?.state === 'MERGED' }
+}
+// The steps by what comes out of them, each answer under its question.
+function checklist(guide, answers, step) {
+  const group = (name, is) => {
+    const list = guide.map((g, i) => ({ g, i, a: answers[i] })).filter(x => is(x.a))
+    return list.length ? [el('h3', {}, `${name} (${list.length})`), el('ol', { class: 'todo' }, ...list.map(({ g, i, a }) => el('li', {}, el('button', { class: mark(a), 'data-key': `step-${i}`, onclick: () => step(i) },
+      el('span', { class: 'dot' }), el('span', {}, g.title, el('small', {}, a?.label ? `Tu respuesta: ${a.label}` : DO[g.kind])), el('small', { class: 'go' }, a?.label ? 'Cambiar' : 'Responder')))))] : []
+  }
+  return [...group('Por responder', a => !a?.label), ...group('Se corrige antes de unir', a => a?.label && a.fix), ...group('Sin cambios', a => a?.label && !a.fix)]
+}
+
 function ruling(r) {
-  const guide = r.classification === 'human' && r.guide || [], answers = answersOf(r), left = guide.filter((_, i) => !answers[i]?.label).length
-  if (!guide.length) return el('div', { class: `verdict ${tone(r)}` }, tag(r), r.reasons.length ? el('ul', {}, ...because(r.reasons).map(x => el('li', {}, x))) : null)
-  const step = i => go({ run: r.run, file: 'guide.json', step: i })
-  return el('div', { class: `verdict ${tone(r)}` },
-    el('div', { class: 'ask' }, tag(r), el('span', {}, left === guide.length ? `${guide.length} ${guide.length === 1 ? 'paso' : 'pasos'}` : left ? `Te faltan ${left} de ${guide.length}` : 'Revisado'),
-      el('button', { class: 'act', 'data-key': 'review', 'aria-haspopup': 'dialog', onclick: () => step(left ? guide.findIndex((_, i) => !answers[i]?.label) : guide.length) }, left === guide.length ? 'Empezar la revisión' : left ? 'Continuar' : 'Ver el resultado')),
-    el('ol', { class: 'todo' }, ...guide.map((x, i) => el('li', {}, el('button', { class: mark(answers[i]), 'data-key': `step-${i}`, onclick: () => step(i) }, el('span', { class: 'dot' }), el('small', {}, DO[x.kind]), el('span', {}, x.title), answers[i]?.label && el('small', { class: 'result' }, answers[i].label))))),
-    el('p', { class: 'meta' }, `La revisa una persona por: ${because(r.reasons).join('; ')}.`))
+  const guide = r.classification === 'human' && r.guide || [], answers = answersOf(r), reasons = because(r.reasons)
+  if (!guide.length) return el('div', { class: `verdict ${tone(r)}` }, tag(r), reasons.length ? el('ul', {}, ...reasons.map(x => el('li', {}, x))) : null)
+  const step = i => go({ run: r.run, file: 'guide.json', step: i }), { left, fixes, title, about, merged } = standing(r, guide, answers)
+  const act = merged || (!left && !fixes) ? r.pr && link(r.pr, 'Abrir el PR en GitHub', 'act')
+    : el('button', { class: 'act', 'data-key': 'review', 'aria-haspopup': 'dialog', onclick: () => step(left ? guide.findIndex((_, i) => !answers[i]?.label) : guide.length) }, left === guide.length ? 'Empezar la revisión' : left ? 'Continuar' : 'Ver y copiar el pedido')
+  return el('div', { class: 'verdict' },
+    el('div', { class: 'ask' }, el('div', {}, el('h2', {}, title), el('p', {}, about)), act),
+    ...checklist(guide, answers, step),
+    reasons.length ? keep(shown, `${r.run}/because`, false, el('details', { class: 'because' }, el('summary', { 'data-key': 'because' }, 'Por qué la revisa una persona'), el('ul', {}, ...reasons.map(x => el('li', {}, x))))) : null)
 }
 const mark = a => !a?.label ? '' : a.fix ? 'changes' : 'done'
 
@@ -642,16 +670,15 @@ function drawGuide(r, guide, now) {
 }
 
 function result(r, guide, answers, step) {
-  const left = guide.filter((_, i) => !answers[i]?.label).length, fixes = guide.map((g, i) => ({ g, a: answers[i] })).filter(x => x.a?.fix)
+  const { left, fixes, title, about, merged } = standing(r, guide, answers), done = guide.map((g, i) => ({ g, a: answers[i] })).filter(x => x.a?.label)
   const said = ({ g, a }) => `- ${g.title}: ${a.label}.${a.note?.trim() ? ` ${a.note.trim()}` : ''}${g.where?.length ? ` (${g.where.join(', ')})` : ''}`
-  const kept = guide.map((g, i) => ({ g, a: answers[i] })).filter(x => x.a?.label && !x.a.fix && x.a.note?.trim())
-  const text = [`/konstruct:run ${r.ticket}`, 'Mi revisión. Corrige esto:', ...fixes.map(said), ...(kept.length ? ['Sin cambios, para que lo sepas:', ...kept.map(said)] : [])].join('\n')
-  const copy = el('button', { class: 'act', onclick: async () => { try { await navigator.clipboard.writeText(text); copy.textContent = 'Copiado' } catch { copy.textContent = 'Selecciona el texto y cópialo' } } }, 'Copiar')
-  return [el('h1', {}, left ? `Te faltan ${left} de ${guide.length}` : fixes.length ? `${fixes.length} ${fixes.length === 1 ? 'corrección' : 'correcciones'} por pedir` : 'Todo revisado'),
-    el('ol', { class: 'todo' }, ...guide.map((g, i) => el('li', {}, el('button', { class: mark(answers[i]), onclick: () => step(i) }, el('span', { class: 'dot' }), el('small', {}, DO[g.kind]), el('span', {}, g.title), el('small', { class: 'result' }, answers[i]?.label || 'Sin responder'))))),
-    ...(fixes.length ? [el('p', {}, 'Pega esto en Claude Code, en el repositorio. Pasará otra vez por toda la línea y actualizará el PR.'), el('pre', {}, text), copy]
-      : left ? [] : [el('p', {}, 'No pediste cambios. ', r.pr && link(r.pr, 'Apruébalo y únelo en GitHub'), r.pr && '.')]),
-    el('p', { class: 'meta' }, 'Tus respuestas se guardan solo en este navegador.')]
+  const kept = done.filter(x => !x.a.fix && x.a.note?.trim())
+  const text = [`/konstruct:run ${r.ticket}`, 'Mi revisión. Corrige esto:', ...done.filter(x => x.a.fix).map(said), ...(kept.length ? ['Sin cambios, para que lo sepas:', ...kept.map(said)] : [])].join('\n')
+  const copy = el('button', { class: 'act', onclick: async () => { try { await navigator.clipboard.writeText(text); copy.textContent = 'Copiado' } catch { copy.textContent = 'Selecciona el texto y cópialo' } } }, 'Copiar el pedido')
+  return [el('h1', {}, title), el('p', {}, about),
+    ...(fixes && !merged ? [left ? el('p', {}, 'Si no quieres terminar ahora, puedes pedir ya lo que respondiste: pégalo en Claude Code, en el repositorio.') : '', el('pre', {}, text), copy]
+      : r.pr && (merged || !left) ? [link(r.pr, 'Abrir el PR en GitHub', 'act')] : []),
+    ...checklist(guide, answers, step)]
 }
 
 function draw() {
@@ -667,12 +694,13 @@ function draw() {
       .filter(Boolean).flatMap(([text, to], n) => [n ? '/' : '', el('button', { onclick: () => go(to) }, text)])),
     el('h1', {}, r.title),
     el('div', { class: 'meta' }, el('span', {}, link(r.url, r.ticket)), el('span', {}, day(r.created || r.updated)),
-      r.branch && el('code', {}, r.branch), el('span', {}, `Correcciones: ${r.round}`), r.pr && el('span', {}, link(r.pr, 'Ver PR'))),
+      r.branch && el('code', {}, r.branch), r.round ? el('span', {}, `Corregido ${r.round} ${r.round === 1 ? 'vez' : 'veces'}`) : null, r.pr && el('span', {}, link(r.pr, 'Ver PR'))),
     r.classification && ruling(r),
-    el('div', { class: 'line' }, wayBack(r), ...Object.entries(STAGES).map(([k, [name]]) => {
+    el('h2', { class: 'way' }, 'Recorrido'),
+    el('div', { class: 'line' }, wayBack(r), ...Object.entries(STAGES).map(([k, [name, , does]]) => {
       const s = r.stages[k]
       return el('button', { class: `stop ${k} ${s.status}`, 'data-file': STAGES[k][1], disabled: r.files.includes(STAGES[k][1]) ? null : '', title: s.note, onclick: () => go({ run: r.run, file: STAGES[k][1] }) },
-        el('i'), el('b', {}, name), k === 'approve' && r.classification ? el('span', { class: tone(r) }, where(r)) : el('span', {}, STATUS[s.status]), el('span', { 'data-since': s.status === 'running' ? s.started : null }, spent(s)))
+        el('i'), el('b', {}, name), el('span', { class: 'does' }, does), el('span', {}, STATUS[s.status], s.started && ' · ', el('time', { 'data-since': s.status === 'running' ? s.started : null }, spent(s))))
     })),
     el('div', { class: 'detail' },
       el('section', {}, el('h2', {}, 'Artefactos'), papers(r)),
