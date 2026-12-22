@@ -57,7 +57,8 @@ aside { border-right: 1px solid var(--rule); padding: 14px 0 22px; }
 .runs { margin: 0 0 34px; border-bottom: 1px solid var(--rule); }
 .run { display: grid; grid-template-columns: 10px minmax(0, 1fr) 190px 110px 130px; gap: 2px 14px; width: 100%; padding: 11px 10px; border-top: 1px solid var(--rule); }
 .run b { display: block; font-weight: 600; overflow-wrap: anywhere; }
-.run small, .run > span { color: var(--soft); font-size: 13px; }
+.run .waiting { color: var(--warn); }
+.run small:not(.waiting), .run > span { color: var(--soft); font-size: 13px; }
 .run > span { padding-top: 2px; font-variant-numeric: tabular-nums; }
 .crumbs { display: flex; flex-wrap: wrap; gap: 2px 8px; margin-bottom: 8px; color: var(--soft); font-size: 14px; }
 .crumbs button { color: var(--run); text-decoration: underline; }
@@ -141,8 +142,45 @@ dialog::backdrop { background: rgb(0 0 0 / .6); }
 .doc hr { margin: 28px 0; border: 0; border-top: 1px solid var(--rule); }
 .doc .wide { margin: 0 0 18px; overflow-x: auto; }
 .doc table { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 1.5; }
-.doc :is(th, td) { min-width: 96px; padding: 9px 14px 9px 0; border-bottom: 1px solid var(--rule); text-align: left; vertical-align: top; }
+.doc .wide :is(th, td) { min-width: 96px; padding: 9px 14px 9px 0; border-bottom: 1px solid var(--rule); text-align: left; vertical-align: top; }
 .doc th { color: var(--soft); font-weight: 600; }
+
+/* A pull request: its state, then each file with its threads under their line. */
+dialog.live { width: min(1560px, 97vw); }
+.live .pages { grid-template-columns: 250px minmax(0, 1fr); }
+.live .toc button { display: flex; gap: 8px; justify-content: space-between; overflow-wrap: anywhere; }
+.live .toc b { color: var(--warn); font-variant-numeric: tabular-nums; }
+.live .doc { font-size: 15px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 14px; color: var(--soft); font-size: 14px; }
+.chips button { padding: 4px 12px; border: 1px solid var(--rule); border-radius: 6px; }
+.chips button[aria-pressed=true] { border-color: var(--ink); color: var(--ink); font-weight: 600; }
+.notice { margin: 0 0 14px; padding: 9px 14px; border-radius: 6px; background: var(--panel); font-size: 14px; }
+.notice.blocked { color: var(--c); }
+.file { margin: 0 0 14px; border: 1px solid var(--rule); border-radius: 8px; overflow: clip; scroll-margin-top: 10px; }
+.file > summary { position: sticky; top: -26px; z-index: 1; display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 9px 14px; background: var(--panel); cursor: pointer; font: 13px/1.6 var(--mono); }
+.file > summary > span:first-child { margin-right: auto; font-weight: 600; }
+.file > p { margin: 0; padding: 12px 14px; color: var(--soft); font-size: 14px; }
+.plus { color: var(--go); } .minus { color: var(--stop); }
+.diff { table-layout: fixed; }
+.doc .diff { font: 12.5px/1.6 var(--mono); }
+.diff td { padding: 0 10px; white-space: pre-wrap; tab-size: 4; vertical-align: top; }
+.diff .n { width: 52px; padding: 0 8px; color: var(--soft); text-align: right; user-select: none; }
+.diff .add { background: color-mix(in srgb, var(--go) 13%, transparent); }
+.diff .del { background: color-mix(in srgb, var(--stop) 13%, transparent); }
+.diff .hunk td { padding: 5px 10px; background: var(--panel); color: var(--soft); }
+.diff .talk td { padding: 8px 12px 10px 62px; white-space: normal; }
+.thread { max-width: 920px; margin: 0 0 10px; border: 1px solid var(--rule); border-left: 3px solid var(--c, var(--track)); border-radius: 6px; background: var(--bg); font: 15px/1.55 var(--sans); }
+.thread > summary { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; padding: 8px 14px; cursor: pointer; font-size: 13px; color: var(--soft); }
+.old { padding: 12px 14px 4px; }
+.old .thread > pre { margin: 0 14px 10px; max-height: none; font-size: 12px; }
+.said { padding: 10px 14px; border-top: 1px solid var(--rule); }
+.said > div:first-child { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: center; margin-bottom: 6px; font-size: 13px; color: var(--soft); }
+.said > div:first-child b { color: var(--ink); font-size: 14px; }
+.said p { white-space: pre-line; }
+.said > :last-child, .said > :last-child > :last-child { margin-bottom: 0; }
+.said :is(h1, h2, h3, h4) { margin: 0 0 8px; padding: 0; border: 0; font: 600 16px/1.3 var(--narrow); }
+.suggestion::before { content: "Cambio sugerido"; display: block; margin-bottom: 6px; color: var(--go); font: 600 13px var(--sans); }
+.copilot { --c: var(--run); } .bot { --c: var(--soft); } .new { --c: var(--go); }
 ol { list-style: none; margin: 0; padding: 0; max-height: 74vh; overflow-y: auto; }
 ol li { padding: 8px 0; border-top: 1px solid var(--rule); font-size: 14px; overflow-wrap: anywhere; }
 ol time { color: var(--soft); font-size: 13px; font-variant-numeric: tabular-nums; margin-right: 8px; }
@@ -156,7 +194,10 @@ ol b { font-weight: 600; color: var(--c, inherit); }
   dialog { width: 100vw; height: 100dvh; border: 0; border-radius: 0; }
   .sheet header { padding-left: 18px; }
   .pages { grid-template-columns: minmax(0, 1fr); }
-  .toc { display: none; }
+  .pages .toc { display: none; }
+  .live .pages { grid-template-columns: minmax(0, 1fr); }
+  .diff .n { width: 34px; padding: 0 4px; }
+  .diff .talk td { padding-left: 8px; }
   .app { grid-template-columns: minmax(0, 1fr); }
   aside { border: 0; border-bottom: 1px solid var(--rule); padding-bottom: 8px; max-height: 36vh; overflow-y: auto; }
   .run { grid-template-columns: 10px minmax(0, 1fr); }
@@ -208,18 +249,18 @@ const KIND = { created: 'creada', branch: 'rama', repair: 'corrección', decisio
 const FILES = { 'brief.md': 'Brief', 'spec.md': 'Especificación', 'spec.json': 'Tests por criterio', 'check-red.json': 'Tests en rojo, antes del build',
   'build.md': 'Qué cambió', 'check-green.json': 'Tests en verde, después del build', 'verify.md': 'Cobertura', 'mutations.json': 'Mutaciones',
   'check-mutate.json': 'Resultado de las mutaciones', 'security.md': 'Revisión de seguridad', 'review.md': 'Revisión de código', 'comments.md': 'Comentarios del PR', 'pr.md': 'Pull request' }
-let runs = [], repos = [], last = '', page = null, reading = null
+let runs = [], repos = [], last = '', page = null, reading = null, pulls = {}, only = 'open'
 
 // Everything shown comes from tickets and agents: text nodes only, never innerHTML.
 function el(tag, props = {}, ...kids) {
   const n = document.createElement(tag)
   for (const [k, v] of Object.entries(props)) k.startsWith('on') ? n[k] = v : v != null && n.setAttribute(k, v)
-  n.append(...kids.filter(k => k != null))
+  n.append(...kids.filter(k => k != null && k !== false))
   return n
 }
 
 // --- markdown: what agents write, nothing more. Raw HTML stays as text.
-const INLINE = /(`+)(.+?)\1(?!`)|\*\*(.+?)\*\*|~~(.+?)~~|\[([^\]]+)\]\(([^)\s]+)\)|(https?:\/\/[^\s<>()]*[^\s<>().,;:!?»"'])|(?<![\w*])\*([^\s*](?:[^*]*[^\s*])?)\*(?![\w*])/g
+const INLINE = /(`+)(.+?)\1(?!`)|\*\*(.+?)\*\*|~~(.+?)~~|\[([^\]]+)\]\(([^)\s]+)\)|(https?:\/\/[^\s<>()]*[^\s<>().,;:!?»"'])|(?<![\w*])\*([^\s*](?:[^*]*[^\s*])?)\*(?![\w*])/gs
 function inline(s) {
   const out = []
   let at = 0
@@ -249,7 +290,7 @@ function markdown(text) {
       const code = []
       for (n++; n < lines.length && !/^\s*```\s*$/.test(lines[n]); n++) code.push(lines[n])
       n++
-      out.push(el('pre', {}, el('code', {}, code.join('\n'))))
+      out.push(el('pre', { class: /```suggestion/.test(line) ? 'suggestion' : null }, el('code', {}, code.join('\n'))))
     } else if (head) { out.push(el(`h${head[1].length}`, {}, ...inline(head[2]))); n++ }
     else if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { out.push(el('hr')); n++ }
     else if (table(n)) {
@@ -282,7 +323,7 @@ function markdown(text) {
     } else {
       const words = [line.trim()]
       for (n++; n < lines.length && lines[n].trim() && !STARTS.test(lines[n]) && !table(n); n++) words.push(lines[n].trim())
-      out.push(el('p', {}, ...inline(words.join(' '))))
+      out.push(el('p', {}, ...inline(words.join('\n'))))
     }
   }
   return out
@@ -338,11 +379,14 @@ function drawNav(at) {
     }))))
 }
 
+const waiting = r => pulls[r.run]?.state === 'OPEN' && pulls[r.run].open ? `${pulls[r.run].open} ${pulls[r.run].open === 1 ? 'comentario pendiente' : 'comentarios pendientes'}` : null
+
 function drawRuns(at) {
   const mine = runs.filter(r => within(r, at)), repo = repos.find(x => x.repo === at.repo)
   const section = (title, list) => list.length ? [el('h2', {}, `${title} (${list.length})`), el('div', { class: 'runs' }, ...list.map(r =>
     el('button', { class: `run ${tone(r)}`, onclick: () => go({ run: r.run }) }, el('span', { class: 'dot' }),
-      el('div', {}, el('b', {}, r.title), el('small', {}, [r.ticket, r.client, r.project, r.repo_name].filter(Boolean).join(' · '))),
+      el('div', {}, el('b', {}, r.title), el('small', {}, [r.ticket, r.client, r.project, r.repo_name].filter(Boolean).join(' · ')),
+        waiting(r) && el('small', { class: 'waiting' }, ` · ${waiting(r)}`)),
       el('span', {}, r.classification ? tag(r) : where(r)), el('span', {}, r.round === 1 ? '1 corrección' : `${r.round} correcciones`), el('span', {}, day(r.updated)))))] : []
   document.getElementById('main').replaceChildren(
     el('h1', { style: 'margin-bottom: 26px' }, repo?.name || at.project || at.client || ('client' in at ? 'Sin clasificar' : 'Todas las tareas')),
@@ -374,7 +418,8 @@ function draw() {
     })),
     el('div', { class: 'detail' },
       el('section', {}, el('h2', {}, 'Artefactos'),
-        files.length ? el('div', { class: 'files' }, ...files.map(f => el('button', { 'data-file': f, 'aria-haspopup': 'dialog', onclick: () => go({ run: r.run, file: f }) }, el('b', {}, FILES[f] || f), el('small', {}, f))))
+        files.length || r.pr ? el('div', { class: 'files' }, r.pr && el('button', { 'data-file': 'pr', 'aria-haspopup': 'dialog', onclick: () => go({ run: r.run, file: 'pr' }) },
+          el('b', {}, 'Cambios y comentarios del PR'), el('small', { class: waiting(r) && 'tag changes' }, waiting(r) || 'en vivo')), ...files.map(f => el('button', { 'data-file': f, 'aria-haspopup': 'dialog', onclick: () => go({ run: r.run, file: f }) }, el('b', {}, FILES[f] || f), el('small', {}, f))))
           : el('p', { class: 'meta' }, 'Los agentes todavía no han escrito nada.')),
       el('section', {}, el('h2', {}, 'Actividad'), el('ol', {}, ...r.events.slice().reverse().map(e =>
         el('li', { class: e.kind }, el('time', { datetime: e.at }, new Date(e.at).toLocaleString('es', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })),
@@ -384,17 +429,20 @@ function draw() {
 // The artifact on screen is part of the address, so it survives a reload and Back closes it.
 const reader = document.getElementById('reader'), part = name => document.getElementById(`reader-${name}`)
 async function read(r, file) {
-  if (!r?.files.includes(file)) { reading = null; return reader.close() }
+  const live = file === 'pr' && r?.pr
+  if (!live && !r?.files.includes(file)) { reading = null; return reader.close() }
   const view = `${r.run}/${file}`
   if (reading?.view !== view) {
     reading = { view }
-    part('title').textContent = FILES[file] || file
-    part('file').textContent = `${r.ticket} · ${file}`
+    reader.classList.toggle('live', !!live)
+    part('title').textContent = live ? 'Cambios y comentarios' : FILES[file] || file
+    part('file').textContent = live ? r.pr.replace(/^https:\/\/[^/]+\/(.+)\/pull\//, '$1#') : `${r.ticket} · ${file}`
     part('toc').replaceChildren()
     part('doc').replaceChildren('Cargando…')
   }
   if (!reader.open) { reader.showModal(); part('doc').focus() }
   const now = reading
+  if (live) return now.watching || watch(r, now)
   let text = null
   try {
     const x = await fetch(`/api/file?run=${encodeURIComponent(r.run)}&name=${encodeURIComponent(file)}`)
@@ -421,6 +469,129 @@ part('close').onclick = leave
 reader.onclick = e => { if (e.target === reader) leave() }
 reader.onclose = leave  // Esc
 
+// --- the pull request, live
+const TROUBLE = { missing: 'Falta la CLI de GitHub. Instala gh y ejecuta gh auth login.', auth: 'gh no tiene una sesión válida. Ejecuta gh auth login.',
+  network: 'Sin conexión con GitHub.', access: 'GitHub no encuentra este PR, o tu cuenta de gh no tiene acceso.', other: 'GitHub devolvió un error.' }
+const ONLY = { open: ['Pendientes', t => !t.resolved], all: ['Todos', () => true],
+  copilot: ['Copilot', t => t.comments[0].kind === 'copilot'], person: ['Personas', t => t.comments.some(c => c.kind === 'person')] }
+const clock = iso => new Date(iso).toLocaleTimeString('es')
+const when = iso => new Date(iso).toLocaleString('es', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+
+async function watch(r, now) {
+  now.watching = true
+  Object.assign(now, { opened: new Map(), seen: null, fresh: new Set() })
+  while (reading === now) {
+    if (!document.hidden) {
+      let data
+      try { data = await (await fetch(`/api/pr?run=${encodeURIComponent(r.run)}`)).json() } catch { data = { ...now.data, error: 'network' } }
+      if (reading !== now) return
+      const ids = [...(data.talk || []), ...(data.threads || []).flatMap(t => t.comments)].map(c => c.id)
+      if (now.seen) ids.filter(id => !now.seen.has(id)).forEach(id => now.fresh.add(id))
+      if (data.talk) now.seen = new Set(ids)
+      const { at, ...rest } = data, same = JSON.stringify(rest)
+      now.data = data
+      if (same !== now.same) { now.same = same; drawPull(r, now) }
+      const n = document.getElementById('read-at')
+      if (n && at) n.textContent = `Leído a las ${clock(at)}`
+    }
+    await new Promise(next => { now.wake = next; setTimeout(next, 15000) })
+  }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) reading?.wake?.() })
+
+// GitHub comments carry HTML. Its text is kept, the known tags go, and code is left alone.
+const plain = s => s.replace(/<!--[\s\S]*?-->/g, '').split(/(```[\s\S]*?```|`[^`\n]*`)/).map((x, i) => i % 2 ? x : x
+  .replace(/<picture>[\s\S]*?<\/picture>|<img\b[^>]*>/gi, m => { const alt = m.match(/alt="([^"]*)"/i)?.[1]; return alt ? `**${alt}** ` : '' })
+  .replace(/<\/?(strong|b)>/gi, '**').replace(/<\/?code>/gi, '`').replace(/<li>/gi, '\n- ').replace(/<(br|\/summary|\/p|\/li|\/?ul|\/?ol)\s*\/?>/gi, '\n')
+  .replace(/<\/?(details|summary|sub|sup|em|i|p|div|span|a|h[1-6])\b[^>]*>/gi, '').replace(/\\([[\]()#>.!-])/g, '$1').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&')).join('')
+
+const REVIEW = { APPROVED: ['Aprobó', 'done'], CHANGES_REQUESTED: ['Pide cambios', 'changes'], DISMISSED: ['Descartada', 'bot'] }
+const chip = (text, tone) => el('span', { class: `tag ${tone}` }, text)
+const said = (c, now) => el('div', { class: 'said' },
+  el('div', {}, el('b', {}, c.kind === 'copilot' ? 'Copilot' : c.author), c.kind === 'bot' && chip('Bot', 'bot'), REVIEW[c.review] && chip(...REVIEW[c.review]),
+    now.fresh.has(c.id) && chip('Nuevo', 'new'), link(c.url, when(c.at))),
+  el('div', {}, ...markdown(plain(c.body))))
+
+function thread(t, now, loose) {
+  const first = t.comments[0], lines = t.line && (t.start && t.start !== t.line ? `Líneas ${t.start}–${t.line}` : `Línea ${t.line}`)
+  return keep(now, t.id, !t.resolved || t.comments.some(c => now.fresh.has(c.id)), el('details', { class: `thread ${t.resolved ? 'done' : 'changes'}` },
+    el('summary', {}, chip(t.resolved ? 'Resuelto' : 'Pendiente', t.resolved ? 'done' : 'changes'), t.outdated && chip('Desactualizado', 'bot'),
+      el('span', {}, [first.kind === 'copilot' ? 'Copilot' : first.author, lines, t.comments.length > 1 && `${t.comments.length} mensajes`].filter(Boolean).join(' · '))),
+    loose && t.hunk ? el('pre', {}, t.hunk.split('\n').slice(-5).join('\n')) : null, ...t.comments.map(c => said(c, now))))
+}
+// What the user opened or closed stays that way when new data arrives.
+function keep(now, id, open, box) {
+  box.open = now.opened.get(id) ?? open
+  box.querySelector('summary').addEventListener('click', () => now.opened.set(id, !box.open))
+  return box
+}
+
+function diff(file, threads, now) {
+  const rows = [], placed = new Set()
+  let a = 0, b = 0
+  for (const line of (file.patch || '').split('\n')) {
+    const hunk = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/), sign = line[0]
+    if (hunk) { a = +hunk[1]; b = +hunk[2]; rows.push(el('tr', { class: 'hunk' }, el('td', { colspan: 3 }, line))); continue }
+    if (sign === '\\' || !line) continue
+    const left = sign === '+' ? null : a++, right = sign === '-' ? null : b++
+    rows.push(el('tr', { class: sign === '+' ? 'add' : sign === '-' ? 'del' : null }, el('td', { class: 'n' }, left ?? ''), el('td', { class: 'n' }, right ?? ''), el('td', {}, line)))
+    const here = threads.filter(t => t.line && t.line === (t.side === 'LEFT' ? left : right))
+    here.forEach(t => placed.add(t))
+    if (here.length) rows.push(el('tr', { class: 'talk' }, el('td', { colspan: 3 }, ...here.map(t => thread(t, now)))))
+  }
+  const loose = threads.filter(t => !placed.has(t))
+  return [loose.length ? el('div', { class: 'old' }, ...loose.map(t => thread(t, now, true))) : null,
+    file.patch ? el('table', { class: 'diff' }, el('colgroup', {}, el('col', { class: 'n' }), el('col', { class: 'n' }), el('col')), el('tbody', {}, ...rows))
+      : el('p', {}, file.status === 'renamed' ? 'Solo cambió de nombre.' : 'GitHub no entrega el diff de este archivo: es binario o demasiado grande.')].filter(Boolean)
+}
+
+function drawPull(r, now) {
+  const d = now.data, doc = part('doc'), top = doc.scrollTop
+  const trouble = d.error && el('p', { class: 'notice blocked', role: 'status' }, `${TROUBLE[d.error] || TROUBLE.other}${d.at ? ` Ves los datos de las ${clock(d.at)}.` : ''}${d.error === 'other' && d.detail ? ` ${d.detail}` : ''}`)
+  if (!d.threads) { part('toc').replaceChildren(); return doc.replaceChildren(trouble) }
+  const open = d.threads.filter(t => !t.resolved), list = d.threads.filter(ONLY[only][1])
+  const talk = d.talk.filter(c => only === 'copilot' ? c.kind === 'copilot' : only === 'person' ? c.kind === 'person' : true)
+  const gone = list.filter(t => !d.files.some(f => f.path === t.path)), c = d.checks
+  const state = d.state === 'MERGED' ? ['Unido', 'done'] : d.state === 'CLOSED' ? ['Cerrado', 'blocked'] : d.draft ? ['Borrador', 'bot'] : ['Abierto', 'running']
+  const files = d.files.map(f => {
+    const own = list.filter(t => t.path === f.path), left = own.filter(t => !t.resolved).length
+    const box = el('details', { class: 'file' }, el('summary', {}, el('span', {}, f.from ? `${f.from} → ${f.path}` : f.path),
+      left ? chip(`${left} pendiente${left > 1 ? 's' : ''}`, 'changes') : null, el('span', { class: 'plus' }, `+${f.add}`), el('span', { class: 'minus' }, `−${f.del}`)))
+    keep(now, f.path, own.length > 0 || (d.files.length <= 8 && f.add + f.del <= 400), box)
+    // Rows are built when the file opens: a big pull request has thousands.
+    const fill = () => { if (box.open && box.children.length === 1) box.append(...diff(f, own, now)) }
+    box.ontoggle = fill
+    fill()
+    return { f, left, box }
+  })
+  const short = path => { const [name, folder] = path.split('/').reverse(); return folder && d.files.filter(f => f.path.split('/').pop() === name).length > 1 ? `${folder}/${name}` : name }
+  const jump = (text, box, left, title) => el('button', { title, onclick: () => { if (box.tagName === 'DETAILS') { box.open = true; box.ontoggle() } box.scrollIntoView() } }, el('span', {}, text), left ? el('b', {}, left) : null)
+  const chat = talk.length ? el('section', {}, ...talk.map(x => keep(now, x.id, x.kind === 'person' || now.fresh.has(x.id), el('details', { class: `thread ${x.kind}` },
+    el('summary', {}, el('span', {}, `Comentario general de ${x.kind === 'copilot' ? 'Copilot' : x.author}`), now.fresh.has(x.id) && chip('Nuevo', 'new')), said(x, now))))) : null
+  doc.replaceChildren(...[
+    el('h1', {}, d.title), trouble,
+    el('div', { class: 'chips' }, chip(...state),
+      c && chip(c.state === 'SUCCESS' ? 'CI en verde' : /FAIL|ERROR/.test(c.state) ? 'CI en rojo' : 'CI en curso', c.state === 'SUCCESS' ? 'done' : /FAIL|ERROR/.test(c.state) ? 'blocked' : 'running'),
+      d.decision === 'APPROVED' ? chip('Aprobado', 'done') : d.decision === 'CHANGES_REQUESTED' ? chip('Piden cambios', 'changes') : null, d.conflicts && chip('Con conflictos', 'blocked'),
+      el('span', { class: 'plus' }, `+${d.add}`), el('span', { class: 'minus' }, `−${d.del}`), el('span', {}, link(d.url, 'Abrir en GitHub')), el('span', { id: 'read-at' }, d.at ? `Leído a las ${clock(d.at)}` : '')),
+    c?.failed.length ? el('p', { class: 'notice' }, `Fallan: ${c.failed.join(', ')}`) : null,
+    open.length && d.state === 'OPEN' ? el('p', { class: 'notice' }, 'Para atender los pendientes cuando quieras: ', el('code', {}, `/konstruct:run ${r.ticket}`)) : null,
+    el('div', { class: 'chips', role: 'group', 'aria-label': 'Filtrar comentarios' }, ...Object.entries(ONLY).map(([k, [name, test]]) =>
+      el('button', { 'aria-pressed': k === only, onclick: () => { only = k; now.opened.clear(); drawPull(r, now); doc.querySelector('[aria-pressed=true]').focus() } }, `${name} (${d.threads.filter(test).length})`))),
+    chat, ...gone.map(t => thread(t, now, true)), ...files.map(x => x.box)].filter(Boolean))
+  part('toc').replaceChildren(...[chat && jump('Conversación', chat), ...files.map(x => jump(short(x.f.path), x.box, x.left, x.f.path))].filter(Boolean))
+  doc.scrollTop = top
+}
+
+// Pending comments in the lists. Every two minutes, only while someone is looking.
+async function count() {
+  if (!document.hidden && runs.some(r => r.pr)) try {
+    const next = await (await fetch('/api/pending')).json()
+    if (JSON.stringify(next) !== JSON.stringify(pulls)) { pulls = next; draw() }
+  } catch {}
+  setTimeout(count, runs.length ? 120000 : 3000)
+}
+
 async function poll() {
   try {
     const text = await (await fetch('/api/runs')).text()
@@ -431,7 +602,7 @@ async function poll() {
   } catch { document.getElementById('offline').hidden = false }
   setTimeout(poll, 2000)
 }
-poll()
+poll().then(count)
 </script>
 </body>
 </html>

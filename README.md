@@ -40,6 +40,7 @@ Ponytail se instala como dependencia. Para probar sin instalar: `claude --plugin
 ```
 
 - **Un ticket por run**, cada uno en su worktree. Para varios, abre una sesión por ticket: el board los muestra todos.
+- **Los comentarios del PR, en vivo:** cada tarea con PR en GitHub tiene "Cambios y comentarios" en el board, con el diff, cada hilo bajo su línea y si es de Copilot, de otro bot o de una persona. Lee con tu sesión de `gh` cada 15 s mientras lo miras; no responde ni resuelve nada.
 - **Para atender los comentarios de un PR ya entregado**, repite `/konstruct:run` con el mismo ticket.
 - **Se detiene solo** si falta una regla de negocio, hay una dependencia sin cumplir o las correcciones no convergen.
 - **El board** reúne todos los repos por cliente, proyecto y repositorio, con lo que está en curso y el historial completo. Esa organización se guarda en `~/.konstruct/projects.json`, nunca en el repo.

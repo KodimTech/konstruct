@@ -478,16 +478,91 @@ class Board(Base):
         self.assertEqual(get("/api/file?run=../..&name=brief.md")[0], 404)
         self.assertEqual(get("/api/runs", host="evil.example")[0], 403)
 
+    def test_pull_request(self):
+        self.start()
+        state = json.loads((self.run_dir / "state.json").read_text())
+        url = "https://github.com/acme/shop/pull/7"
+        (self.run_dir / "state.json").write_text(json.dumps({**state, "pr": url}))
+        answers, calls = self.tmp / "gh", self.tmp / "gh-calls"
+        answers.mkdir()
+        (self.tmp / "tools/gh").write_text(f"""#!/bin/sh
+echo "$@" | tr '\\n' ' ' >> {calls}; echo >> {calls}
+if [ -f {answers}/error ]; then cat {answers}/error >&2; exit 1; fi
+case "$*" in *pulls/7/files*) cat {answers}/files;; *p0:repository*) cat {answers}/counts;; *after=*) cat {answers}/page2;; *) cat {answers}/page1;; esac
+""")
+        (self.tmp / "tools/gh").chmod(0o755)
+
+        def comment(n, login, kind="User", body="<b>hi</b>"):
+            return {"id": f"c{n}", "url": f"{url}#c{n}", "body": body, "createdAt": f"2026-01-0{n}T00:00:00Z", "diffHunk": "@@ -1 +1 @@", "author": {"login": login, "__typename": kind}}
+
+        def page(threads, after=None, **over):
+            pr = {"title": "T", "state": "OPEN", "isDraft": False, "mergeable": "CONFLICTING", "reviewDecision": None, "headRefOid": "abc", "additions": 1, "deletions": 0,
+                  "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "FAILURE", "contexts": {"totalCount": 2, "nodes": [{"name": "lint", "conclusion": "FAILURE"}, {"context": "ci", "state": "SUCCESS"}]}}}}]},
+                  "reviews": {"nodes": [{**comment(n, "copilot-pull-request-reviewer", "Bot", f"summary {n}"), "state": "COMMENTED"} for n in (1, 2)] + [{**comment(3, "ana", body=""), "state": "APPROVED"}, {**comment(4, "luis", body=""), "state": "COMMENTED"}]},
+                  "comments": {"nodes": [{**comment(5, "x"), "author": None}]},
+                  "reviewThreads": {"pageInfo": {"hasNextPage": bool(after), "endCursor": after}, "nodes": [
+                      {"id": f"t{n}", "isResolved": n == 2, "isOutdated": False, "path": "calc.py", "line": 1, "startLine": None, "diffSide": "RIGHT", "comments": {"nodes": [comment(n, "copilot-pull-request-reviewer", "Bot")]}} for n in threads]}}
+            return json.dumps({"data": {"repository": {"pullRequest": {**pr, **over}}}})
+
+        (answers / "page1").write_text(page([1, 2], after="next"))
+        (answers / "page2").write_text(page([3]))
+        (answers / "files").write_text(json.dumps([[{"filename": "calc.py", "status": "modified", "additions": 1, "deletions": 0, "patch": "@@ -1 +1 @@\n+x"}], [{"filename": "logo.png", "status": "added", "additions": 0, "deletions": 0}]]))
+        (answers / "counts").write_text(json.dumps({"data": {"p0": {"pullRequest": {"state": "OPEN", "reviewThreads": {"nodes": [{"isResolved": True}, {"isResolved": False}]}}}}}))
+
+        code = f"import sys, json; sys.path.insert(0, {str(ROOT / 'scripts')!r}); sys.dont_write_bytecode = True; import github; u = {url!r}; show = lambda x: print(json.dumps(x));"
+
+        def ask(more):
+            r = subprocess.run([sys.executable, "-c", code + more], env=self.env, capture_output=True, text=True)
+            self.assertEqual(r.stderr, "")
+            return [json.loads(line) for line in r.stdout.splitlines()]
+
+        d = ask("show(github.pull(u))")[0]
+        self.assertEqual([(t["id"], t["resolved"]) for t in d["threads"]], [("t1", False), ("t2", True), ("t3", False)])  # both pages
+        self.assertEqual([(c["author"], c["kind"], c["body"]) for c in d["talk"]],
+                         [("copilot-pull-request-reviewer", "copilot", "summary 2"), ("ana", "person", ""), ("ghost", "person", "<b>hi</b>")])
+        self.assertEqual((d["checks"]["failed"], d["conflicts"], [f["patch"] for f in d["files"]], d["error"]), (["lint"], True, ["@@ -1 +1 @@\n+x", None], None))
+        # Same commit: the diff is not asked again. GitHub down: the last copy, and why.
+        calls.write_text("")
+        _, again, down = ask(f"show(github.pull(u)); show(github.pull(u, 0)); open({str(answers / 'error')!r}, 'w').write('error connecting to api.github.com'); show(github.pull(u, 0))")
+        self.assertEqual(calls.read_text().count("/files"), 1)
+        self.assertEqual((again["error"], down["error"], down["threads"], down["at"]), (None, "network", again["threads"], again["at"]))
+        for text, kind in (("To get started with GitHub CLI, please run:  gh auth login", "auth"), ("gh: Not Found (HTTP 404)", "access"), ("boom", "other")):
+            (answers / "error").write_text(text)
+            self.assertEqual(ask("show(github.pull(u))")[0], {"error": kind, "detail": text})
+        (self.tmp / "tools/gh").rename(self.tmp / "gh-away")
+        self.assertEqual(ask("import os; os.environ['PATH'] = '/nowhere'; github.PLACES = []; show(github.pull(u)); show(github.pull('https://evil.example/x'))"),
+                         [{"error": "missing", "detail": ""}, {"error": "access", "detail": "not a pull request URL"}])
+        (self.tmp / "gh-away").rename(self.tmp / "tools/gh")
+        (answers / "error").unlink()
+        calls.write_text("")
+        self.assertEqual(ask("show(github.pending([u])); show(github.pending([u]))"), [{url: {"state": "OPEN", "open": 1}}] * 2)
+        self.assertEqual(calls.read_text().count("graphql"), 1)
+        # Through the board: only a run's own pull request can be read.
+        port = "45919"
+        self.addCleanup(subprocess.run, [sys.executable, str(BOARD), "stop", "--port", port], env=self.env, capture_output=True)
+        subprocess.run([sys.executable, str(BOARD), "start", "--port", port], env=self.env, check=True, capture_output=True)
+
+        def get(path):
+            c = http.client.HTTPConnection("127.0.0.1", int(port), timeout=10)
+            c.request("GET", path)
+            r = c.getresponse()
+            return r.status, json.loads(r.read())
+
+        run = get("/api/runs")[1]["runs"][0]["run"]
+        self.assertEqual(get(f"/api/pr?run={run}")[1]["name"], "acme/shop#7")
+        self.assertEqual(get("/api/pending")[1], {run: {"state": "OPEN", "open": 1}})
+        self.assertEqual(get("/api/pr?run=" + url)[0], 404)
+
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_markdown_reader(self):
         html = (ROOT / "scripts/board.html").read_text()
         code = html[html.index("function el("):html.index("const mins =")]
         cases = {
             "# A `b` **c**": "<h1>A <code>b</code> <strong>c</strong></h1>",
-            "one\ntwo\n\nthree": "<p>one two</p><p>three</p>",
+            "one\ntwo\n\nthree": "<p>one\ntwo</p><p>three</p>",
             "- [ ] AC1: x\n- [x] y": '<ul><li class="check"><input type="checkbox" disabled=""></input><b class="ac">AC1</b>x</li>'
                                      '<li class="check"><input type="checkbox" disabled="" checked=""></input>y</li></ul>',
-            "- a\n  more\n  - b\n- c": "<ul><li>a more<ul><li>b</li></ul></li><li>c</li></ul>",
+            "- a\n  more\n  - b\n- c": "<ul><li>a\nmore<ul><li>b</li></ul></li><li>c</li></ul>",
             "3. a\n\n4. b\n\nend": '<ol start="3"><li>a</li><li>b</li></ol><p>end</p>',
             "| A | B |\n| --- | --- |\n| `x|y` | z \\| w |": '<div class="wide"><table><thead><tr><th>A</th><th>B</th></tr></thead><tbody>'
                                                             "<tr><td><code>x|y</code></td><td>z | w</td></tr></tbody></table></div>",
@@ -514,6 +589,30 @@ const document = { createElement: t => new N(t) }
         for (source, want), got in zip(cases.items(), json.loads(r.stdout)):
             with self.subTest(source):
                 self.assertEqual(got, want)
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_pull_request_page(self):
+        html = (ROOT / "scripts/board.html").read_text()
+        code = html[html.index("const plain ="):html.index("const REVIEW =")] + html[html.index("function diff("):html.index("function drawPull(")]
+        run = """
+const el = (tag, p, ...kids) => tag === 'td' ? kids.join('') : tag === 'tr' ? kids.join('|') : tag === 'col' ? '' : kids.filter(Boolean).join('\\n').trim()
+const thread = t => `<${t.id}>`
+const file = { patch: '@@ -5,3 +5,3 @@ f\\n a\\n-b\\n+c\\n d\\n\\\\ No newline at end of file' }
+const at = (id, line, side) => ({ id, line, side })
+console.log(JSON.stringify([diff(file, [at('new', 6, 'RIGHT'), at('old', 6, 'LEFT'), at('far', 90, 'RIGHT'), at('gone', null, 'RIGHT')]).join('\\n'),
+  diff({ patch: null }, [])[0], ...JSON.parse(process.argv[1]).map(plain)]))"""
+        cases = {
+            "<!-- x --><details><summary><strong>3 issues</strong></summary>\n- <picture><source><img alt=\"High\"></picture> a": "**3 issues**\n\n- **High**  a",
+            "`<b>` &lt;T&gt; List<String> <script>x</script> \\[P3\\]": "`<b>` <T> List<String> <script>x</script> [P3]",
+            "```\n<b>\n```": "```\n<b>\n```",
+        }
+        r = subprocess.run(["node", "-e", code + run, "--", json.dumps(list(cases))], capture_output=True, text=True, timeout=20)
+        self.assertEqual(r.stderr, "")
+        table, binary, *texts = json.loads(r.stdout)
+        # Each thread under its line, on its side; what is no longer in the diff goes first.
+        self.assertEqual(table.split("\n"), ["<far>", "<gone>", "@@ -5,3 +5,3 @@ f", "5|5| a", "6||-b", "<old>", "|6|+c", "<new>", "7|7| d"])
+        self.assertIn("binario", binary)
+        self.assertEqual(texts, list(cases.values()))
 
     @unittest.skipUnless(sys.platform == "darwin", "launchd")
     def test_always_survives_plugin_updates(self):

@@ -19,6 +19,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+import github
+
 PAGE = Path(__file__).with_name("board.html")
 PORT = int(os.environ.get("KONSTRUCT_PORT") or 4517)
 LABEL = "tech.kodim.konstruct.board"
@@ -93,6 +95,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, json.dumps({"app": "konstruct", "pid": os.getpid(), "file": __file__}).encode())
         if url.path == "/api/runs":
             return self.reply(200, json.dumps(board()).encode())
+        if url.path == "/api/pr":
+            run = parse_qs(url.query).get("run", [""])[0]
+            found = next((s["pr"] for s in runs() if s["run"] == run and s.get("pr")), None)
+            return self.reply(200, json.dumps(github.pull(found)).encode()) if found else self.reply(404, b"{}")
+        if url.path == "/api/pending":
+            prs = {s["run"]: s["pr"] for s in runs() if s.get("pr")}
+            data = github.pending(list(prs.values())) if prs else {}
+            return self.reply(200, json.dumps({run: data[u] for run, u in prs.items() if u in data}).encode())
         if url.path == "/api/file":
             q = parse_qs(url.query)
             body = read_file(q.get("run", [""])[0], q.get("name", [""])[0])
@@ -137,7 +147,7 @@ def copy_files():
     """The plugin's folder changes with every version; the service runs this copy. True if it changed."""
     folder, changed = home() / "board", False
     folder.mkdir(parents=True, exist_ok=True)
-    for src in (Path(__file__), PAGE):
+    for src in (Path(__file__), Path(github.__file__), PAGE):
         dst = folder / src.name
         if not dst.exists() or dst.read_bytes() != src.read_bytes():
             shutil.copyfile(src, dst)
