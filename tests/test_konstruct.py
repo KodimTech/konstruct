@@ -432,6 +432,45 @@ class Board(Base):
         self.assertEqual(get("/api/file?run=../..&name=brief.md")[0], 404)
         self.assertEqual(get("/api/runs", host="evil.example")[0], 403)
 
+    @unittest.skipUnless(sys.platform == "darwin", "launchd")
+    def test_always_survives_plugin_updates(self):
+        """With a fake launchctl that starts what the plist says: never touches the real launchd."""
+        fake, port = self.tmp / "bin", "45918"
+        fake.mkdir()
+        (fake / "launchctl").write_text(f"""#!{sys.executable}
+import plistlib, subprocess, sys
+open("{self.tmp}/calls", "a").write(sys.argv[1] + "\\n")
+if sys.argv[1] == "bootstrap":
+    p = plistlib.load(open(sys.argv[3], "rb"))
+    subprocess.run(["pkill", "-f", p["ProgramArguments"][1]])
+    subprocess.Popen(p["ProgramArguments"], env=p["EnvironmentVariables"], start_new_session=True,
+                     stdin=-3, stdout=-3, stderr=-3)
+""")
+        (fake / "launchctl").chmod(0o755)
+        env = {**self.env, "HOME": str(self.tmp), "PATH": f"{fake}:{os.environ['PATH']}"}
+        plist = self.tmp / "Library/LaunchAgents/tech.kodim.konstruct.board.plist"
+
+        def board(action):
+            r = subprocess.run([sys.executable, str(BOARD), action, "--port", port], env=env, capture_output=True, text=True)
+            self.assertEqual((r.returncode, r.stderr), (0, ""))
+            return r.stdout.strip()
+
+        def calls():
+            return (self.tmp / "calls").read_text().split().count("bootstrap")
+
+        self.addCleanup(subprocess.run, [sys.executable, str(BOARD), "stop", "--port", port], env=env, capture_output=True)
+        board("always")
+        self.assertNotIn(str(ROOT), plist.read_text())  # nothing points at the versioned plugin folder
+        board("start")
+        self.assertEqual(calls(), 1)  # already running and up to date
+        (self.tmp / "home/board/board.html").write_text("old version")
+        board("start")
+        self.assertEqual(calls(), 2)
+        self.assertNotEqual((self.tmp / "home/board/board.html").read_text(), "old version")
+        self.assertEqual(board("stop"), "stopped")
+        self.assertFalse(plist.exists())
+        self.assertEqual(board("stop"), "not running")
+
 
 if __name__ == "__main__":
     unittest.main()

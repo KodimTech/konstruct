@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """konstruct board: read-only local web page over every run in ~/.konstruct.
 
-board.py start | stop | serve   [--port N]
+board.py start | always | stop | serve   [--port N]
+
+`always` keeps it running as a macOS login service; `stop` also turns that off.
 """
 import argparse
 import http.client
 import json
 import os
+import plistlib
+import shutil
 import signal
 import subprocess
 import sys
@@ -17,6 +21,7 @@ from urllib.parse import parse_qs, urlparse
 
 PAGE = Path(__file__).with_name("board.html")
 PORT = int(os.environ.get("KONSTRUCT_PORT") or 4517)
+LABEL = "tech.kodim.konstruct.board"
 
 
 def home():
@@ -108,37 +113,106 @@ def health(port):
         return None
 
 
-def main():
-    p = argparse.ArgumentParser()
-    p.add_argument("action", choices=["start", "stop", "serve"])
-    p.add_argument("--port", type=int, default=PORT)
-    a = p.parse_args()
-    url = f"http://localhost:{a.port}"
-    if a.action == "serve":
-        ThreadingHTTPServer(("127.0.0.1", a.port), Handler).serve_forever()
-    alive = health(a.port)
-    if a.action == "stop":
-        if alive:
-            os.kill(alive["pid"], signal.SIGTERM)
-        print("stopped" if alive else "not running")
+def wait(port, up=True):
+    for _ in range(50):
+        if bool(health(port)) == up:
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def agent():
+    return Path.home() / "Library/LaunchAgents" / f"{LABEL}.plist"
+
+
+def launchctl(*args):
+    return subprocess.run(["launchctl", *args], capture_output=True, text=True)
+
+
+def is_service(port):
+    return agent().exists() and str(port) in plistlib.loads(agent().read_bytes())["ProgramArguments"]
+
+
+def copy_files():
+    """The plugin's folder changes with every version; the service runs this copy. True if it changed."""
+    folder, changed = home() / "board", False
+    folder.mkdir(parents=True, exist_ok=True)
+    for src in (Path(__file__), PAGE):
+        dst = folder / src.name
+        if not dst.exists() or dst.read_bytes() != src.read_bytes():
+            shutil.copyfile(src, dst)
+            changed = True
+    return changed
+
+
+def kill(port):
+    if alive := health(port):
+        os.kill(alive["pid"], signal.SIGTERM)
+        wait(port, up=False)
+    return bool(alive)
+
+
+def load_service():
+    launchctl("bootout", f"gui/{os.getuid()}/{LABEL}")
+    for _ in range(20):  # bootout returns before launchd has really let go
+        if (r := launchctl("bootstrap", f"gui/{os.getuid()}", str(agent()))).returncode == 0:
+            return
+        time.sleep(0.25)
+    sys.exit(f"launchd refused the service: {r.stderr.strip()}")
+
+
+def always(port):
+    if sys.platform != "darwin":
+        sys.exit("`always` works on macOS only; on Linux run `board.py serve` from a systemd user unit")
+    copy_files()
+    launchctl("bootout", f"gui/{os.getuid()}/{LABEL}")
+    kill(port)
+    agent().parent.mkdir(parents=True, exist_ok=True)
+    agent().write_bytes(plistlib.dumps({
+        "Label": LABEL,
+        # `which` gives the stable link; sys.executable has the version in its path.
+        "ProgramArguments": [shutil.which("python3") or sys.executable, str(home() / "board/board.py"), "serve", "--port", str(port)],
+        "EnvironmentVariables": {"KONSTRUCT_HOME": str(home())},
+        "RunAtLoad": True, "KeepAlive": True, "ProcessType": "Background",
+    }))
+    load_service()
+
+
+def start(port):
+    alive = health(port)
+    if is_service(port):
+        if copy_files() or not alive:
+            load_service()
         return
     if alive and alive.get("file") != __file__:  # left running by another version of the plugin
-        os.kill(alive["pid"], signal.SIGTERM)
-        for _ in range(30):
-            if not health(a.port):
-                break
-            time.sleep(0.1)
+        kill(port)
         alive = None
     if not alive:
-        subprocess.Popen([sys.executable, __file__, "serve", "--port", str(a.port)], start_new_session=True,
+        subprocess.Popen([sys.executable, __file__, "serve", "--port", str(port)], start_new_session=True,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        for _ in range(30):
-            time.sleep(0.1)
-            if health(a.port):
-                break
-        else:
-            sys.exit(f"the board did not start: is port {a.port} taken? Try --port or KONSTRUCT_PORT")
-    print(url)
+
+
+def stop(port):
+    was_service = is_service(port)
+    if was_service:
+        launchctl("bootout", f"gui/{os.getuid()}/{LABEL}")
+        agent().unlink()
+    print("stopped" if kill(port) or was_service else "not running")
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("action", choices=["start", "always", "stop", "serve"])
+    p.add_argument("--port", type=int, default=PORT)
+    a = p.parse_args()
+    if a.action == "serve":
+        ThreadingHTTPServer(("127.0.0.1", a.port), Handler).serve_forever()
+    if a.action == "stop":
+        return stop(a.port)
+    (always if a.action == "always" else start)(a.port)
+    if not wait(a.port):
+        sys.exit(f"the board did not start: is port {a.port} taken? Try --port or KONSTRUCT_PORT")
+    print(f"http://localhost:{a.port}")
 
 
 if __name__ == "__main__":

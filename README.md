@@ -36,13 +36,14 @@ Ponytail se instala como dependencia. Para probar sin instalar: `claude --plugin
 ```
 /konstruct:init            detecta el repo, te entrevista y escribe .konstruct/
 /konstruct:run KATHY-142   ejecuta un ticket (ID, URL o archivo markdown) o retoma el que quedó a medias
-/konstruct:board           abre la web local y ubica el repo en su cliente y proyecto; `stop` la detiene
+/konstruct:board           abre la web local, desde cualquier carpeta; `always` la deja siempre encendida, `stop` la apaga
 ```
 
 - **Un ticket por run**, cada uno en su worktree. Para varios, abre una sesión por ticket: el board los muestra todos.
 - **Para atender los comentarios de un PR ya entregado**, repite `/konstruct:run` con el mismo ticket.
 - **Se detiene solo** si falta una regla de negocio, hay una dependencia sin cumplir o las correcciones no convergen.
 - **El board** reúne todos los repos por cliente, proyecto y repositorio, con lo que está en curso y el historial completo. Esa organización se guarda en `~/.konstruct/projects.json`, nunca en el repo.
+- **Siempre encendido** (macOS): `/konstruct:board always` lo instala como servicio de inicio de sesión. Usa una copia en `~/.konstruct/board/`, que se actualiza sola con el plugin.
 - **Es** de solo lectura y escucha solo en tu máquina, en `http://localhost:4517` (`KONSTRUCT_PORT` lo cambia).
 - El estado y los artefactos viven en `~/.konstruct/runs/`, fuera del repo. Fuera del modo sin confirmaciones, agrega esa carpeta y la de worktrees a `permissions.additionalDirectories`.
 

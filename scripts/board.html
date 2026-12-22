@@ -178,7 +178,7 @@ function drawRuns(at) {
       el('span', {}, r.classification ? tag(r) : where(r)), el('span', {}, r.round === 1 ? '1 corrección' : `${r.round} correcciones`), el('span', {}, day(r.updated)))))] : []
   document.getElementById('main').replaceChildren(
     el('h1', { style: 'margin-bottom: 26px' }, repo?.name || at.project || at.client || ('client' in at ? 'Sin clasificar' : 'Todas las tareas')),
-    ...(at.client === '' ? [el('p', {}, 'Estos repositorios no tienen cliente ni proyecto. Ejecuta /konstruct:board en cada uno para asignarlos.')] : []),
+    ...(at.client === '' ? [el('p', {}, 'Estos repositorios no tienen cliente ni proyecto. Pídelo en Claude Code, desde cualquier carpeta: /konstruct:board pon <repo> en <cliente> / <proyecto>.')] : []),
     ...section('En curso', mine.filter(open)), ...section('Historial', mine.filter(r => !open(r))),
     ...(mine.length ? [] : [el('p', { class: 'empty' }, 'Aún no hay tareas aquí. Ejecuta ', el('code', {}, '/konstruct:run <ticket>'), ' en el repositorio y el recorrido aparecerá en esta lista.')]))
 }
