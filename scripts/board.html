@@ -37,15 +37,20 @@ aside { border-right: 1px solid var(--rule); padding: 14px 0 22px; }
   .closed .offline { position: fixed; bottom: 16px; left: 74px; z-index: 2; margin: 0; padding: 10px 14px; background: var(--panel); border-radius: 6px; }
 }
 .brand i { display: inline-block; width: 11px; height: 11px; margin-right: 8px; border: 3px solid var(--go); border-radius: 50%; }
-.node { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 5px 20px; overflow-wrap: anywhere; }
+.node { position: relative; }
+.node > button:last-child { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 5px 20px 5px calc(30px + var(--in, 0px)); overflow-wrap: anywhere; }
 .node:hover, .run:hover { background: color-mix(in srgb, var(--panel) 60%, transparent); }
-.node[aria-current=true] { background: var(--panel); }
+.node.here { background: var(--panel); }
 .node small { margin-left: auto; color: var(--soft); font-size: 13px; font-variant-numeric: tabular-nums; }
 .node .dot { flex: none; align-self: center; margin: 0; width: 8px; height: 8px; }
+.fold { position: absolute; top: 0; bottom: 0; left: calc(4px + var(--in, 0px)); width: 26px; display: grid; place-items: center; color: var(--soft); }
+.fold:hover { color: var(--ink); }
+.fold[aria-expanded=true] svg { transform: rotate(90deg); }
+.node.all > button:last-child { padding-left: 20px; }
 .node.client { margin-top: 16px; font: 600 18px/1.4 var(--narrow); }
-.node.project { padding-left: 32px; font-weight: 600; }
-.node.repo { padding-left: 46px; color: var(--soft); }
-.node.repo[aria-current=true] { color: var(--ink); }
+.node.project { --in: 14px; font-weight: 600; }
+.node.repo { --in: 28px; color: var(--soft); }
+.node.repo.here { color: var(--ink); }
 .dot { width: 10px; height: 10px; margin-top: 6px; border-radius: 50%; background: var(--c, var(--track)); }
 
 .runs { margin: 0 0 34px; border-bottom: 1px solid var(--rule); }
@@ -177,18 +182,30 @@ const open = r => r.status === 'running' || r.status === 'blocked'
 const day = iso => new Date(iso).toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' })
 const names = (x, key) => [...new Set(x.map(r => r[key] ?? ''))].sort((a, b) => !a - !b || a.localeCompare(b))
 
+const folded = new Set(JSON.parse(localStorage.folded || '[]'))
+
 function drawNav(at) {
   const node = (kind, label, to) => {
-    const mine = runs.filter(r => within(r, to)), live = mine.filter(open)
-    const same = JSON.stringify(to) === JSON.stringify(at)
-    return el('button', { class: `node ${kind} ${live.some(r => r.status === 'blocked') ? 'blocked' : live.length ? 'running' : ''}`, 'aria-current': same, onclick: () => go(to) },
-      label, live.length ? el('span', { class: 'dot', title: `${live.length} en curso` }) : null, el('small', {}, mine.length))
+    const mine = runs.filter(r => within(r, to)), live = mine.filter(open), key = JSON.stringify(to)
+    const same = key === JSON.stringify(at), shut = folded.has(key)
+    const fold = kind === 'client' || kind === 'project' ? el('button', { class: 'fold', 'data-key': key, 'aria-expanded': !shut, 'aria-label': `${shut ? 'Desplegar' : 'Plegar'} ${label}`, onclick: () => {
+      shut ? folded.delete(key) : folded.add(key)
+      localStorage.folded = JSON.stringify([...folded])
+      drawNav(at)
+      document.querySelector(`.fold[data-key="${CSS.escape(key)}"]`).focus()
+    } }) : null
+    if (fold) fold.innerHTML = '<svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 1.5 6.8 5 3.2 8.5"/></svg>'
+    // A folded group stands in for what it hides: it is highlighted when you are inside it.
+    return el('div', { class: `node ${kind} ${same || (shut && within(at, to)) ? 'here' : ''} ${live.some(r => r.status === 'blocked') ? 'blocked' : live.length ? 'running' : ''}` }, fold,
+      el('button', { 'aria-current': same, onclick: () => go(to) },
+        label, live.length ? el('span', { class: 'dot', title: `${live.length} en curso` }) : null, el('small', {}, mine.length)))
   }
-  document.getElementById('nav').replaceChildren(node('', 'Todas las tareas', {}), ...names(repos, 'client').flatMap(client => [
-    node('client', client || 'Sin clasificar', { client }),
-    ...names(repos.filter(x => within(x, { client })), 'project').flatMap(project => [
-      ...(project ? [node('project', project, { client, project })] : []),
-      ...repos.filter(x => within(x, { client, project })).sort((a, b) => a.name.localeCompare(b.name)).map(x => node('repo', x.name, { client, project, repo: x.repo }))])]))
+  const group = (kind, label, to, inside) => [node(kind, label, to), ...(folded.has(JSON.stringify(to)) ? [] : inside())]
+  document.getElementById('nav').replaceChildren(node('all', 'Todas las tareas', {}), ...names(repos, 'client').flatMap(client =>
+    group('client', client || 'Sin clasificar', { client }, () => names(repos.filter(x => within(x, { client })), 'project').flatMap(project => {
+      const inside = () => repos.filter(x => within(x, { client, project })).sort((a, b) => a.name.localeCompare(b.name)).map(x => node('repo', x.name, { client, project, repo: x.repo }))
+      return project ? group('project', project, { client, project }, inside) : inside()
+    }))))
 }
 
 function drawRuns(at) {
