@@ -26,7 +26,11 @@ Every permission in `allow` gets an explicit `true` or `false` from the user: wh
 2. **Maximum size** (`human_review.max_lines`): 400 changed lines (recommended) · 200 · 800.
 3. **Repair rounds** (`limits.repair_rounds`): how many times agents may fix findings before stopping: 2 (recommended) · 1 · 3.
 
-## Round 4: only if undecided
+## Round 4: where it goes on the board
+
+**Client and project**: `python3 "<plugin>/scripts/konstruct.py" place --repo .` returns the current place and the ones already used. No place yet → ask for both in one question. Offer the known pairs that fit, and one inferred from the parent folders and the remote's organization (`~/work/Acme/store` → client Acme, project Store); say that several repos can share a project. Then `place --repo . --client '<client>' --project '<project>'`. It is saved in `~/.konstruct/`, on this machine only: never write a client's name in the repo.
+
+## Round 5: only if undecided
 
 - Tracker, project or states, when there are several candidates.
 - Ignored files to copy into each worktree (`worktree.copy`): show names, explain that they may hold secrets, that they stay on this machine and that git keeps ignoring them. Nothing is copied without a yes.

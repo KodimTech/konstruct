@@ -28,12 +28,24 @@ a { color: var(--run); }
 aside { border-right: 1px solid var(--rule); padding: 22px 0; }
 .brand { margin: 0 20px 18px; font: 700 21px/1 var(--narrow); }
 .brand i { display: inline-block; width: 11px; height: 11px; margin-right: 8px; border: 3px solid var(--go); border-radius: 50%; }
-.task { display: grid; grid-template-columns: 10px minmax(0, 1fr); gap: 2px 11px; width: 100%; padding: 11px 20px; }
-.task:hover { background: color-mix(in srgb, var(--panel) 60%, transparent); }
-.task[aria-current=true] { background: var(--panel); }
+.node { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 5px 20px; overflow-wrap: anywhere; }
+.node:hover, .run:hover { background: color-mix(in srgb, var(--panel) 60%, transparent); }
+.node[aria-current=true] { background: var(--panel); }
+.node small { margin-left: auto; color: var(--soft); font-size: 13px; font-variant-numeric: tabular-nums; }
+.node .dot { flex: none; align-self: center; margin: 0; width: 8px; height: 8px; }
+.node.client { margin-top: 16px; font: 600 18px/1.4 var(--narrow); }
+.node.project { padding-left: 32px; font-weight: 600; }
+.node.repo { padding-left: 46px; color: var(--soft); }
+.node.repo[aria-current=true] { color: var(--ink); }
 .dot { width: 10px; height: 10px; margin-top: 6px; border-radius: 50%; background: var(--c, var(--track)); }
-.task b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.task small { grid-column: 2; color: var(--soft); font-size: 13px; }
+
+.runs { margin: 0 0 34px; border-bottom: 1px solid var(--rule); }
+.run { display: grid; grid-template-columns: 10px minmax(0, 1fr) 190px 110px 130px; gap: 2px 14px; width: 100%; padding: 11px 10px; border-top: 1px solid var(--rule); }
+.run b { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.run small, .run > span { color: var(--soft); font-size: 13px; }
+.run > span { padding-top: 2px; font-variant-numeric: tabular-nums; }
+.crumbs { display: flex; flex-wrap: wrap; gap: 2px 8px; margin-bottom: 8px; color: var(--soft); font-size: 14px; }
+.crumbs button { color: var(--run); text-decoration: underline; }
 
 main { padding: 30px clamp(18px, 3.5vw, 52px) 60px; min-width: 0; }
 h1 { margin: 0 0 6px; font: 600 clamp(24px, 3vw, 34px)/1.15 var(--narrow); text-wrap: balance; overflow-wrap: anywhere; }
@@ -84,6 +96,8 @@ ol b { font-weight: 600; color: var(--c, inherit); }
 @media (max-width: 760px) {
   .app { grid-template-columns: minmax(0, 1fr); }
   aside { border: 0; border-bottom: 1px solid var(--rule); padding-bottom: 8px; max-height: 36vh; overflow-y: auto; }
+  .run { grid-template-columns: 10px minmax(0, 1fr); }
+  .run > span:not(.dot) { grid-column: 2; padding: 0; }
   .line { grid-template-columns: minmax(0, 1fr); }
   .stop, .stop.security, .stop.review, .stop.approve { grid-column: 1; grid-row: auto; padding: 2px 0 20px 34px; }
   .stop::before { top: 8px; bottom: -8px; left: 8px; right: auto; width: 4px; height: auto; }
@@ -99,7 +113,7 @@ ol b { font-weight: 600; color: var(--c, inherit); }
   <aside>
     <div class="brand"><i></i>konstruct</div>
     <div class="offline" id="offline" role="status" hidden>Sin conexión con el board. Ejecuta /konstruct:board para volver a iniciarlo.</div>
-    <nav id="tasks" aria-label="Tareas"></nav>
+    <nav id="nav" aria-label="Clientes, proyectos y repositorios"></nav>
   </aside>
   <main id="main"></main>
 </div>
@@ -109,7 +123,7 @@ const STAGES = { intake: ['Intake', 'brief.md'], spec: ['Spec Writer', 'spec.md'
 const STATUS = { pending: 'Pendiente', running: 'En curso', done: 'Listo', changes: 'Pide cambios', blocked: 'Bloqueado' }
 const KIND = { created: 'creada', branch: 'rama', repair: 'corrección', decision: 'decisión del usuario', running: 'inicia', done: 'termina',
   changes: 'pide cambios', blocked: 'bloqueado', 'check:red': 'tests en rojo', 'check:green': 'tests en verde', 'check:mutate': 'mutaciones' }
-let shown = '', runs = [], current = decodeURIComponent(location.hash.slice(1)), file = null, stage = null, last = ''
+let shown = '', runs = [], repos = [], file = null, stage = null, last = ''
 
 // Everything shown comes from tickets and agents: text nodes only, never innerHTML.
 function el(tag, props = {}, ...kids) {
@@ -126,20 +140,54 @@ const active = r => {
   return is('blocked')[0] || is('running')[0] || is('changes')[0] || is('done').pop() || 'intake'
 }
 const where = r => {
+  if (r.status === 'abandoned') return 'Abandonada'
   if (r.status === 'done') return r.classification === 'safe' ? 'Seguro para merge' : 'Revisión humana'
   const a = active(r); return `${STAGES[a][0]}: ${STATUS[r.stages[a].status].toLowerCase()}`
 }
 const tag = r => el('span', { class: `tag ${tone(r)}` }, where(r))
 const tone = r => r.status === 'done' ? (r.classification === 'safe' ? 'done' : 'changes') : r.status
 
+// The address says what is on screen: #run=… or #client=…&project=…&repo=… (empty value: not placed yet).
+const here = () => Object.fromEntries(new URLSearchParams(location.hash.slice(1)))
+const go = to => { location.hash = new URLSearchParams(to) }
+onhashchange = () => { stage = file = null; draw(); scrollTo(0, 0) }
+const within = (x, at) => ['client', 'project', 'repo'].every(k => !(k in at) || (x[k] ?? '') === at[k])
+const open = r => r.status === 'running' || r.status === 'blocked'
+const day = iso => new Date(iso).toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' })
+const names = (x, key) => [...new Set(x.map(r => r[key] ?? ''))].sort((a, b) => !a - !b || a.localeCompare(b))
+
+function drawNav(at) {
+  const node = (kind, label, to) => {
+    const mine = runs.filter(r => within(r, to)), live = mine.filter(open)
+    const same = JSON.stringify(to) === JSON.stringify(at)
+    return el('button', { class: `node ${kind} ${live.some(r => r.status === 'blocked') ? 'blocked' : live.length ? 'running' : ''}`, 'aria-current': same, onclick: () => go(to) },
+      label, live.length ? el('span', { class: 'dot', title: `${live.length} en curso` }) : null, el('small', {}, mine.length))
+  }
+  document.getElementById('nav').replaceChildren(node('', 'Todas las tareas', {}), ...names(repos, 'client').flatMap(client => [
+    node('client', client || 'Sin clasificar', { client }),
+    ...names(repos.filter(x => within(x, { client })), 'project').flatMap(project => [
+      ...(project ? [node('project', project, { client, project })] : []),
+      ...repos.filter(x => within(x, { client, project })).sort((a, b) => a.name.localeCompare(b.name)).map(x => node('repo', x.name, { client, project, repo: x.repo }))])]))
+}
+
+function drawRuns(at) {
+  const mine = runs.filter(r => within(r, at)), repo = repos.find(x => x.repo === at.repo)
+  const section = (title, list) => list.length ? [el('h2', {}, `${title} (${list.length})`), el('div', { class: 'runs' }, ...list.map(r =>
+    el('button', { class: `run ${tone(r)}`, onclick: () => go({ run: r.run }) }, el('span', { class: 'dot' }),
+      el('div', {}, el('b', {}, r.title), el('small', {}, [r.ticket, r.client, r.project, r.repo_name].filter(Boolean).join(' · '))),
+      el('span', {}, r.classification ? tag(r) : where(r)), el('span', {}, r.round === 1 ? '1 corrección' : `${r.round} correcciones`), el('span', {}, day(r.updated)))))] : []
+  document.getElementById('main').replaceChildren(
+    el('h1', { style: 'margin-bottom: 26px' }, repo?.name || at.project || at.client || ('client' in at ? 'Sin clasificar' : 'Todas las tareas')),
+    ...(at.client === '' ? [el('p', {}, 'Estos repositorios no tienen cliente ni proyecto. Ejecuta /konstruct:board en cada uno para asignarlos.')] : []),
+    ...section('En curso', mine.filter(open)), ...section('Historial', mine.filter(r => !open(r))),
+    ...(mine.length ? [] : [el('p', { class: 'empty' }, 'Aún no hay tareas aquí. Ejecuta ', el('code', {}, '/konstruct:run <ticket>'), ' en el repositorio y el recorrido aparecerá en esta lista.')]))
+}
+
 function draw() {
-  document.getElementById('tasks').replaceChildren(...runs.map(r =>
-    el('button', { class: `task ${tone(r)}`, 'aria-current': r.run === current, onclick: () => { current = r.run; file = stage = null; location.hash = encodeURIComponent(current); draw() } },
-      el('span', { class: 'dot' }), el('b', {}, r.title), el('small', {}, `${r.repo_name} · `, r.classification ? tag(r) : where(r)))))
-  const r = runs.find(x => x.run === current) || runs[0], main = document.getElementById('main')
-  if (!r) return main.replaceChildren(el('div', { class: 'empty' }, el('h1', {}, 'Aún no hay tareas'),
-    el('p', {}, 'Ejecuta ', el('code', {}, '/konstruct:run <ticket>'), ' en un repositorio inicializado y el recorrido aparecerá aquí.')))
-  current = r.run
+  const at = here(), r = runs.find(x => x.run === at.run), main = document.getElementById('main')
+  const place = r ? { client: r.client ?? '', project: r.project ?? '', repo: r.repo } : at.run ? {} : at
+  drawNav(place)
+  if (!r) return drawRuns(place)
   stage ??= active(r)
   const own = STAGES[stage][1]
   if (!file || !r.files.includes(file)) file = r.files.includes(own) ? own : null
@@ -148,8 +196,10 @@ function draw() {
   shown = view
   const pre = el('pre', { tabindex: 0, 'aria-label': file || 'Artefacto' }, file ? 'Cargando…' : 'Esta etapa todavía no ha escrito su artefacto.')
   main.replaceChildren(...[
+    el('div', { class: 'crumbs' }, ...[[r.client || 'Sin clasificar', { client: place.client }], r.project && [r.project, { client: place.client, project: place.project }], [r.repo_name, place]]
+      .filter(Boolean).flatMap(([text, to], n) => [n ? '/' : '', el('button', { onclick: () => go(to) }, text)])),
     el('h1', {}, r.title),
-    el('div', { class: 'meta' }, el('span', {}, link(r.url, r.ticket)), el('span', {}, r.repo_name),
+    el('div', { class: 'meta' }, el('span', {}, link(r.url, r.ticket)), el('span', {}, day(r.created || r.updated)),
       r.branch && el('code', {}, r.branch), el('span', {}, `Correcciones: ${r.round}`), r.pr && el('span', {}, link(r.pr, 'Ver PR'))),
     r.classification && el('div', { class: `verdict ${tone(r)}` }, tag(r),
       r.reasons.length ? el('ul', {}, ...r.reasons.map(x => el('li', {}, x))) : null),
@@ -173,7 +223,7 @@ async function poll() {
     const text = await (await fetch('/api/runs')).text()
     document.getElementById('offline').hidden = true
     // Redraw only on change: keeps scroll, focus and selection while nothing happens.
-    if (text !== last) { last = text; runs = JSON.parse(text); draw() }
+    if (text !== last) { last = text; ({ runs, repos } = JSON.parse(text)); draw() }
     for (const n of document.querySelectorAll('[data-since]')) n.textContent = spent({ started: n.dataset.since })
   } catch { document.getElementById('offline').hidden = false }
   setTimeout(poll, 2000)

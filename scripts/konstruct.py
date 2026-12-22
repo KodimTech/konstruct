@@ -186,6 +186,12 @@ def copy_ignored(repo, wt, patterns):
     return copied
 
 
+def abandon(run, s):
+    """An unfinished run that loses its worktree is history, not work in progress."""
+    if s["status"] != "done":
+        write_json(run / "state.json", {**s, "status": "abandoned", "updated": now()})
+
+
 def cmd_start(a):
     repo = main_checkout(a.repo)
     config = load_config(repo)
@@ -199,6 +205,7 @@ def cmd_start(a):
             return {"mode": "resume", "run": str(run), "state": s}
         if Path(s["worktree"]).exists():
             raise Refused("the previous worktree still exists; `clean` it before --restart")
+        abandon(run, s)
         run.rename(run.with_name(f"{run.name}.{int(time.time())}"))
 
     branch, remote = config["repo"]["default_branch"], config["repo"].get("remote")
@@ -585,7 +592,24 @@ def cmd_clean(a):
     s = read_json(Path(a.run) / "state.json")
     if Path(s["worktree"]).exists():
         git(s["repo"], "worktree", "remove", s["worktree"])  # git refuses when there is uncommitted work
+    abandon(Path(a.run), s)
     return {"removed": s["worktree"], "kept": "branch and run history"}
+
+
+def cmd_place(a):
+    """Client and project of a repo, for the board. Kept on this machine, never in the repo."""
+    if bool(a.client) != bool(a.project):
+        raise Refused("--client and --project go together")
+    repo, path = str(main_checkout(a.repo)), home() / "projects.json"
+    home().mkdir(parents=True, exist_ok=True)
+    with open(home() / ".projects.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        places = read_json(path) if path.exists() else {}
+        if a.client:
+            places[repo] = {"client": a.client.strip(), "project": a.project.strip()}
+            write_json(path, places)
+    known = sorted({(p["client"], p["project"]) for p in places.values()})
+    return {"repo": repo, "place": places.get(repo), "known": [{"client": c, "project": p} for c, p in known]}
 
 
 def cmd_config(a):
@@ -619,6 +643,10 @@ def main():
 
     c = add("config", cmd_config, run=False)
     c.add_argument("--repo", default=".")
+    c = add("place", cmd_place, run=False)
+    c.add_argument("--repo", default=".")
+    c.add_argument("--client")
+    c.add_argument("--project")
     c = add("start", cmd_start, run=False)
     c.add_argument("--repo", default=".")
     c.add_argument("--ticket", required=True)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""konstruct board: read-only local web page over ~/.konstruct/runs.
+"""konstruct board: read-only local web page over every run in ~/.konstruct.
 
 board.py start | stop | serve   [--port N]
 """
@@ -19,13 +19,30 @@ PAGE = Path(__file__).with_name("board.html")
 PORT = int(os.environ.get("KONSTRUCT_PORT") or 4517)
 
 
+def home():
+    return Path(os.environ.get("KONSTRUCT_HOME") or Path.home() / ".konstruct")
+
+
 def runs_dir():
-    return Path(os.environ.get("KONSTRUCT_HOME") or Path.home() / ".konstruct") / "runs"
+    return home() / "runs"
 
 
 def files_of(run):
     return sorted(p.name for p in run.iterdir()
                   if p.suffix in (".md", ".json") and p.name not in ("state.json", "mutating.json"))
+
+
+def board():
+    """Every run, and every repo with its client and project (null when nobody placed it)."""
+    try:
+        places = json.loads((home() / "projects.json").read_text())
+    except (OSError, json.JSONDecodeError):
+        places = {}
+    found = runs()
+    names = {**{r: Path(r).name for r in places}, **{s["repo"]: s["repo_name"] for s in found}}
+    nowhere = {"client": None, "project": None}
+    return {"repos": [{"repo": r, "name": n, **places.get(r, nowhere)} for r, n in names.items()],
+            "runs": [{**s, **places.get(s["repo"], nowhere)} for s in found]}
 
 
 def runs():
@@ -68,9 +85,9 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/":
             return self.reply(200, PAGE.read_bytes(), "text/html")
         if url.path == "/api/health":
-            return self.reply(200, json.dumps({"app": "konstruct", "pid": os.getpid()}).encode())
+            return self.reply(200, json.dumps({"app": "konstruct", "pid": os.getpid(), "file": __file__}).encode())
         if url.path == "/api/runs":
-            return self.reply(200, json.dumps(runs()).encode())
+            return self.reply(200, json.dumps(board()).encode())
         if url.path == "/api/file":
             q = parse_qs(url.query)
             body = read_file(q.get("run", [""])[0], q.get("name", [""])[0])
@@ -105,6 +122,13 @@ def main():
             os.kill(alive["pid"], signal.SIGTERM)
         print("stopped" if alive else "not running")
         return
+    if alive and alive.get("file") != __file__:  # left running by another version of the plugin
+        os.kill(alive["pid"], signal.SIGTERM)
+        for _ in range(30):
+            if not health(a.port):
+                break
+            time.sleep(0.1)
+        alive = None
     if not alive:
         subprocess.Popen([sys.executable, __file__, "serve", "--port", str(a.port)], start_new_session=True,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

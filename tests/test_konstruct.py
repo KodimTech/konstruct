@@ -46,7 +46,7 @@ class Base(unittest.TestCase):
         return subprocess.run(["git", *args], cwd=cwd or self.repo, env=self.env, check=True, capture_output=True, text=True).stdout.strip()
 
     def k(self, *args, refused=None):
-        if args[0] not in ("start", "config", "list"):
+        if args[0] not in ("start", "config", "list", "place"):
             args = (*args, "--run", str(self.run_dir))
         r = subprocess.run([sys.executable, str(CLI), *map(str, args)], cwd=self.repo, env=self.env, capture_output=True, text=True)
         self.assertEqual(r.stderr, "")
@@ -136,6 +136,14 @@ class Flow(Base):
     def test_start_copies_only_ignored_files_and_resumes(self):
         self.assertEqual(self.start()["copied"], [".env"])
         self.assertEqual(self.start()["mode"], "resume")
+
+    def test_history_keeps_abandoned_and_restarted_runs(self):
+        self.intake()
+        self.k("clean")
+        self.assertEqual(self.k("show")["status"], "abandoned")
+        self.k("start", "--ticket", "SHOP-1", refused="--restart")
+        self.k("start", "--ticket", "SHOP-1", "--restart")
+        self.assertEqual(sorted(r["status"] for r in self.k("list")), ["abandoned", "running"])
 
     def test_order_is_enforced(self):
         self.start()
@@ -407,7 +415,15 @@ class Board(Base):
             r = c.getresponse()
             return r.status, r.read()
 
-        run = json.loads(get("/api/runs")[1])[0]
+        board = json.loads(get("/api/runs")[1])
+        run = board["runs"][0]
+        self.assertEqual((run["client"], board["repos"][0]["project"]), (None, None))
+        self.k("place", "--client", "Acme", refused="go together")
+        self.k("place", "--client", "Acme", "--project", "Store")
+        self.assertEqual(self.k("place")["known"], [{"client": "Acme", "project": "Store"}])
+        board = json.loads(get("/api/runs")[1])  # past runs follow their repo
+        self.assertEqual((board["runs"][0]["client"], board["runs"][0]["project"]), ("Acme", "Store"))
+        self.assertEqual([(x["name"], x["client"]) for x in board["repos"]], [("shop", "Acme")])
         self.assertEqual((run["title"], run["files"]), ("Add `fee` $(boom)", ["brief.md"]))
         self.assertNotIn("config", run)
         self.assertIn(b"AC1", get(f"/api/file?run={run['run']}&name=brief.md")[1])
