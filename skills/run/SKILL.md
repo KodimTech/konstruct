@@ -39,7 +39,7 @@ For each stage: `K stage <name> start`, dispatch, wait, check the artifact, then
 | `build` | `konstruct:builder` | `done` |
 | `verify` | `konstruct:spec-writer`, mode `verify` (a new agent) | `done --verdict approved\|changes` |
 | `security` and `review` | `konstruct:security-reviewer` and `konstruct:code-reviewer`, **both in one message**, in parallel | `done --verdict approved\|changes` for each |
-| `approve` | `konstruct:approver` | `done --classification safe\|human --pr <url> --reason @<file>` |
+| `approve` | `konstruct:approver` | `done --classification safe\|human --pr <url> --reason @<file>`. This puts the tag on the board, its only place |
 
 Give every subagent: the ticket reference, `<run>`, the worktree, the main checkout, the base commit, the absolute path of `konstruct.py`, and what its definition asks for. The reference files are in `${CLAUDE_PLUGIN_ROOT}/skills/run/references/`: `brief-template.md` for intake, `spec-format.md` for the spec writer, `pr-template.md` for the approver. When `graph` is configured, also give the query command with the main checkout's graph as an absolute path (`graphify query "…" --graph <main checkout>/graphify-out/graph.json`), and say that it describes the base, not the change. Pass facts and paths, not your opinion of the work.
 

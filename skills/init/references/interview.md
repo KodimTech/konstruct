@@ -7,12 +7,10 @@ Ask after detecting, so every question shows what was found and recommends an an
 Every permission in `allow` gets an explicit `true` or `false` from the user: what they do not choose is `false`. An imported `.shipit/` only preselects the recommendation, because Shipit writes its defaults without asking. On an update, ask only for the ones still `null` or missing.
 
 1. **Delivery** (one choice; sets `push`, `pr`, `pr_ready`): PR ready for review (recommended) · draft PR · only push the branch · nothing leaves the machine, only a local commit. No git remote → do not ask, all three are `false`, and say so.
-2. **On the PR** (multiple choice), when there will be one:
-   - `pr_label`: label it safe to merge or needing human review.
-   - `thread_replies`: when you run a delivered ticket again to address its PR comments, answer each thread with what was done. Without it, the answers are left in `pr.md` for you to post.
+2. **Comments on the PR** (yes or no, `thread_replies`), when there will be one: when you run a delivered ticket again to address its PR comments, answer each thread with what was done. Without it, the answers are left in `pr.md` for you to post.
 3. **In the tracker** (multiple choice), when there is one; otherwise all `false`:
    - `tracker_status`: move the ticket to in progress and to review.
-   - `tracker_comment`: comment the PR link and its classification.
+   - `tracker_comment`: comment the PR link.
    - `issue_create`: create tickets for problems the reviews find outside the change. Without it they are only reported.
 4. **Gate commands** (multiple choice, `commands.gate`): which of the verified commands must pass before review. Say how long each took. Recommend lint, types and the full suite if it takes under ten minutes; otherwise leave the suite to CI.
 

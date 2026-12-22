@@ -39,9 +39,10 @@ main { padding: 30px clamp(18px, 3.5vw, 52px) 60px; min-width: 0; }
 h1 { margin: 0 0 6px; font: 600 clamp(24px, 3vw, 34px)/1.15 var(--narrow); text-wrap: balance; overflow-wrap: anywhere; }
 .meta { display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--soft); font-size: 14px; }
 .meta code { font: 13px var(--mono); overflow-wrap: anywhere; }
+.tag { display: inline-block; padding: 1px 8px; border-radius: 4px; background: color-mix(in srgb, var(--c) 16%, transparent); color: var(--c); font-weight: 600; font-size: 13px; }
 .verdict { margin: 20px 0 0; padding: 12px 16px; background: var(--panel); border-radius: 6px; color: var(--ink); }
-.verdict strong { color: var(--c); }
-.verdict ul { margin: 6px 0 0; padding-left: 18px; }
+.verdict .tag { font-size: 15px; padding: 3px 11px; }
+.verdict ul { margin: 10px 0 0; padding-left: 18px; }
 
 /* The line: seven stations; the two reviews share a column on parallel tracks. */
 .line { display: grid; grid-template-columns: repeat(6, minmax(104px, 1fr)); grid-template-rows: auto auto; margin: 34px 0 30px; overflow-x: auto; padding-bottom: 4px; }
@@ -128,12 +129,13 @@ const where = r => {
   if (r.status === 'done') return r.classification === 'safe' ? 'Seguro para merge' : 'Revisión humana'
   const a = active(r); return `${STAGES[a][0]}: ${STATUS[r.stages[a].status].toLowerCase()}`
 }
+const tag = r => el('span', { class: `tag ${tone(r)}` }, where(r))
 const tone = r => r.status === 'done' ? (r.classification === 'safe' ? 'done' : 'changes') : r.status
 
 function draw() {
   document.getElementById('tasks').replaceChildren(...runs.map(r =>
     el('button', { class: `task ${tone(r)}`, 'aria-current': r.run === current, onclick: () => { current = r.run; file = stage = null; location.hash = encodeURIComponent(current); draw() } },
-      el('span', { class: 'dot' }), el('b', {}, r.title), el('small', {}, `${r.repo_name} · ${where(r)}`))))
+      el('span', { class: 'dot' }), el('b', {}, r.title), el('small', {}, `${r.repo_name} · `, r.classification ? tag(r) : where(r)))))
   const r = runs.find(x => x.run === current) || runs[0], main = document.getElementById('main')
   if (!r) return main.replaceChildren(el('div', { class: 'empty' }, el('h1', {}, 'Aún no hay tareas'),
     el('p', {}, 'Ejecuta ', el('code', {}, '/konstruct:run <ticket>'), ' en un repositorio inicializado y el recorrido aparecerá aquí.')))
@@ -149,12 +151,12 @@ function draw() {
     el('h1', {}, r.title),
     el('div', { class: 'meta' }, el('span', {}, link(r.url, r.ticket)), el('span', {}, r.repo_name),
       r.branch && el('code', {}, r.branch), el('span', {}, `Correcciones: ${r.round}`), r.pr && el('span', {}, link(r.pr, 'Ver PR'))),
-    r.classification && el('div', { class: `verdict ${tone(r)}` }, el('strong', {}, where(r)),
+    r.classification && el('div', { class: `verdict ${tone(r)}` }, tag(r),
       r.reasons.length ? el('ul', {}, ...r.reasons.map(x => el('li', {}, x))) : null),
     el('div', { class: 'line' }, ...Object.entries(STAGES).map(([k, [name]]) => {
       const s = r.stages[k]
       return el('button', { class: `stop ${k} ${s.status}`, 'aria-pressed': k === stage, title: s.note, onclick: () => { stage = k; file = null; draw() } },
-        el('i'), el('b', {}, name), el('span', {}, STATUS[s.status]), el('span', { 'data-since': s.status === 'running' ? s.started : null }, spent(s)))
+        el('i'), el('b', {}, name), k === 'approve' && r.classification ? el('span', { class: tone(r) }, where(r)) : el('span', {}, STATUS[s.status]), el('span', { 'data-since': s.status === 'running' ? s.started : null }, spent(s)))
     })),
     el('div', { class: 'detail' },
       el('section', {}, el('h2', {}, 'Artefactos'),

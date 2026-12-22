@@ -1,10 +1,8 @@
-> **<Safe to merge once CI is green | Needs human review>**: <one sentence with the reason>
-
 <What changes for whoever uses it, in one or two sentences. Closes/Refs ticket.>
 
 ## What to look at
 
-- `<path:line>`: <what to verify and why. Only for human review; otherwise delete the section.>
+- `<path:line>`: <what to verify and why. Delete the section if nothing stands out.>
 
 ## Changes
 

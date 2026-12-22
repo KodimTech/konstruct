@@ -15,7 +15,7 @@ Intake → Spec Writer → Builder → Cobertura → Security Review ┐→ Appr
 | Cobertura | El Spec Writer rompe el código a propósito | Cada mutación hace fallar su test y el código queda restaurado |
 | Security Review | Audita el cambio y lo que conecta con él | El código revisado es el construido |
 | Code Review | `ponytail-review` más las convenciones del repo | Igual |
-| Approver | Commit, PR, y clasificación | El commit es exactamente lo revisado; hay riesgos que obligan a revisión humana |
+| Approver | Commit, PR, y la etiqueta "Seguro para merge" o "Revisión humana", que solo aparece en el board | El commit es exactamente lo revisado; hay riesgos que obligan a revisión humana |
 
 Todos los subagentes usan el alias `opus` con esfuerzo `high`, así que siguen a la última versión de Opus. konstruct **nunca hace merge**.
 
@@ -66,10 +66,9 @@ Permisos de `allow`. `init` los pregunta todos y un run no empieza si falta algu
 | `push` | Subir la rama. Sin él, la entrega es un commit local |
 | `pr` | Crear y actualizar el PR |
 | `pr_ready` | Crearlo listo para revisar; sin él, queda en borrador |
-| `pr_label` | Etiquetarlo como seguro para merge o revisión humana |
 | `thread_replies` | Responder los comentarios del PR después de atenderlos |
 | `tracker_status` | Mover el ticket a en curso y a revisión |
-| `tracker_comment` | Comentar en el ticket el PR y su clasificación |
+| `tracker_comment` | Comentar en el ticket el enlace del PR |
 | `issue_create` | Crear tickets para problemas encontrados fuera del cambio |
 
 Si el repo ya tiene `.shipit/`, `init` importa sus respuestas sin modificarlo. Cada run usa una copia de la configuración: no puede relajar sus propias reglas.

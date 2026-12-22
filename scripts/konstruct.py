@@ -33,7 +33,7 @@ STAGES = {  # stage: (stages that must be done first, artifact it must write)
     "approve": (["security", "review"], "pr.md"),
 }
 ALLOW = {  # permission: the one it depends on
-    "push": None, "pr": "push", "pr_ready": "pr", "pr_label": "pr", "thread_replies": "pr",
+    "push": None, "pr": "push", "pr_ready": "pr", "thread_replies": "pr",
     "tracker_status": None, "tracker_comment": None, "issue_create": None,
 }
 LANGUAGES = {"chat", "artifacts", "pr", "commit", "code", "tracker"}
