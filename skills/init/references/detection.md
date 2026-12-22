@@ -48,3 +48,5 @@ Every agent finds code through [graphify](https://github.com/Graphify-Labs/graph
 | `worktree.setup`, `worktree.link` | `worktree.setup`, `worktree.copy` |
 | `stack.md`, `conventions.md`, `rules/**` | source for the three documents; check that each exemplar still exists |
 | `product/**`, `design-system.md` | not imported |
+
+Go through `rules/**`, `conventions.md` and the verified commands of `stack.md` one rule at a time. Each one ends up in the new documents or in the report under "Not carried over", with its reason: false today, or already stated in a document you link. Shorter wording is fine; a rule that vanishes without a word is not. The user may delete `.shipit/` trusting that everything was moved.

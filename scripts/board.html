@@ -6,6 +6,7 @@
 <title>konstruct</title>
 <style>
 :root {
+  color-scheme: light dark;
   --bg: #e6ebe8; --panel: #f6f8f7; --ink: #10201c; --soft: #52655f; --rule: #c3cec9; --track: #a9b8b2;
   --go: #0b7a53; --run: #0a5bd3; --warn: #a35a00; --stop: #c2271b;
   --sans: "Avenir Next", "Segoe UI Variable", "Noto Sans", "Helvetica Neue", sans-serif;
@@ -86,7 +87,8 @@ h1 { margin: 0 0 6px; font: 600 clamp(24px, 3vw, 34px)/1.15 var(--narrow); text-
 .stop.done i { background: var(--c); }
 .stop.running i { animation: pulse 1.6s ease-in-out infinite; }
 .stop b { display: block; font: 600 17px/1.2 var(--narrow); }
-.stop[aria-pressed=true] b { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+.stop:disabled { cursor: default; }
+.stop:enabled:hover b { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
 .stop span { display: block; font-size: 13px; color: var(--c, var(--soft)); font-variant-numeric: tabular-nums; }
 @keyframes pulse { 50% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--c) 25%, transparent); } }
 .done { --c: var(--go); --line: var(--go); } .running { --c: var(--run); }
@@ -94,10 +96,53 @@ h1 { margin: 0 0 6px; font: 600 clamp(24px, 3vw, 34px)/1.15 var(--narrow); text-
 
 .detail { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 30px; align-items: start; }
 h2 { margin: 0 0 10px; font: 600 18px/1.2 var(--narrow); }
-.tabs { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-bottom: 10px; }
-.tabs button { font: 13px var(--mono); color: var(--soft); padding: 4px 0; border-bottom: 2px solid transparent; }
-.tabs button[aria-pressed=true] { color: var(--ink); border-color: var(--ink); }
-pre { margin: 0; padding: 18px 20px; background: var(--panel); border-radius: 6px; font: 13px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 70vh; overflow-y: auto; }
+.files { border-bottom: 1px solid var(--rule); }
+.files button { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 16px; align-items: baseline; width: 100%; padding: 11px 10px; border-top: 1px solid var(--rule); }
+.files button:hover { background: var(--panel); }
+.files b { font-weight: 600; }
+.files small { color: var(--soft); font: 13px var(--mono); }
+
+body:has(dialog[open]) { overflow: hidden; }
+dialog { width: min(1120px, 95vw); height: 92vh; max-width: none; max-height: none; padding: 0; border: 1px solid var(--rule); border-radius: 10px; background: var(--bg); color: var(--ink); overflow: hidden; }
+dialog::backdrop { background: rgb(0 0 0 / .6); }
+.sheet { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; }
+.sheet header { display: flex; align-items: baseline; gap: 12px; padding: 12px 14px 12px 26px; border-bottom: 1px solid var(--rule); }
+.sheet header b { font: 600 18px/1.3 var(--narrow); }
+.sheet header small { color: var(--soft); font: 13px var(--mono); overflow-wrap: anywhere; }
+.sheet header button { align-self: center; margin-left: auto; padding: 8px; border-radius: 6px; color: var(--soft); line-height: 0; }
+.sheet header button:hover { background: var(--panel); color: var(--ink); }
+.pages { display: grid; grid-template-columns: 210px minmax(0, 1fr); min-height: 0; }
+.pages:has(.toc:empty) { grid-template-columns: minmax(0, 1fr); }
+.toc { padding: 24px 8px 24px 26px; overflow-y: auto; }
+.toc:empty { display: none; }
+.toc button { display: block; width: 100%; padding: 4px 0; color: var(--soft); font-size: 14px; line-height: 1.35; }
+.toc button:hover { color: var(--ink); text-decoration: underline; }
+
+.doc { padding: 26px clamp(18px, 3vw, 40px) 60px; overflow-y: auto; font-size: 16px; line-height: 1.6; overflow-wrap: anywhere; }
+.doc:focus { outline: none; }
+.doc > :first-child { margin-top: 0; }
+.doc > :is(p, ul, ol, blockquote, h1, h2, h3, h4) { max-width: 78ch; }
+.doc h1 { margin: 0 0 14px; font-size: 30px; }
+.doc h2 { margin: 38px 0 12px; padding-top: 14px; border-top: 1px solid var(--rule); font-size: 22px; scroll-margin-top: 10px; }
+.doc :is(h3, h4, h5, h6) { margin: 26px 0 8px; font: 600 18px/1.3 var(--narrow); }
+.doc :is(p, ul, ol) { margin: 0 0 14px; }
+.doc :is(ul, ol) { max-height: none; padding-left: 22px; overflow: visible; }
+.doc ul { list-style: disc; } .doc ol { list-style: decimal; }
+.doc li { padding: 0; border: 0; margin: 0 0 7px; font-size: inherit; }
+.doc li::marker { color: var(--soft); }
+.doc li > :is(ul, ol) { margin: 7px 0 0; }
+.doc li.check { list-style: none; margin-left: -22px; padding-left: 26px; position: relative; }
+.doc li.check input { position: absolute; left: 0; top: 5px; width: 15px; height: 15px; margin: 0; }
+.doc .ac { display: inline-block; margin-right: 6px; padding: 0 7px; border-radius: 4px; background: color-mix(in srgb, var(--go) 16%, transparent); color: var(--go); font-size: 14px; font-weight: 600; }
+.doc code { padding: 1px 5px; border-radius: 4px; background: var(--panel); font: .86em var(--mono); }
+.doc pre { margin: 0 0 16px; padding: 14px 16px; border-radius: 6px; background: var(--panel); font: 13px/1.6 var(--mono); white-space: pre-wrap; }
+.doc pre code { padding: 0; background: none; font-size: 13px; }
+.doc blockquote { margin: 0 0 14px; padding: 2px 0 2px 16px; border-left: 3px solid var(--track); color: var(--soft); }
+.doc hr { margin: 28px 0; border: 0; border-top: 1px solid var(--rule); }
+.doc .wide { margin: 0 0 18px; overflow-x: auto; }
+.doc table { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 1.5; }
+.doc :is(th, td) { min-width: 96px; padding: 9px 14px 9px 0; border-bottom: 1px solid var(--rule); text-align: left; vertical-align: top; }
+.doc th { color: var(--soft); font-weight: 600; }
 ol { list-style: none; margin: 0; padding: 0; max-height: 74vh; overflow-y: auto; }
 ol li { padding: 8px 0; border-top: 1px solid var(--rule); font-size: 14px; overflow-wrap: anywhere; }
 ol time { color: var(--soft); font-size: 13px; font-variant-numeric: tabular-nums; margin-right: 8px; }
@@ -108,6 +153,10 @@ ol b { font-weight: 600; color: var(--c, inherit); }
 
 @media (max-width: 1050px) { .detail { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 760px) {
+  dialog { width: 100vw; height: 100dvh; border: 0; border-radius: 0; }
+  .sheet header { padding-left: 18px; }
+  .pages { grid-template-columns: minmax(0, 1fr); }
+  .toc { display: none; }
   .app { grid-template-columns: minmax(0, 1fr); }
   aside { border: 0; border-bottom: 1px solid var(--rule); padding-bottom: 8px; max-height: 36vh; overflow-y: auto; }
   .run { grid-template-columns: 10px minmax(0, 1fr); }
@@ -132,6 +181,13 @@ ol b { font-weight: 600; color: var(--c, inherit); }
   </aside>
   <main id="main"></main>
 </div>
+<dialog id="reader" aria-labelledby="reader-title">
+  <div class="sheet">
+    <header><b id="reader-title"></b><small id="reader-file"></small>
+      <button id="reader-close" aria-label="Cerrar" title="Cerrar (Esc)"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m3 3 10 10M13 3 3 13"/></svg></button></header>
+    <div class="pages"><nav class="toc" id="reader-toc" aria-label="Secciones"></nav><div class="doc" id="reader-doc" tabindex="0"></div></div>
+  </div>
+</dialog>
 <script>
 const toggle = document.getElementById('toggle')
 const setSidebar = closed => {
@@ -149,7 +205,10 @@ const STAGES = { intake: ['Intake', 'brief.md'], spec: ['Spec Writer', 'spec.md'
 const STATUS = { pending: 'Pendiente', running: 'En curso', done: 'Listo', changes: 'Pide cambios', blocked: 'Bloqueado' }
 const KIND = { created: 'creada', branch: 'rama', repair: 'corrección', decision: 'decisión del usuario', running: 'inicia', done: 'termina',
   changes: 'pide cambios', blocked: 'bloqueado', 'check:red': 'tests en rojo', 'check:green': 'tests en verde', 'check:mutate': 'mutaciones' }
-let shown = '', runs = [], repos = [], file = null, stage = null, last = ''
+const FILES = { 'brief.md': 'Brief', 'spec.md': 'Especificación', 'spec.json': 'Tests por criterio', 'check-red.json': 'Tests en rojo, antes del build',
+  'build.md': 'Qué cambió', 'check-green.json': 'Tests en verde, después del build', 'verify.md': 'Cobertura', 'mutations.json': 'Mutaciones',
+  'check-mutate.json': 'Resultado de las mutaciones', 'security.md': 'Revisión de seguridad', 'review.md': 'Revisión de código', 'comments.md': 'Comentarios del PR', 'pr.md': 'Pull request' }
+let runs = [], repos = [], last = '', page = null, reading = null
 
 // Everything shown comes from tickets and agents: text nodes only, never innerHTML.
 function el(tag, props = {}, ...kids) {
@@ -158,6 +217,77 @@ function el(tag, props = {}, ...kids) {
   n.append(...kids.filter(k => k != null))
   return n
 }
+
+// --- markdown: what agents write, nothing more. Raw HTML stays as text.
+const INLINE = /(`+)(.+?)\1(?!`)|\*\*(.+?)\*\*|~~(.+?)~~|\[([^\]]+)\]\(([^)\s]+)\)|(https?:\/\/[^\s<>()]*[^\s<>().,;:!?»"'])|(?<![\w*])\*([^\s*](?:[^*]*[^\s*])?)\*(?![\w*])/g
+function inline(s) {
+  const out = []
+  let at = 0
+  for (const m of s.matchAll(INLINE)) {
+    out.push(s.slice(at, m.index))
+    at = m.index + m[0].length
+    out.push(m[1] ? el('code', {}, ...m[2].trim().split(/(?<=\/)/).flatMap((x, i) => i ? [el('wbr'), x] : [x])) : m[3] ? el('strong', {}, ...inline(m[3])) : m[4] ? el('s', {}, ...inline(m[4]))
+      : m[5] ? (/^https?:/.test(m[6]) ? link(m[6], m[5]) : m[5]) : m[7] ? link(m[7], m[7]) : el('em', {}, ...inline(m[8])))
+  }
+  return [...out, s.slice(at)].filter(x => x !== '')
+}
+function cells(row) {
+  const out = ['']
+  for (const part of row.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '').match(/`[^`]*`|\\\||[\s\S]/g) || [])
+    part === '|' ? out.push('') : out[out.length - 1] += part.replace('\\|', '|')
+  return out.map(c => c.trim())
+}
+const ITEM = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/, RULER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/
+const STARTS = /^(#{1,6}\s|\s*```|\s*>|\s*([-*+]|\d+[.)])\s|\s*([-*_])(\s*\3){2,}\s*$)/
+function markdown(text) {
+  const lines = text.replace(/\r/g, '').split('\n'), out = []
+  const table = n => lines[n].includes('|') && (lines[n + 1] || '').includes('|') && RULER.test(lines[n + 1])
+  for (let n = 0; n < lines.length;) {
+    const line = lines[n], head = line.match(/^(#{1,6})\s+(.*?)\s*#*$/), item = line.match(ITEM)
+    if (!line.trim()) n++
+    else if (/^\s*```/.test(line)) {
+      const code = []
+      for (n++; n < lines.length && !/^\s*```\s*$/.test(lines[n]); n++) code.push(lines[n])
+      n++
+      out.push(el('pre', {}, el('code', {}, code.join('\n'))))
+    } else if (head) { out.push(el(`h${head[1].length}`, {}, ...inline(head[2]))); n++ }
+    else if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { out.push(el('hr')); n++ }
+    else if (table(n)) {
+      const row = (tag, r) => el('tr', {}, ...cells(r).map(c => el(tag, {}, ...inline(c)))), body = [], top = row('th', line)
+      for (n += 2; n < lines.length && lines[n].includes('|'); n++) body.push(row('td', lines[n]))
+      out.push(el('div', { class: 'wide' }, el('table', {}, el('thead', {}, top), el('tbody', {}, ...body))))
+    } else if (/^\s*>/.test(line)) {
+      const quote = []
+      for (; n < lines.length && /^\s*>/.test(lines[n]); n++) quote.push(lines[n].replace(/^\s*> ?/, ''))
+      out.push(el('blockquote', {}, ...markdown(quote.join('\n'))))
+    } else if (item) {
+      const base = item[1].length, ordered = /\d/.test(item[2]), items = []
+      for (let m; n < lines.length && (m = lines[n].match(ITEM)) && m[1].length === base && /\d/.test(m[2]) === ordered;) {
+        const own = [m[3]]
+        for (n++; n < lines.length; n++) {   // what belongs to the item: deeper lines, and plain text that continues it
+          const deep = lines[n].match(/^\s*/)[0].length > base
+          if (lines[n].trim() ? !deep && (STARTS.test(lines[n]) || !lines[n - 1].trim()) : !/^\s/.test(lines[n + 1] || '')) break
+          own.push(lines[n].slice(Math.min(lines[n].match(/^\s*/)[0].length, base + m[2].length + 1)))
+        }
+        while (n < lines.length && !lines[n].trim() && ITEM.test(lines[n + 1] || '')) n++
+        const box = own[0].match(/^\[([ xX])\]\s+/)
+        if (box) own[0] = own[0].slice(box[0].length)
+        const ac = own[0].match(/^(AC\d+):\s*/)
+        if (ac) own[0] = own[0].slice(ac[0].length)
+        const [first, ...rest] = markdown(own.join('\n'))
+        items.push(el('li', { class: box && 'check' }, box && el('input', { type: 'checkbox', disabled: '', checked: box[1] === ' ' ? null : '' }),
+          ac && el('b', { class: 'ac' }, ac[1]), ...(first?.tagName === 'P' ? [...first.childNodes] : first ? [first] : []), ...rest))
+      }
+      out.push(el(ordered ? 'ol' : 'ul', { start: ordered ? parseInt(item[2]) : null }, ...items))
+    } else {
+      const words = [line.trim()]
+      for (n++; n < lines.length && lines[n].trim() && !STARTS.test(lines[n]) && !table(n); n++) words.push(lines[n].trim())
+      out.push(el('p', {}, ...inline(words.join(' '))))
+    }
+  }
+  return out
+}
+// --- end markdown
 const link = (href, text) => /^https?:\/\//.test(href || '') ? el('a', { href, target: '_blank', rel: 'noreferrer' }, text) : text
 const mins = ms => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min` }
 const spent = s => s.started ? mins((s.ended ? Date.parse(s.ended) : Date.now()) - Date.parse(s.started)) : ''
@@ -176,7 +306,7 @@ const tone = r => r.status === 'done' ? (r.classification === 'safe' ? 'done' : 
 // The address says what is on screen: #run=… or #client=…&project=…&repo=… (empty value: not placed yet).
 const here = () => Object.fromEntries(new URLSearchParams(location.hash.slice(1)))
 const go = to => { location.hash = new URLSearchParams(to) }
-onhashchange = () => { stage = file = null; draw(); scrollTo(0, 0) }
+onhashchange = () => { const before = page; draw(); if (page !== before) scrollTo(0, 0) }
 const within = (x, at) => ['client', 'project', 'repo'].every(k => !(k in at) || (x[k] ?? '') === at[k])
 const open = r => r.status === 'running' || r.status === 'blocked'
 const day = iso => new Date(iso).toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' })
@@ -224,15 +354,11 @@ function drawRuns(at) {
 function draw() {
   const at = here(), r = runs.find(x => x.run === at.run), main = document.getElementById('main')
   const place = r ? { client: r.client ?? '', project: r.project ?? '', repo: r.repo } : at.run ? {} : at
+  page = JSON.stringify({ ...at, file: null })
   drawNav(place)
+  read(r, at.file)
   if (!r) return drawRuns(place)
-  stage ??= active(r)
-  const own = STAGES[stage][1]
-  if (!file || !r.files.includes(file)) file = r.files.includes(own) ? own : null
-
-  const view = `${r.run}/${file}`, scroll = view === shown ? document.querySelector('pre')?.scrollTop : 0
-  shown = view
-  const pre = el('pre', { tabindex: 0, 'aria-label': file || 'Artefacto' }, file ? 'Cargando…' : 'Esta etapa todavía no ha escrito su artefacto.')
+  const order = Object.keys(FILES), files = [...order.filter(f => r.files.includes(f)), ...r.files.filter(f => !order.includes(f))]
   main.replaceChildren(...[
     el('div', { class: 'crumbs' }, ...[[r.client || 'Sin clasificar', { client: place.client }], r.project && [r.project, { client: place.client, project: place.project }], [r.repo_name, place]]
       .filter(Boolean).flatMap(([text, to], n) => [n ? '/' : '', el('button', { onclick: () => go(to) }, text)])),
@@ -243,18 +369,57 @@ function draw() {
       r.reasons.length ? el('ul', {}, ...r.reasons.map(x => el('li', {}, x))) : null),
     el('div', { class: 'line' }, ...Object.entries(STAGES).map(([k, [name]]) => {
       const s = r.stages[k]
-      return el('button', { class: `stop ${k} ${s.status}`, 'aria-pressed': k === stage, title: s.note, onclick: () => { stage = k; file = null; draw() } },
+      return el('button', { class: `stop ${k} ${s.status}`, 'data-file': STAGES[k][1], disabled: r.files.includes(STAGES[k][1]) ? null : '', title: s.note, onclick: () => go({ run: r.run, file: STAGES[k][1] }) },
         el('i'), el('b', {}, name), k === 'approve' && r.classification ? el('span', { class: tone(r) }, where(r)) : el('span', {}, STATUS[s.status]), el('span', { 'data-since': s.status === 'running' ? s.started : null }, spent(s)))
     })),
     el('div', { class: 'detail' },
       el('section', {}, el('h2', {}, 'Artefactos'),
-        el('div', { class: 'tabs' }, ...r.files.map(f => el('button', { 'aria-pressed': f === file, onclick: () => { file = f; draw() } }, f))), pre),
+        files.length ? el('div', { class: 'files' }, ...files.map(f => el('button', { 'data-file': f, 'aria-haspopup': 'dialog', onclick: () => go({ run: r.run, file: f }) }, el('b', {}, FILES[f] || f), el('small', {}, f))))
+          : el('p', { class: 'meta' }, 'Los agentes todavía no han escrito nada.')),
       el('section', {}, el('h2', {}, 'Actividad'), el('ol', {}, ...r.events.slice().reverse().map(e =>
         el('li', { class: e.kind }, el('time', { datetime: e.at }, new Date(e.at).toLocaleString('es', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })),
           el('b', {}, `${STAGES[e.stage][0]}: ${KIND[e.kind] || e.kind}`), e.text ? el('div', {}, e.text) : null)))))].filter(Boolean))
-  if (file) fetch(`/api/file?run=${encodeURIComponent(r.run)}&name=${encodeURIComponent(file)}`)
-    .then(x => x.ok ? x.text() : 'No se pudo leer el archivo.').then(t => { pre.textContent = t; pre.scrollTop = scroll }, () => pre.textContent = 'No se pudo leer el archivo.')
 }
+
+// The artifact on screen is part of the address, so it survives a reload and Back closes it.
+const reader = document.getElementById('reader'), part = name => document.getElementById(`reader-${name}`)
+async function read(r, file) {
+  if (!r?.files.includes(file)) { reading = null; return reader.close() }
+  const view = `${r.run}/${file}`
+  if (reading?.view !== view) {
+    reading = { view }
+    part('title').textContent = FILES[file] || file
+    part('file').textContent = `${r.ticket} · ${file}`
+    part('toc').replaceChildren()
+    part('doc').replaceChildren('Cargando…')
+  }
+  if (!reader.open) { reader.showModal(); part('doc').focus() }
+  const now = reading
+  let text = null
+  try {
+    const x = await fetch(`/api/file?run=${encodeURIComponent(r.run)}&name=${encodeURIComponent(file)}`)
+    if (x.ok) text = await x.text()
+  } catch {}
+  if (reading !== now || text === now.text) return  // closed or replaced meanwhile, or nothing new: keep the scroll
+  if (text === null) return now.text === undefined && part('doc').replaceChildren('No se pudo leer el archivo.')
+  now.text = text
+  const top = part('doc').scrollTop
+  part('doc').replaceChildren(...(file.endsWith('.json') ? [el('pre', {}, text)] : markdown(text.replace(/<!--[\s\S]*?-->/g, ''))))
+  const heads = [...part('doc').querySelectorAll('h2')]
+  part('toc').replaceChildren(...(heads.length > 2 ? heads.map(h => el('button', { onclick: () => h.scrollIntoView() }, h.textContent)) : []))
+  part('doc').scrollTop = top
+}
+function leave() {
+  const { file, ...at } = here()
+  if (!file) return
+  reading = null
+  history.replaceState(null, '', `#${new URLSearchParams(at)}`)
+  reader.close()
+  document.querySelector(`.files [data-file="${CSS.escape(file)}"]`)?.focus()
+}
+part('close').onclick = leave
+reader.onclick = e => { if (e.target === reader) leave() }
+reader.onclose = leave  // Esc
 
 async function poll() {
   try {

@@ -2,6 +2,7 @@
 import http.client
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -476,6 +477,43 @@ class Board(Base):
             self.assertEqual(get(f"/api/file?run={run['run']}&name={name}")[0], 404)
         self.assertEqual(get("/api/file?run=../..&name=brief.md")[0], 404)
         self.assertEqual(get("/api/runs", host="evil.example")[0], 403)
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_markdown_reader(self):
+        html = (ROOT / "scripts/board.html").read_text()
+        code = html[html.index("function el("):html.index("const mins =")]
+        cases = {
+            "# A `b` **c**": "<h1>A <code>b</code> <strong>c</strong></h1>",
+            "one\ntwo\n\nthree": "<p>one two</p><p>three</p>",
+            "- [ ] AC1: x\n- [x] y": '<ul><li class="check"><input type="checkbox" disabled=""></input><b class="ac">AC1</b>x</li>'
+                                     '<li class="check"><input type="checkbox" disabled="" checked=""></input>y</li></ul>',
+            "- a\n  more\n  - b\n- c": "<ul><li>a more<ul><li>b</li></ul></li><li>c</li></ul>",
+            "3. a\n\n4. b\n\nend": '<ol start="3"><li>a</li><li>b</li></ol><p>end</p>',
+            "| A | B |\n| --- | --- |\n| `x|y` | z \\| w |": '<div class="wide"><table><thead><tr><th>A</th><th>B</th></tr></thead><tbody>'
+                                                            "<tr><td><code>x|y</code></td><td>z | w</td></tr></tbody></table></div>",
+            "```js\n# no\n\n- no\n```": "<pre><code># no\n\n- no</code></pre>",
+            "> q": "<blockquote><p>q</p></blockquote>",
+            "a\n\n---\nb": "<p>a</p><hr></hr><p>b</p>",
+            "snake_case_name, 2 * 3 * 4 y *si*": "<p>snake_case_name, 2 * 3 * 4 y <em>si</em></p>",
+            # From a ticket: never markup, never another scheme.
+            "<img src=x onerror=alert(1)>": "<p>&lt;img src=x onerror=alert(1)></p>",
+            "[a](javascript:alert(1)) [b](https://e.com/x)": '<p>a) <a href="https://e.com/x" target="_blank" rel="noreferrer">b</a></p>',
+            "see https://e.com/a.": '<p>see <a href="https://e.com/a" target="_blank" rel="noreferrer">https://e.com/a</a>.</p>',
+            "**open": "<p>**open</p>", "- ": "<ul><li></li></ul>", "```\nopen": "<pre><code>open</code></pre>",
+        }
+        dom = """
+class N { constructor(t) { this.tagName = t.toUpperCase(); this.a = ''; this.childNodes = [] }
+  setAttribute(k, v) { this.a += ` ${k}="${v}"` } append(...x) { this.childNodes.push(...x) }
+  toString() { const t = this.tagName.toLowerCase(); return `<${t}${this.a}>${show(this.childNodes)}</${t}>` } }
+const show = x => x.map(n => n instanceof N ? String(n) : n.replace(/</g, '&lt;')).join('')
+const document = { createElement: t => new N(t) }
+"""
+        run = "\nconsole.log(JSON.stringify(JSON.parse(process.argv[1]).map(x => show(markdown(x)))))"
+        r = subprocess.run(["node", "-e", dom + code + run, "--", json.dumps(list(cases))], capture_output=True, text=True, timeout=20)
+        self.assertEqual(r.stderr, "")
+        for (source, want), got in zip(cases.items(), json.loads(r.stdout)):
+            with self.subTest(source):
+                self.assertEqual(got, want)
 
     @unittest.skipUnless(sys.platform == "darwin", "launchd")
     def test_always_survives_plugin_updates(self):
