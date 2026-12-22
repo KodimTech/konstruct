@@ -21,8 +21,8 @@ Exactly one ticket per run; for several, tell the user to open one session per t
 
 ## Start
 
-1. `K config --repo .` No contract → `/konstruct:init` first. `ponytail:ponytail-review` must be among the available skills, and the tracker reachable; `pr` allowed → `gh auth status`. Something missing → stop, with the exact fix.
-2. `K start --repo . --ticket '<ID>' --url '<URL>'`. A markdown file as ticket → its name without extension is the ID, there is no `--url`, and intake gets its absolute path. It creates a worktree from the updated base, refreshes the code graph and returns `run` (the run directory), `graph`, `setup` and the state. Several sessions can run at once, one ticket each.
+1. `K config --repo .` It also brings graphify to its latest version; `graphify.not_upgraded` not null → tell the user in one line and continue. No contract → `/konstruct:init` first. `ponytail:ponytail-review` must be among the available skills, and the tracker reachable; `pr` allowed → `gh auth status`. Something missing → stop, with the exact fix.
+2. `K start --repo . --ticket '<ID>' --url '<URL>'`. A markdown file as ticket → its name without extension is the ID, there is no `--url`, and intake gets its absolute path. It creates a worktree from the updated base with its own code graph, and returns `run` (the run directory), `graph`, `setup` and the state. Several sessions can run at once, one ticket each.
    - `mode: new` and `setup` not null → run it inside the worktree. It fails → stop with its output.
    - `mode: resume` → continue at the first stage that is not `done`. A stage left `running` may belong to another live session: ask the user before taking it over, then `stage <x> blocked --note @<file>` and start it again.
 3. `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/board.py" start` and give the user the URL it prints.
@@ -41,7 +41,7 @@ For each stage: `K stage <name> start`, dispatch, wait, check the artifact, then
 | `security` and `review` | `konstruct:security-reviewer` and `konstruct:code-reviewer`, **both in one message**, in parallel | `done --verdict approved\|changes` for each |
 | `approve` | `konstruct:approver` | `done --classification safe\|human --pr <url> --reason @<file>`. This puts the tag on the board, its only place |
 
-Give every subagent: the ticket reference, `<run>`, the worktree, the main checkout, the base commit, the absolute path of `konstruct.py`, and what its definition asks for. The reference files are in `${CLAUDE_PLUGIN_ROOT}/skills/run/references/`: `brief-template.md` for intake, `spec-format.md` for the spec writer, `pr-template.md` for the approver. Also give the query command with the `graph` path that `start` returned (`graphify query "…" --graph <graph>`), and say that it describes the main checkout, not the change. Pass facts and paths, not your opinion of the work.
+Give every subagent: the ticket reference, `<run>`, the worktree, the main checkout, the base commit, the absolute path of `konstruct.py`, and what its definition asks for. The reference files are in `${CLAUDE_PLUGIN_ROOT}/skills/run/references/`: `brief-template.md` for intake, `spec-format.md` for the spec writer, `pr-template.md` for the approver. Give all of them `code-map.md` too, with the `graph` path that `start` returned: it is how they find where to change the code. The script rebuilds that graph when `build` finishes. Pass facts and paths, not your opinion of the work.
 
 Models come from the agent definitions (Opus, high effort). Do not override them.
 

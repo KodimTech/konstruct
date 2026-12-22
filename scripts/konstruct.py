@@ -186,26 +186,58 @@ def copy_ignored(repo, wt, patterns):
     return copied
 
 
-def ensure_graph(repo, config, refresh=False):
-    """The code graph every agent queries. Built when missing, so a fresh clone works too."""
-    graph = repo / "graphify-out" / "graph.json"
+def upgrade_graphify():
+    """Keep graphify at its latest release. A failure (offline, other installer) never stops the work."""
     if not shutil.which("graphify"):
         raise Refused("graphify is not installed: run /konstruct:init, or `uv tool install graphifyy`")
-    shared = git(repo, "ls-files", "graphify-out")  # a team that commits its graph refreshes it itself
+    why = "installed with neither uv nor pipx"
+    for tool in (["uv", "tool"], ["pipx"]):
+        if shutil.which(tool[0]):
+            try:
+                r = subprocess.run([*tool, "upgrade", "graphifyy"], capture_output=True, text=True, timeout=180)
+            except subprocess.TimeoutExpired:
+                why = "the upgrade ran out of time"
+                continue
+            if r.returncode == 0:
+                why = None
+                break
+            why = (r.stderr or r.stdout).strip()[-300:]
+    r = subprocess.run(["graphify", "--version"], capture_output=True, text=True)
+    if r.returncode:
+        raise Refused(f"graphify does not run: {(r.stderr or r.stdout).strip()[-300:]}")
+    return {"version": r.stdout.split()[-1] if r.stdout.split() else None, "not_upgraded": why}
+
+
+def build_graph(root, out, timeout, *flags):
+    """Graph of the code in `root`, written to `out`. Rebuilding one only reads what changed."""
+    graph = Path(root) / out / "graph.json"  # an absolute `out` wins
+    try:
+        r = subprocess.run(["graphify", "update", ".", *flags], cwd=root, capture_output=True, text=True,
+                           timeout=timeout, env={**os.environ, "GRAPHIFY_OUT": str(out)})
+    except FileNotFoundError:
+        raise Refused("graphify is not installed: run /konstruct:init, or `uv tool install graphifyy`")
+    except subprocess.TimeoutExpired:
+        raise Refused("`graphify update .` ran out of time (limits.command_timeout)")
+    if r.returncode or not graph.is_file():
+        raise Refused(f"`graphify update .` built no graph: {(r.stderr or r.stdout).strip()[-600:]}")
+    return str(graph)
+
+
+def run_graph(run, s):
+    """The run's own graph. Outside the worktree, so it can never reach the commit."""
+    return build_graph(s["worktree"], Path(run).resolve() / "graph", s["config"]["limits"]["command_timeout"], "--no-cluster")
+
+
+def repo_graph(repo, config):
+    """Graph of the main checkout, for init and the user's own sessions. Runs build their own."""
+    graph = repo / "graphify-out" / "graph.json"
+    shared = git(repo, "ls-files", "graphify-out")  # some teams commit it
     if not shared and subprocess.run(["git", "-C", str(repo), "check-ignore", "-q", str(graph)]).returncode:
         exclude = Path(git(repo, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude"))
         exclude.parent.mkdir(exist_ok=True)
         with open(exclude, "a") as f:
             f.write("\n/graphify-out/\n")
-    if not graph.is_file() or (refresh and not shared):
-        try:
-            r = subprocess.run(["graphify", "update", "."], cwd=repo, capture_output=True, text=True,
-                               timeout=config["limits"]["command_timeout"])
-        except subprocess.TimeoutExpired:
-            raise Refused("`graphify update .` ran out of time (limits.command_timeout)")
-        if r.returncode or not graph.is_file():
-            raise Refused(f"`graphify update .` built no graph: {(r.stderr or r.stdout).strip()[-600:]}")
-    return str(graph)
+    return str(graph) if graph.is_file() else build_graph(repo, "graphify-out", config["limits"]["command_timeout"])
 
 
 def abandon(run, s):
@@ -224,13 +256,12 @@ def cmd_start(a):
         if not a.restart:
             if s["status"] != "done" and not Path(s["worktree"]).is_dir():
                 raise Refused(f"worktree {s['worktree']} is gone; use --restart to begin again")
-            return {"mode": "resume", "run": str(run), "graph": ensure_graph(repo, config), "state": s}
+            return {"mode": "resume", "run": str(run), "graph": run_graph(run, s), "state": s}
         if Path(s["worktree"]).exists():
             raise Refused("the previous worktree still exists; `clean` it before --restart")
         abandon(run, s)
         run.rename(run.with_name(f"{run.name}.{int(time.time())}"))
 
-    graph = ensure_graph(repo, config, refresh=True)
     branch, remote = config["repo"]["default_branch"], config["repo"].get("remote")
     if remote:
         git(repo, "fetch", remote, branch)
@@ -246,11 +277,12 @@ def cmd_start(a):
 
     try:
         copied = copy_ignored(repo, wt, config["worktree"].get("copy", []))
+        run.mkdir(parents=True, exist_ok=True)
+        graph = run_graph(run, {"worktree": str(wt), "config": config})
     except BaseException:  # created above, so nothing of the user's is in it
         git(repo, "worktree", "remove", "--force", str(wt))
         raise
 
-    run.mkdir(parents=True, exist_ok=True)
     s = {
         "ticket": a.ticket, "url": a.url, "title": a.ticket, "repo": str(repo), "repo_name": repo.name,
         "worktree": str(wt), "branch": None, "base": branch, "base_sha": base_sha,
@@ -567,6 +599,8 @@ def cmd_stage(a):
                 st["status"] = "blocked"
             else:
                 st["status"] = finish(a, run, s, a.stage)
+                if a.stage == "build":
+                    run_graph(run, s)  # the reviewers must see the new code in it
             st.update(ended=now(), note=a.note)
         event(s, a.stage, s["stages"][a.stage]["status"], a.note or "")
         result = {"stage": a.stage, "status": s["stages"][a.stage]["status"], "round": s["round"]}
@@ -615,6 +649,7 @@ def cmd_clean(a):
     s = read_json(Path(a.run) / "state.json")
     if Path(s["worktree"]).exists():
         git(s["repo"], "worktree", "remove", s["worktree"])  # git refuses when there is uncommitted work
+    shutil.rmtree(Path(a.run) / "graph", ignore_errors=True)
     abandon(Path(a.run), s)
     return {"removed": s["worktree"], "kept": "branch and run history"}
 
@@ -637,7 +672,8 @@ def cmd_place(a):
 
 def cmd_config(a):
     repo = main_checkout(a.repo)
-    return {"ok": True, "graph": ensure_graph(repo, load_config(repo))}
+    config = load_config(repo)
+    return {"ok": True, "graphify": upgrade_graphify(), "graph": repo_graph(repo, config)}
 
 
 def text(value):

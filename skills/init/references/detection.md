@@ -24,12 +24,12 @@ Run each candidate from the root. `test_one` keeps `{path}` as placeholder and i
 
 Every agent finds code through [graphify](https://github.com/Graphify-Labs/graphify), so it is required. Settle it before anything else:
 
-1. `graphify --version` fails → say in one line that it is a local map of the code that agents query instead of reading files, and ask to install it: `uv tool install graphifyy`, or `pipx install graphifyy` without uv. Only that name, with double `y`, is the official package. The user says no, or has neither installer → stop here, write nothing and give the command.
-2. Installed → compare with `info.version` in `https://pypi.org/pypi/graphifyy/json`. Older → offer `uv tool upgrade graphifyy` (or `pipx upgrade graphifyy`), saying that its next use also updates graphify's own skill in the user's assistants. No, or PyPI unreachable → continue with the installed one and report it.
+1. `graphify --version` fails → say in one line that it is a local map of the code that agents query to find where to change it, and that konstruct keeps it at its latest version, and ask to install it: `uv tool install graphifyy`, or `pipx install graphifyy` without uv. Only that name, with double `y`, is the official package. The user says no, or has neither installer → stop here, write nothing and give the command.
+2. Installed → `uv tool upgrade graphifyy`, or `pipx upgrade graphifyy` if pipx installed it. No question: the user already chose to stay on the latest. Its next use also updates graphify's own skill in the user's assistants. It fails → continue with the installed one and report it.
 3. `graphify update .` in the main checkout: code only, no model cost. Never in a linked worktree.
-4. Prove it: `graphify query "<a real function or class of this repo>"` returns that symbol with its `src=`. It does not → report which languages are missing from the graph.
+4. Prove it: `graphify query "<name of a real function or class of this repo>"` returns that symbol with its `src=`. It does not → report which languages are missing from the graph.
 
-`konstruct.py` checks this again, keeps `graphify-out/` out of git unless the team commits it, and refreshes the graph when a run starts.
+`konstruct.py config` upgrades it again before every run and keeps `graphify-out/` out of git unless the team commits it. Each run builds its own graph from its worktree.
 
 ## Importing `.shipit/`
 

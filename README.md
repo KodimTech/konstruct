@@ -21,7 +21,7 @@ Todos los subagentes usan el alias `opus` con esfuerzo `high`, así que siguen a
 
 ## Instalar
 
-Requiere Claude Code, git, Python 3.10+ y macOS o Linux. `gh` para crear PR. [graphify](https://github.com/Graphify-Labs/graphify) es obligatorio: `init` lo instala con tu permiso, y cada run actualiza el grafo al empezar.
+Requiere Claude Code, git, Python 3.10+ y macOS o Linux. `gh` para crear PR. [graphify](https://github.com/Graphify-Labs/graphify) es obligatorio: `init` lo instala con tu permiso y konstruct lo mantiene en su última versión, antes de cada run. Cada run tiene su propio grafo, con el código exacto de su worktree, y los agentes lo usan para encontrar dónde modificar ([cómo](skills/run/references/code-map.md)).
 
 ```
 claude plugin marketplace add DietrichGebert/ponytail

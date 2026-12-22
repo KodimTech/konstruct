@@ -24,9 +24,12 @@ class Base(unittest.TestCase):
         self.env = {**os.environ, "KONSTRUCT_HOME": str(self.tmp / "home"), "GIT_CONFIG_GLOBAL": "/dev/null",
                     **{f"GIT_{w}_{k}": "t@example.com" for w in ("AUTHOR", "COMMITTER") for k in ("NAME", "EMAIL")}}
         (self.tmp / "tools").mkdir()
-        self.graphify = self.tmp / "tools/graphify"  # counts its calls in the graph
-        self.graphify.write_text("#!/bin/sh\nmkdir -p graphify-out && echo built >> graphify-out/graph.json\n")
-        self.graphify.chmod(0o755)
+        self.graphify = self.tmp / "tools/graphify"  # its graph is the list of modules
+        self.graphify.write_text('#!/bin/sh\n[ "$1" = --version ] && echo graphify 9.9 && exit\n'
+                                 'mkdir -p "$GRAPHIFY_OUT" && ls *.py > "$GRAPHIFY_OUT/graph.json"\n')
+        (self.tmp / "tools/uv").write_text(f'#!/bin/sh\necho "$@" >> {self.tmp}/upgrades\n')
+        for tool in (self.graphify, self.tmp / "tools/uv"):
+            tool.chmod(0o755)
         self.env["PATH"] = f"{self.tmp}/tools:{os.environ['PATH']}"
         self.repo = self.tmp / "shop"
         self.repo.mkdir()
@@ -142,24 +145,42 @@ class Flow(Base):
         self.assertEqual(self.start()["copied"], [".env"])
         self.assertEqual(self.start()["mode"], "resume")
 
-    def test_graph_is_required_and_fresh(self):
+    def test_graphify_is_required_and_kept_up_to_date(self):
         graph = self.repo / "graphify-out/graph.json"
-        self.assertEqual(self.k("config")["graph"], str(graph))
+        out = self.k("config")
+        self.assertEqual((out["graph"], out["graphify"]), (str(graph), {"version": "9.9", "not_upgraded": None}))
+        self.assertEqual((self.tmp / "upgrades").read_text(), "tool upgrade graphifyy\n")
         self.k("config")
-        self.assertEqual(graph.read_text(), "built\n")  # present: checking does not rebuild
+        self.assertEqual(graph.read_text(), "calc.py\n")  # present: checking does not rebuild it
         self.assertEqual(self.git("status", "--porcelain"), "")
-        self.start()
-        self.assertEqual(graph.read_text(), "built\nbuilt\n")
         self.assertEqual((self.repo / ".git/info/exclude").read_text().count("graphify-out"), 1)
-        self.git("add", "-f", "graphify-out")  # committed by the team: never dirtied by a run
-        self.k("start", "--ticket", "SHOP-2")
-        self.assertEqual(graph.read_text(), "built\nbuilt\n")
-        self.git("rm", "-rqf", "graphify-out")
+        for tool in ("uv", "pipx"):
+            (self.tmp / "tools" / tool).write_text("#!/bin/sh\necho offline >&2; exit 1\n")
+            (self.tmp / "tools" / tool).chmod(0o755)
+        self.assertEqual(self.k("config")["graphify"]["not_upgraded"], "offline")  # never stops the work
         self.graphify.write_text("#!/bin/sh\necho broken >&2; exit 1\n")
         self.k("start", "--ticket", "SHOP-3", refused="built no graph: broken")
+        self.assertEqual(self.git("worktree", "list").count("\n"), 0)
         self.graphify.unlink()
         self.env["PATH"] = "/usr/bin:/bin"
         self.k("config", refused="graphify is not installed")
+
+    def test_each_run_has_its_own_graph(self):
+        self.intake()
+        graph = self.run_dir / "graph/graph.json"
+        self.assertEqual(self.k("start", "--ticket", "SHOP-1")["graph"], str(graph))
+        self.assertNotIn("extra.py", graph.read_text())
+        self.spec()
+        self.k("stage", "spec", "done")
+        (self.wt / "extra.py").write_text("")
+        self.build()
+        self.k("stage", "build", "done")
+        self.assertIn("extra.py", graph.read_text())  # reviewers see the change
+        self.assertNotIn("graph", self.git("status", "--porcelain", cwd=self.wt))
+        self.git("checkout", "-q", ".", cwd=self.wt)
+        self.git("clean", "-fdq", cwd=self.wt)
+        self.k("clean")
+        self.assertFalse(graph.exists())
 
     def test_history_keeps_abandoned_and_restarted_runs(self):
         self.intake()
