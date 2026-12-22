@@ -179,6 +179,9 @@ dialog.live { width: min(1560px, 97vw); }
 .said p { white-space: pre-line; }
 .said > :last-child, .said > :last-child > :last-child { margin-bottom: 0; }
 .said :is(h1, h2, h3, h4) { margin: 0 0 8px; padding: 0; border: 0; font: 600 16px/1.3 var(--narrow); }
+.ruling { padding: 10px 14px; border-top: 1px solid var(--rule); background: var(--panel); font-size: 14px; }
+.ruling p { margin: 0 0 6px; }
+.ruling p:last-child { margin: 0; }
 .suggestion::before { content: "Cambio sugerido"; display: block; margin-bottom: 6px; color: var(--go); font: 600 13px var(--sans); }
 .copilot { --c: var(--run); } .bot { --c: var(--soft); } .new { --c: var(--go); }
 ol { list-style: none; margin: 0; padding: 0; max-height: 74vh; overflow-y: auto; }
@@ -245,10 +248,11 @@ const STAGES = { intake: ['Intake', 'brief.md'], spec: ['Spec Writer', 'spec.md'
   verify: ['Cobertura', 'verify.md'], security: ['Security Review', 'security.md'], review: ['Code Review', 'review.md'], approve: ['Approver', 'pr.md'] }
 const STATUS = { pending: 'Pendiente', running: 'En curso', done: 'Listo', changes: 'Pide cambios', blocked: 'Bloqueado' }
 const KIND = { created: 'creada', branch: 'rama', repair: 'corrección', decision: 'decisión del usuario', running: 'inicia', done: 'termina',
-  changes: 'pide cambios', blocked: 'bloqueado', 'check:red': 'tests en rojo', 'check:green': 'tests en verde', 'check:mutate': 'mutaciones' }
+  changes: 'pide cambios', blocked: 'bloqueado', 'check:red': 'tests en rojo', 'check:green': 'tests en verde', 'check:mutate': 'mutaciones',
+  comments: 'comentarios del PR', verdicts: 'veredictos' }
 const FILES = { 'brief.md': 'Brief', 'spec.md': 'Especificación', 'spec.json': 'Tests por criterio', 'check-red.json': 'Tests en rojo, antes del build',
   'build.md': 'Qué cambió', 'check-green.json': 'Tests en verde, después del build', 'verify.md': 'Cobertura', 'mutations.json': 'Mutaciones',
-  'check-mutate.json': 'Resultado de las mutaciones', 'security.md': 'Revisión de seguridad', 'review.md': 'Revisión de código', 'comments.md': 'Comentarios del PR', 'pr.md': 'Pull request' }
+  'check-mutate.json': 'Resultado de las mutaciones', 'security.md': 'Revisión de seguridad', 'review.md': 'Revisión de código', 'comments.json': 'Comentarios del PR, como los leyó el juez', 'verdicts.json': 'Veredictos sobre los comentarios', 'pr.md': 'Pull request' }
 let runs = [], repos = [], last = '', page = null, reading = null, pulls = {}, only = 'open'
 
 // Everything shown comes from tickets and agents: text nodes only, never innerHTML.
@@ -442,7 +446,11 @@ async function read(r, file) {
   }
   if (!reader.open) { reader.showModal(); part('doc').focus() }
   const now = reading
-  if (live) return now.watching || watch(r, now)
+  if (live) {
+    now.run = r
+    if (now.data && JSON.stringify(r.comments) !== now.judged) drawPull(r, now)
+    return now.watching || watch(r, now)
+  }
   let text = null
   try {
     const x = await fetch(`/api/file?run=${encodeURIComponent(r.run)}&name=${encodeURIComponent(file)}`)
@@ -490,7 +498,7 @@ async function watch(r, now) {
       if (data.talk) now.seen = new Set(ids)
       const { at, ...rest } = data, same = JSON.stringify(rest)
       now.data = data
-      if (same !== now.same) { now.same = same; drawPull(r, now) }
+      if (same !== now.same) { now.same = same; drawPull(now.run, now) }
       const n = document.getElementById('read-at')
       if (n && at) n.textContent = `Leído a las ${clock(at)}`
     }
@@ -506,18 +514,30 @@ const plain = s => s.replace(/<!--[\s\S]*?-->/g, '').split(/(```[\s\S]*?```|`[^`
   .replace(/<\/?(details|summary|sub|sup|em|i|p|div|span|a|h[1-6])\b[^>]*>/gi, '').replace(/\\([[\]()#>.!-])/g, '$1').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&')).join('')
 
 const REVIEW = { APPROVED: ['Aprobó', 'done'], CHANGES_REQUESTED: ['Pide cambios', 'changes'], DISMISSED: ['Descartada', 'bot'] }
+const VERDICT = { applies: ['Procede', 'changes'], other_fix: ['Procede con otro arreglo', 'changes'], rejected: ['No procede', 'bot'], done: ['Ya resuelto', 'done'],
+  preference: ['Preferencia sin regla', 'bot'], scope: ['Cambia el alcance', 'running'], nothing: ['No pide cambios', 'bot'] }
 const chip = (text, tone) => el('span', { class: `tag ${tone}` }, text)
 const said = (c, now) => el('div', { class: 'said' },
   el('div', {}, el('b', {}, c.kind === 'copilot' ? 'Copilot' : c.author), c.kind === 'bot' && chip('Bot', 'bot'), REVIEW[c.review] && chip(...REVIEW[c.review]),
     now.fresh.has(c.id) && chip('Nuevo', 'new'), link(c.url, when(c.at))),
   el('div', {}, ...markdown(plain(c.body))))
 
+// What the judge said of a comment, and what the user decided.
+const verdictOf = (id, now) => { const v = now.run.comments?.[id]; return VERDICT[v?.verdict] ? v : null }
+const verdictChip = v => v && chip(VERDICT[v.verdict][0], VERDICT[v.verdict][1])
+const verdict = v => v && el('div', { class: 'ruling' },
+  el('p', {}, el('b', {}, 'Veredicto: '), ...inline(v.reason)),
+  v.evidence?.length ? el('p', {}, el('b', {}, 'Evidencia: '), ...v.evidence.flatMap((e, i) => [i ? ', ' : '', el('code', {}, e)])) : null,
+  v.fix && el('p', {}, el('b', {}, 'Arreglo propuesto: '), ...inline(v.fix)),
+  v.conflicts_with?.length ? el('p', {}, 'Se contradice con otro comentario.') : null,
+  v.verdict === 'nothing' ? null : el('p', {}, el('b', {}, 'Tu decisión: '), v.approved == null ? 'pendiente, en la sesión de Claude Code' : v.approved ? 'corregir' : 'no cambiar el código'))
+
 function thread(t, now, loose) {
-  const first = t.comments[0], lines = t.line && (t.start && t.start !== t.line ? `Líneas ${t.start}–${t.line}` : `Línea ${t.line}`)
+  const v = verdictOf(t.id, now), first = t.comments[0], lines = t.line && (t.start && t.start !== t.line ? `Líneas ${t.start}–${t.line}` : `Línea ${t.line}`)
   return keep(now, t.id, !t.resolved || t.comments.some(c => now.fresh.has(c.id)), el('details', { class: `thread ${t.resolved ? 'done' : 'changes'}` },
-    el('summary', {}, chip(t.resolved ? 'Resuelto' : 'Pendiente', t.resolved ? 'done' : 'changes'), t.outdated && chip('Desactualizado', 'bot'),
+    el('summary', {}, chip(t.resolved ? 'Resuelto' : 'Pendiente', t.resolved ? 'done' : 'changes'), t.outdated && chip('Desactualizado', 'bot'), verdictChip(v),
       el('span', {}, [first.kind === 'copilot' ? 'Copilot' : first.author, lines, t.comments.length > 1 && `${t.comments.length} mensajes`].filter(Boolean).join(' · '))),
-    loose && t.hunk ? el('pre', {}, t.hunk.split('\n').slice(-5).join('\n')) : null, ...t.comments.map(c => said(c, now))))
+    loose && t.hunk ? el('pre', {}, t.hunk.split('\n').slice(-5).join('\n')) : null, ...t.comments.map(c => said(c, now)), verdict(v)))
 }
 // What the user opened or closed stays that way when new data arrives.
 function keep(now, id, open, box) {
@@ -547,6 +567,7 @@ function diff(file, threads, now) {
 
 function drawPull(r, now) {
   const d = now.data, doc = part('doc'), top = doc.scrollTop
+  now.judged = JSON.stringify(r.comments)
   const trouble = d.error && el('p', { class: 'notice blocked', role: 'status' }, `${TROUBLE[d.error] || TROUBLE.other}${d.at ? ` Ves los datos de las ${clock(d.at)}.` : ''}${d.error === 'other' && d.detail ? ` ${d.detail}` : ''}`)
   if (!d.threads) { part('toc').replaceChildren(); return doc.replaceChildren(trouble) }
   const open = d.threads.filter(t => !t.resolved), list = d.threads.filter(ONLY[only][1])
@@ -567,7 +588,7 @@ function drawPull(r, now) {
   const short = path => { const [name, folder] = path.split('/').reverse(); return folder && d.files.filter(f => f.path.split('/').pop() === name).length > 1 ? `${folder}/${name}` : name }
   const jump = (text, box, left, title) => el('button', { title, onclick: () => { if (box.tagName === 'DETAILS') { box.open = true; box.ontoggle() } box.scrollIntoView() } }, el('span', {}, text), left ? el('b', {}, left) : null)
   const chat = talk.length ? el('section', {}, ...talk.map(x => keep(now, x.id, x.kind === 'person' || now.fresh.has(x.id), el('details', { class: `thread ${x.kind}` },
-    el('summary', {}, el('span', {}, `Comentario general de ${x.kind === 'copilot' ? 'Copilot' : x.author}`), now.fresh.has(x.id) && chip('Nuevo', 'new')), said(x, now))))) : null
+    el('summary', {}, el('span', {}, `Comentario general de ${x.kind === 'copilot' ? 'Copilot' : x.author}`), now.fresh.has(x.id) && chip('Nuevo', 'new'), verdictChip(verdictOf(x.id, now))), said(x, now), verdict(verdictOf(x.id, now)))))) : null
   doc.replaceChildren(...[
     el('h1', {}, d.title), trouble,
     el('div', { class: 'chips' }, chip(...state),
@@ -577,7 +598,7 @@ function drawPull(r, now) {
     c?.failed.length ? el('p', { class: 'notice' }, `Fallan: ${c.failed.join(', ')}`) : null,
     open.length && d.state === 'OPEN' ? el('p', { class: 'notice' }, 'Para atender los pendientes cuando quieras: ', el('code', {}, `/konstruct:run ${r.ticket}`)) : null,
     el('div', { class: 'chips', role: 'group', 'aria-label': 'Filtrar comentarios' }, ...Object.entries(ONLY).map(([k, [name, test]]) =>
-      el('button', { 'aria-pressed': k === only, onclick: () => { only = k; now.opened.clear(); drawPull(r, now); doc.querySelector('[aria-pressed=true]').focus() } }, `${name} (${d.threads.filter(test).length})`))),
+      el('button', { 'aria-pressed': k === only, onclick: () => { only = k; now.opened.clear(); drawPull(now.run, now); doc.querySelector('[aria-pressed=true]').focus() } }, `${name} (${d.threads.filter(test).length})`))),
     chat, ...gone.map(t => thread(t, now, true)), ...files.map(x => x.box)].filter(Boolean))
   part('toc').replaceChildren(...[chat && jump('Conversación', chat), ...files.map(x => jump(short(x.f.path), x.box, x.left, x.f.path))].filter(Boolean))
   doc.scrollTop = top

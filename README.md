@@ -41,7 +41,7 @@ Ponytail se instala como dependencia. Para probar sin instalar: `claude --plugin
 
 - **Un ticket por run**, cada uno en su worktree. Para varios, abre una sesión por ticket: el board los muestra todos.
 - **Los comentarios del PR, en vivo:** cada tarea con PR en GitHub tiene "Cambios y comentarios" en el board, con el diff, cada hilo bajo su línea y si es de Copilot, de otro bot o de una persona. Lee con tu sesión de `gh` cada 15 s mientras lo miras; no responde ni resuelve nada.
-- **Para atender los comentarios de un PR ya entregado**, repite `/konstruct:run` con el mismo ticket.
+- **Para atender los comentarios de un PR ya entregado**, repite `/konstruct:run` con el mismo ticket. Un juez que no escribió el código examina cada comentario, sin saber quién lo hizo, y dice con evidencia si procede, si procede con otro arreglo o si no procede. **Tú decides** antes de que cambie una línea, y los veredictos quedan en el board junto a cada hilo.
 - **Se detiene solo** si falta una regla de negocio, hay una dependencia sin cumplir o las correcciones no convergen.
 - **El board** reúne todos los repos por cliente, proyecto y repositorio, con lo que está en curso y el historial completo. Esa organización se guarda en `~/.konstruct/projects.json`, nunca en el repo.
 - **Siempre encendido** (macOS): `/konstruct:board always` lo instala como servicio de inicio de sesión. Usa una copia en `~/.konstruct/board/`, que se actualiza sola con el plugin.
@@ -69,7 +69,7 @@ Permisos de `allow`. `init` los pregunta todos y un run no empieza si falta algu
 | `push` | Subir la rama. Sin él, la entrega es un commit local |
 | `pr` | Crear y actualizar el PR |
 | `pr_ready` | Crearlo listo para revisar; sin él, queda en borrador |
-| `thread_replies` | Responder los comentarios del PR después de atenderlos |
+| `thread_replies` | Responder los comentarios del PR, con tu visto bueno, después de atenderlos |
 | `tracker_status` | Mover el ticket a en curso y a revisión |
 | `tracker_comment` | Comentar en el ticket el enlace del PR |
 | `issue_create` | Crear tickets para problemas encontrados fuera del cambio |

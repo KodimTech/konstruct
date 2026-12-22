@@ -23,6 +23,8 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+import github
+
 STAGES = {  # stage: (stages that must be done first, artifact it must write)
     "intake": ([], "brief.md"),
     "spec": (["intake"], "spec.md"),
@@ -36,6 +38,11 @@ ALLOW = {  # permission: the one it depends on
     "push": None, "pr": "push", "pr_ready": "pr", "thread_replies": "pr",
     "tracker_status": None, "tracker_comment": None, "issue_create": None,
 }
+VERDICTS = {  # what the judge says of a PR comment: the fields it must bring
+    "applies": ("evidence", "fix", "to"), "other_fix": ("evidence", "fix", "to", "reply"), "rejected": ("evidence", "reply"),
+    "done": ("evidence", "reply"), "preference": ("evidence", "reply"), "scope": ("fix", "to", "reply"), "nothing": (),
+}
+MARK = "<!-- konstruct -->"  # ends every reply the approver posts, so it is not taken for a new comment
 LANGUAGES = {"chat", "artifacts", "pr", "commit", "code", "tracker"}
 
 
@@ -256,7 +263,8 @@ def cmd_start(a):
         if not a.restart:
             if s["status"] != "done" and not Path(s["worktree"]).is_dir():
                 raise Refused(f"worktree {s['worktree']} is gone; use --restart to begin again")
-            return {"mode": "resume", "run": str(run), "graph": run_graph(run, s), "state": s}
+            graph = run_graph(run, s) if Path(s["worktree"]).is_dir() else None  # delivered and cleaned
+            return {"mode": "resume", "run": str(run), "graph": graph, "state": s}
         if Path(s["worktree"]).exists():
             raise Refused("the previous worktree still exists; `clean` it before --restart")
         abandon(run, s)
@@ -607,6 +615,112 @@ def cmd_stage(a):
     return result
 
 
+# --- comments on a delivered PR ----------------------------------------------
+
+def cmd_comments(a):
+    """Collect what is pending in the PR for the judge, without names: who says it proves nothing."""
+    run = Path(a.run)
+    s = read_json(run / "state.json")
+    if s["stages"]["approve"]["status"] != "done" or not s["pr"]:
+        raise Refused("the run has no delivered PR")
+    pr = github.pull(s["pr"])
+    if pr["error"]:
+        raise Refused(f"cannot read {s['pr']} ({pr['error']}): {pr['detail']}")
+    if pr["state"] != "OPEN":
+        return {"state": pr["state"], "pending": []}
+    if not Path(s["worktree"]).is_dir():
+        raise Refused(f"worktree {s['worktree']} is gone")
+    if git(s["worktree"], "rev-parse", "HEAD") != pr["head"]:
+        raise Refused(f"the worktree is not at the PR's last commit, {pr['head']}: bring it up to date first")
+    found = [{**t, "messages": t["comments"]} for t in pr["threads"] if not t["resolved"]]
+    found += [{"id": c["id"], "messages": [c]} for c in pr["talk"] if c["body"].strip()]
+    with state_of(run) as s:
+        known = {i: c for i, c in s.get("comments", {}).items() if c["approved"] is not None}
+        items, outsiders, answered, declined = [], [], 0, []
+        for f in found:
+            said = [m for m in f["messages"] if not m["body"].rstrip().endswith(MARK)]
+            before, first = known.get(f["id"]), f["messages"][0]
+            if not said or (before and {m["id"] for m in said} <= set(before["seen"])):
+                answered += 1
+                if before and before["fix"] and not before["approved"]:
+                    declined.append({"id": f["id"], **before})
+                continue
+            about = {"author": first["author"], "kind": first["kind"], "url": first["url"], "path": f.get("path"), "line": f.get("line")}
+            if not any(m["team"] for m in said):
+                outsiders.append(about)
+                continue
+            people = list(dict.fromkeys(m["author"] for m in f["messages"]))
+            items.append({
+                "id": f["id"], "path": f.get("path"), "line": f.get("line"), "outdated": f.get("outdated", False), "hunk": f.get("hunk"),
+                "messages": [{"speaker": people.index(m["author"]) + 1, "outsider": not m["team"], "text": m["body"]} for m in f["messages"]],
+                "previous": before and {k: before[k] for k in ("verdict", "reason", "decision")},
+            })
+            known[f["id"]] = {**about, "seen": [m["id"] for m in said], "verdict": None, "approved": None}
+        s["comments"], s["comments_head"] = known, pr["head"]
+        event(s, "approve", "comments", f"{len(items)} pending")
+        write_json(run / "comments.json", items)
+        graph = run_graph(run, s)
+    return {"state": "OPEN", "pending": [{"id": i["id"], **known[i["id"]]} for i in items], "answered": answered,
+            "declined": declined, "outsiders": outsiders, "file": str(run / "comments.json"), "graph": graph}
+
+
+def is_evidence(wt, ref):
+    """`path:line` that exists in the worktree, or a commit."""
+    if m := re.fullmatch(r"(.+?):(\d+)(?:-\d+)?", ref):
+        path = inside(wt, m[1])
+        return path.is_file() and 1 <= int(m[2]) <= len(path.read_bytes().splitlines())
+    return bool(re.fullmatch(r"[0-9a-f]{7,40}", ref)) and not subprocess.run(
+        ["git", "-C", str(wt), "cat-file", "-e", f"{ref}^{{commit}}"], capture_output=True).returncode
+
+
+def cmd_verdicts(a):
+    """Gate for the judge: one verdict per pending comment, each with evidence that exists."""
+    run = Path(a.run)
+    with state_of(run) as s:
+        wt, pending = s["worktree"], {i: c for i, c in s.get("comments", {}).items() if c["approved"] is None}
+        if not pending:
+            raise Refused("no comment is waiting for a verdict; run `comments` first")
+        if git(wt, "rev-parse", "HEAD") != s["comments_head"] or tree(wt) != git(wt, "rev-parse", "HEAD^{tree}"):
+            raise Refused("the worktree changed since the comments were read; judging is read-only")
+        found = read_json(run / "verdicts.json")
+        if not isinstance(found, list) or not all(isinstance(v, dict) for v in found):
+            raise Refused("verdicts.json must be a list of objects")
+        ids, bad = [v.get("id") for v in found], []
+        if sorted(map(str, ids)) != sorted(pending):
+            bad.append(f"needs exactly one verdict for each of: {', '.join(pending)}")
+        for v in found:
+            if v.get("verdict") not in VERDICTS:
+                bad.append(f"{v.get('id')}: verdict must be one of {', '.join(VERDICTS)}")
+                continue
+            if missing := [k for k in ("reason", *VERDICTS[v["verdict"]]) if not v.get(k)]:
+                bad.append(f"{v['id']}: `{v['verdict']}` needs {', '.join(missing)}")
+            if v.get("to") not in (None, "spec", "build"):
+                bad.append(f"{v['id']}: `to` must be spec or build")
+            bad += [f"{v['id']}: evidence `{e}` is not a line of the worktree or a commit" for e in v.get("evidence") or [] if not is_evidence(wt, str(e))]
+            bad += [f"{v['id']}: conflicts_with `{o}` is not a pending comment" for o in v.get("conflicts_with") or [] if o not in pending]
+        if bad:
+            raise Refused("verdicts.json: " + "; ".join(bad))
+        for v in found:
+            pending[v["id"]].update({k: v.get(k) for k in ("verdict", "reason", "evidence", "fix", "to", "reply", "conflicts_with")})
+        event(s, "approve", "verdicts", ", ".join(f"{sum(v['verdict'] == k for v in found)} {k}" for k in VERDICTS if any(v["verdict"] == k for v in found)))
+        return {"verdicts": [{"id": i, **c} for i, c in pending.items()]}
+
+
+def cmd_decide(a):
+    """The user's decision on the verdicts. Only what they approve reaches the code."""
+    with state_of(a.run) as s:
+        # What the user declined before can be approved now, by naming it.
+        pending = {i: c for i, c in s.get("comments", {}).items() if c["approved"] is None or (c["approved"] is False and i in a.fix)}
+        if not pending or not all(c["verdict"] for c in pending.values()):
+            raise Refused("there are no verdicts to decide on; run `comments`, the judge and `verdicts` first")
+        if unknown := sorted(set(a.fix) - set(pending)):
+            raise Refused(f"not waiting for a decision: {', '.join(unknown)}")
+        for i, c in pending.items():
+            c.update(approved=i in a.fix, decision=a.user_decision)
+        event(s, "approve", "decision", a.user_decision)
+        return {"fix": a.fix, "answer_only": [i for i in pending if i not in a.fix]}
+
+
 def cmd_repair(a):
     with no_check_running(a.run), state_of(a.run) as s:
         limit = s["config"]["limits"]["repair_rounds"]
@@ -619,6 +733,17 @@ def cmd_repair(a):
             raise Refused("a stage is still running; finish it first")
         if not delivered and s["round"] - s["reopened"] >= limit and not a.user_decision:
             raise Refused(f"{limit} repair rounds used; ask the user, then pass --user-decision")
+        if delivered:
+            comments = s.get("comments", {}).values()
+            if any(c["approved"] is None for c in comments):
+                raise Refused("there are comments without the user's decision; use `decide` first")
+            fixes = [c for c in comments if c["approved"] and "round" not in c]
+            if not fixes:
+                raise Refused("the user approved no comment to fix; see `comments`, `verdicts` and `decide`")
+            if a.to == "build" and any(c["to"] == "spec" for c in fixes):
+                raise Refused("an approved comment changes behaviour or tests: --to spec")
+            for c in fixes:
+                c["round"] = s["round"] + 1
         s["round"] += 1
         if delivered:  # people asked for this: the agents' repair budget starts again
             s.update(reopened=s["round"], classification=None, reasons=[])
@@ -725,11 +850,16 @@ def main():
     c.add_argument("--classification", choices=["safe", "human"])
     c.add_argument("--pr")
     c.add_argument("--reason", type=text, help="@file: one reason per line")
+    add("comments", cmd_comments)
+    add("verdicts", cmd_verdicts)
+    c = add("decide", cmd_decide)
+    c.add_argument("--fix", nargs="*", default=[], metavar="ID", help="comments the user approved to fix; the others only get an answer")
+    c.add_argument("--user-decision", type=text, required=True, help="@file: the user's words")
     c = add("repair", cmd_repair)
     c.add_argument("--to", choices=["spec", "build"], required=True)
     c.add_argument("--reason", type=text, required=True, help="@file")
     c.add_argument("--user-decision", type=text, help="@file")
-    c.add_argument("--pr-comments", action="store_true", help="reopen a delivered run to address its PR comments")
+    c.add_argument("--pr-comments", action="store_true", help="reopen a delivered run to fix the PR comments the user approved")
     add("risk", cmd_risk)
     add("show", cmd_show)
     add("clean", cmd_clean)

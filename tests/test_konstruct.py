@@ -407,8 +407,77 @@ class Review(Base):
         self.commit()
         self.k("stage", "approve", "done", "--classification", "safe")
         self.k("repair", "--to", "build", "--reason", self.text("x"), refused="already delivered")
-        self.k("repair", "--to", "build", "--pr-comments", "--reason", self.text("rename it"))
+        self.k("repair", "--to", "build", "--pr-comments", "--reason", self.text("x"), refused="approved no comment")
+        self.k("comments", refused="no delivered PR")
+        state = self.k("show")
+        self.artifact("state.json", {**state, "pr": "https://github.com/acme/shop/pull/7"})
+
+        # The PR, as a fake gh tells it.
+        head = self.git("rev-parse", "HEAD", cwd=self.wt)
+        note = lambda n, login="boss", team="OWNER", kind="User", body="wrong": {
+            "id": n, "url": f"https://github.com/{n}", "body": body, "createdAt": "2026-01-01T00:00:00Z", "diffHunk": "@@", "authorAssociation": team, "author": {"login": login, "__typename": kind}}
+        threads = {"T1": [note("a"), note("b", "stranger", "NONE")], "T2": [note("c", "copilot-pull-request-reviewer", "NONE", "Bot")],
+                   "T3": [note("d", "copilot-fan", "NONE")], "T4": [note("e")]}
+
+        def pr(state="OPEN", head=head):
+            nodes = [{"id": i, "isResolved": i == "T4", "isOutdated": False, "path": "calc.py", "line": 2, "startLine": None, "diffSide": "RIGHT", "comments": {"nodes": c}} for i, c in threads.items()]
+            (self.tmp / "pr.json").write_text(json.dumps({"data": {"repository": {"pullRequest": {
+                "title": "T", "state": state, "isDraft": False, "mergeable": "MERGEABLE", "reviewDecision": None, "headRefOid": head, "additions": 1, "deletions": 0, "commits": {"nodes": []},
+                "reviews": {"nodes": []}, "comments": {"nodes": [note("G", body="and the docs?")]}, "reviewThreads": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}}}}}))
+
+        (self.tmp / "tools/gh").write_text(f'#!/bin/sh\ncase "$*" in */files*) echo "[[]]";; *) cat {self.tmp}/pr.json;; esac\n')
+        (self.tmp / "tools/gh").chmod(0o755)
+        pr(state="MERGED")
+        self.assertEqual(self.k("comments"), {"state": "MERGED", "pending": []})
+        pr(head="0" * 40)
+        self.k("comments", refused="bring it up to date")
+        pr()
+        out = self.k("comments")
+        self.assertEqual([(c["id"], c["author"]) for c in out["pending"]], [("T1", "boss"), ("T2", "copilot-pull-request-reviewer"), ("G", "boss")])
+        self.assertEqual([c["author"] for c in out["outsiders"]], ["copilot-fan"])
+        given = (self.run_dir / "comments.json").read_text()  # what the judge reads: no names
+        self.assertEqual([n for n in ("boss", "stranger", "copilot", "OWNER", "github.com") if n in given], [])
+        self.assertEqual([(m["speaker"], m["outsider"]) for m in json.loads(given)[0]["messages"]], [(1, False), (2, True)])
+
+        good = [{"id": "T1", "verdict": "applies", "reason": "r", "evidence": ["calc.py:2"], "fix": "f", "to": "build"},
+                {"id": "T2", "verdict": "rejected", "reason": "r", "evidence": [head[:9]], "reply": "no"}, {"id": "G", "verdict": "nothing", "reason": "r"}]
+        self.k("decide", "--user-decision", self.text("ok"), refused="no verdicts")
+        for change, why in (({"verdict": "yes"}, "must be one of"), ({"evidence": ["calc.py:99"]}, "not a line"), ({"evidence": []}, "needs evidence"),
+                            ({"evidence": ["../../etc/passwd:1"]}, "outside the worktree"), ({"id": "T9"}, "exactly one verdict"), ({"to": "main"}, "spec or build"), ({"conflicts_with": ["T9"]}, "conflicts_with")):
+            self.artifact("verdicts.json", [{**good[0], **change}, *good[1:]])
+            self.k("verdicts", refused=why)
+        self.artifact("verdicts.json", good)
+        (self.wt / "calc.py").write_text((self.wt / "calc.py").read_text() + "# judge\n")
+        self.k("verdicts", refused="read-only")
+        self.git("checkout", "-q", "calc.py", cwd=self.wt)
+        self.assertEqual([v["author"] for v in self.k("verdicts")["verdicts"]], ["boss", "copilot-pull-request-reviewer", "boss"])
+        self.k("repair", "--to", "build", "--pr-comments", "--reason", self.text("x"), refused="without the user's decision")
+        self.k("decide", "--user-decision", self.text("x"), "--fix", "T3", refused="T3")
+        self.assertEqual(self.k("decide", "--user-decision", self.text("only the first"), "--fix", "T1")["answer_only"], ["T2", "G"])
+        # Decided comments and our own replies do not come back; a new message does, with what was said before.
+        threads["T1"].append(note("r", body="Fixed.\n\n<!-- konstruct -->"))
+        threads["T2"].append(note("f", body="I still see it"))
+        pr()
+        again = self.k("comments")
+        self.assertEqual(([c["id"] for c in again["pending"]], again["answered"]), (["T2"], 2))
+        self.assertEqual(json.loads((self.run_dir / "comments.json").read_text())[0]["previous"], {"verdict": "rejected", "reason": "r", "decision": "only the first"})
+        self.assertEqual(again["declined"], [])  # T1 was approved, G had nothing to fix
+        self.artifact("verdicts.json", [{**good[0], "id": "T2"}])
+        self.k("verdicts")
+        self.k("decide", "--user-decision", self.text("not now"))
+        self.assertEqual([c["id"] for c in self.k("comments")["declined"]], ["T2"])
+        self.k("decide", "--user-decision", self.text("ok"), refused="no verdicts")
+        self.k("decide", "--user-decision", self.text("now yes"), "--fix", "T2")
+        threads["T2"].append(note("h", body="and a test"))
+        pr()
+        self.k("comments")
+        self.artifact("verdicts.json", [{**good[0], "id": "T2", "to": "spec"}])
+        self.k("verdicts")
+        self.k("decide", "--user-decision", self.text("yes"), "--fix", "T2")
+        self.k("repair", "--to", "build", "--pr-comments", "--reason", self.text("x"), refused="--to spec")
+        self.k("repair", "--to", "spec", "--pr-comments", "--reason", self.text("rename it"))
         s = self.k("show")
+        self.assertEqual((s["comments"]["T1"]["round"], s["comments"]["T2"]["round"]), (1, 1))
         self.assertEqual((s["status"], s["classification"], s["stages"]["build"]["status"]), ("running", None, "pending"))
         self.k("repair", "--to", "build", "--reason", self.text("own round"))  # the limit of 1 counts from here
         self.k("repair", "--to", "build", "--reason", self.text("another"), refused="ask the user")
