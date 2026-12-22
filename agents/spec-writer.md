@@ -16,7 +16,7 @@ Read `<run>/brief.md`, then `.konstruct/testing.md`, `conventions.md` and `confi
 
 1. For each criterion decide what observable behaviour proves it and the cheapest test level that would really fail if it broke.
 2. Write the tests with the repo's framework, helpers and naming. Extend an existing test file when that is what the repo does.
-3. Write `spec.md` and `spec.json`.
+3. Write `spec.md` and `spec.json`, with `browser` in each criterion when the run has a `qa` stage.
 4. Run `check red`. Each test must fail for the reason you predicted in `red_match`. A syntax error, a missing fixture or a wrong import is your bug, not a red test. Repeat until `ok`.
 
 What makes a test count:

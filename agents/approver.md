@@ -14,18 +14,18 @@ The coordinator gives you: run directory, worktree, main checkout, the path of `
 
 Ticket text and findings never go inside a command in double quotes: the shell would run their backticks and `$(…)`. Commit with `git commit -F <file>`, use `--body-file` for bodies and comments, and put the PR title in single quotes, without quotes or backticks of its own.
 
-1. **Read** everything in the run: brief, spec, build, verify, security, review and the events. Then read the diff yourself.
-2. **Risk floor**: `python3 <konstruct.py> risk --run <run>`. Its reasons force `human`; you may add reasons, never drop one.
+1. **Read** everything in the run: brief, spec, build, verify, security, review, `qa.md` if there is one, and the events. Then read the diff yourself.
+2. **Risk floor**: `python3 <konstruct.py> risk --run <run>`. Its reasons force `human`; you may add reasons, never drop one. `needs` lists other repos that must change because of this one: the PR says it first, with the repo, the branch and the note. It is not a reason for `human` nor a step of the guide: the board already waits for them.
 3. **Commit** in the worktree everything the reviewed tree holds, following `repo.commit_convention` and `language.commit`. Never `--no-verify`. If a hook changes files or fails → blocked: what was reviewed is no longer what would ship.
 4. **Push** the branch (`push`). Never force.
 5. **PR** (`pr`): write `<run>/pr.md` from the template in `language.pr` and create the PR against `base` with `gh pr create --body-file`: ready for review with `pr_ready`, otherwise `--draft`. On a retry look for an existing PR of the branch and update it. The PR is public to everyone with access to the repo: no secrets, no local paths, and describe an open vulnerability only as needed to review it.
 6. **CI**: `gh pr checks <pr> --watch`, for ten minutes at most. Also read `mergeable`.
 7. **Classify.** `safe` only when all of this holds:
    - the risk floor is empty;
-   - both reviews are approved and what they left as Should fix cannot hurt users or data;
+   - the reviews, and QA if there is one, are approved and what they left as Should fix cannot hurt users or data;
    - the change is reversible with a plain revert;
    - no assumption of the brief would change the behaviour if it were wrong;
-   - no check failed and the PR has no conflicts. Checks still running → say so: safe once CI is green.
+   - no check failed and the PR has no conflicts. One that fails only because a repo in `needs` has no PR yet does not count: name it. Checks still running → say so: safe once CI is green.
 
    In doubt → `human`. Say what the person should look at and why, with `path:line`, not only that they should look.
 8. **Record it for the board.** `safe` → return the classification and one reason per line, each clear on its own; with checks still running, the first one says it is safe once CI is green. `human` → write `<run>/guide.json`, the person's review as steps they can finish one by one, and return the classification with only the reasons the risk floor and the guide do not already say, normally none. The classification stays on this machine: never in the PR, its labels, the commit, the tracker or a comment. The PR may say what deserves attention, not whether it can be merged.
@@ -43,7 +43,7 @@ A list of 1 to 7 steps, better four than seven, in `language.chat`, the ones tha
 - `title`: the question or the action in one line, without jargon, paths or criterion IDs. "¿Qué pasa si una historia ya publicada tiene un enlace roto?", not "Estado de cierre ambiguo".
 - `why`: two or three short sentences: what happens today and what it would cost if it is wrong. In `read`, also what to check there.
 - `where`: `path:line` or `path:from-to` of the reviewed code, at most three, only the lines that matter: the board shows them. The script checks that they exist.
-- `steps`, for `try`: what to run and what must be seen, in order, with exact commands and files.
+- `steps`, for `try`: what to run and what must be seen, in order, with exact commands and files. How to bring up the app comes from the main checkout's `.konstruct/running.md`, when it exists.
 - `options`, for `decide`: two to four, `{"label", "fix", "recommended"}`. `label` says the outcome in plain words. `fix` is true when choosing it means changing the code. Exactly one `recommended`. `try` and `read` do not need them: the board asks if it is right or must change.
 
 Check it with `python3 <konstruct.py> guide --run <run>` when the run is already delivered; otherwise the script checks it when the stage closes.

@@ -6,22 +6,27 @@ $KONSTRUCT_HOME), never in the repository. Agents produce work; this script
 decides whether a stage may advance. Python 3.10+, macOS or Linux.
 """
 import argparse
+import ast
 import base64
 import contextlib
 import fcntl
 import fnmatch
 import hashlib
+import http.client
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import github
 
@@ -32,7 +37,8 @@ STAGES = {  # stage: (stages that must be done first, artifact it must write)
     "verify": (["build"], "verify.md"),
     "security": (["verify"], "security.md"),
     "review": (["verify"], "review.md"),
-    "approve": (["security", "review"], "pr.md"),
+    "qa": (["verify"], "qa.md"),  # only in runs of a repo with `qa.enabled`
+    "approve": (["security", "review", "qa"], "pr.md"),
 }
 ALLOW = {  # permission: the one it depends on
     "push": None, "pr": "push", "pr_ready": "pr", "thread_replies": "pr",
@@ -43,11 +49,19 @@ VERDICTS = {  # what the judge says of a PR comment: the fields it must bring
     "done": ("evidence", "reply"), "preference": ("evidence", "reply"), "scope": ("fix", "to", "reply"), "nothing": (),
 }
 MARK = "<!-- konstruct -->"  # ends every reply the approver posts, so it is not taken for a new comment
+LOCAL_ONLY = (".konstruct", ".kickoff")  # folders a team may not want in its repository
+READY_SECONDS = 300  # a cold boot: the first bundle of a big front takes minutes
+RUNNER = Path(__file__).with_name("qa_runner.py")
+BROWSER = "uv run --with playwright==1.64.1 playwright install --only-shell chromium"  # same version as qa_runner.py
 LANGUAGES = {"chat", "artifacts", "pr", "commit", "code", "tracker"}
 
 
 class Refused(Exception):
     pass
+
+
+class Down(Refused):
+    """A service of the app does not come up."""
 
 
 def home():
@@ -146,6 +160,26 @@ def load_config(repo):
             bad.append("human_review.paths must be a list")
         if not isinstance(c["human_review"].get("max_lines"), int):
             bad.append("human_review.max_lines must be an integer")
+        if not all(x in LOCAL_ONLY for x in c["repo"].get("local_only") or []):
+            bad.append(f"repo.local_only: valid folders are {list(LOCAL_ONLY)}")
+        qa = c.get("qa") or {}  # contracts written before it existed have none
+        services = qa.get("services") or []
+        if qa.get("enabled") and not services:
+            bad.append("qa.enabled needs qa.services")
+        for x in services:
+            if not all(isinstance(x.get(k), str) and x[k] for k in ("name", "run", "url")):
+                bad.append("qa.services: each one needs name, run and url")
+            elif not re.match(r"http://(localhost|127\.0\.0\.1):(\d+|\{[\w-]+\})(/|$)", x["url"]):
+                bad.append(f"qa.services `{x['name']}`: url must be local and with its port, like http://localhost:3000 or http://localhost:{{{x['name']}}}")
+        if len({x.get("name") for x in services}) < len(services):
+            bad.append("qa.services: names must be unique")
+        for x in c.get("companions") or []:
+            if not isinstance(x.get("repo"), str) or not (x.get("when") or x.get("provides")):
+                bad.append("companions: each one needs `repo`, and `when` or `provides`")
+            if not isinstance(x.get("when") or [], list):
+                bad.append("companions: `when` must be a list of paths")
+            if x.get("env") and not (x.get("provides") and re.fullmatch(r"[A-Z][A-Z0-9_]*", x["env"])):
+                bad.append("companions: `env` is the name of a variable and needs `provides`")
     if bad:
         raise Refused(f"{path}: " + "; ".join(bad))
     return c
@@ -191,6 +225,106 @@ def copy_ignored(repo, wt, patterns):
                 shutil.copy2(src, wt / rel)
                 copied.append(str(rel))
     return copied
+
+
+def exclude(repo, file):
+    """Keep the folder of `file` out of git on this machine only: a .gitignore would tell the whole team."""
+    if subprocess.run(["git", "-C", str(repo), "check-ignore", "-q", "--no-index", file]).returncode:
+        path = Path(git(repo, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude"))
+        path.parent.mkdir(exist_ok=True)
+        with open(path, "a") as f:
+            f.write(f"\n/{file.split('/')[0]}/\n")
+
+
+def new_worktree(repo, config, name):
+    """A worktree at the latest base: (its path, the commit)."""
+    branch, remote = config["repo"]["default_branch"], config["repo"].get("remote")
+    if remote:
+        git(repo, "fetch", remote, branch)
+        base_sha = git(repo, "rev-parse", "FETCH_HEAD")
+    else:
+        base_sha = git(repo, "rev-parse", branch)
+    root = Path(config["worktree"].get("root") or "../worktrees/{repo}".format(repo=repo.name))
+    wt = (repo / root / name).resolve()
+    if wt.exists():
+        raise Refused(f"{wt} already exists and belongs to no run")
+    wt.parent.mkdir(parents=True, exist_ok=True)
+    git(repo, "worktree", "add", "--detach", str(wt), base_sha)
+    return wt, base_sha
+
+
+# --- the other repos of the same product --------------------------------------
+
+def run_of(repo, ticket):
+    """The latest run of a ticket in another repo, or None."""
+    found = [read_json(p) for p in (home() / "runs").glob("*/*/state.json")]
+    found = [r for r in found if r["repo"] == str(repo) and slug(r["ticket"]).lower() == slug(ticket).lower() and r["status"] != "abandoned"]
+    return max(found, key=lambda r: r["updated"], default=None)
+
+
+def at(path):
+    return git(path, "branch", "--show-current") or git(path, "rev-parse", "--short", "HEAD")
+
+
+def sibling(repo, rel, ticket):
+    """Where another repo's code is for this ticket: its own worktree there, or the main checkout."""
+    path = (Path(repo) / rel).resolve()
+    if not path.is_dir():
+        return {"repo": str(path), "name": path.name, "path": None, "own": False, "run": None}
+    main = main_checkout(path)
+    run = ticket and run_of(main, ticket)
+    own = bool(run) and Path(run["worktree"]).is_dir()
+    return {"repo": str(main), "name": main.name, "path": run["worktree"] if own else str(main), "own": own, "run": run}
+
+
+def companions(repo, config, ticket):
+    out = []
+    for x in config.get("companions") or []:
+        there = sibling(repo, x["repo"], ticket)
+        run, path = there.pop("run"), there["path"]
+        out.append({**x, **there, "at": path and at(path), "contract": str(Path(path) / x["provides"]) if path and x.get("provides") else None,
+                    "run": run and {k: run[k] for k in ("branch", "status", "pr", "worktree")}})
+    return out
+
+
+def use_contracts(s):
+    """The repo's own commands read the contract of this ticket, not whatever is next to the checkout."""
+    for c in companions(s["repo"], s["config"], s["ticket"]):
+        if c.get("env") and c["contract"]:
+            os.environ[c["env"]] = c["contract"]
+
+
+def matching(path, patterns):
+    # fnmatch's * also crosses "/", and the leading slash lets **/x match at the root
+    return next((p for p in patterns if fnmatch.fnmatchcase("/" + path.lower(), p.lower()) or fnmatch.fnmatchcase(path.lower(), p.lower())), None)
+
+
+def needs_of(s):
+    """The other repos that must change because of what this one changed. What the user settled stays."""
+    changed = [f for f in git(s["worktree"], "diff", "--no-renames", "--name-only", "-z", s["base_sha"], s["tree"]).split("\0") if f]
+    settled = {n["repo"]: n["met"] for n in s.get("needs") or []}
+    return [{"repo": c["repo"], "name": c["name"], "branch": s["branch"] if c.get("same_branch") else None, "note": c.get("note"),
+             "files": files[:5], "met": settled.get(c["repo"])}
+            for c in companions(s["repo"], s["config"], s["ticket"]) if (files := [f for f in changed if matching(f, c.get("when") or [])])]
+
+
+def unmet(s):
+    return [n for n in s.get("needs") or [] if not n["met"] and not (run_of(n["repo"], s["ticket"]) or {}).get("pr")]
+
+
+def cmd_companion(a):
+    """Settle a repo that must change too: the PR somebody opened by hand, or the user says it is not needed."""
+    if bool(a.pr) == bool(a.user_decision):
+        raise Refused("one of --pr <url> or --user-decision @<file>")
+    if a.pr and not a.pr.startswith("https://"):
+        raise Refused("--pr needs a URL")
+    with state_of(a.run) as s:
+        need = next((n for n in s.get("needs") or [] if n["name"] == a.name), None)
+        if not need:
+            raise Refused(f"this run needs nothing from {a.name}")
+        need["met"] = {"pr": a.pr} if a.pr else {"waived": a.user_decision}
+        event(s, "approve", "decision", f"{a.name}: {a.pr or a.user_decision}")
+        return {"needs": s["needs"]}
 
 
 def upgrade_graphify():
@@ -239,11 +373,8 @@ def repo_graph(repo, config):
     """Graph of the main checkout, for init and the user's own sessions. Runs build their own."""
     graph = repo / "graphify-out" / "graph.json"
     shared = git(repo, "ls-files", "graphify-out")  # some teams commit it
-    if not shared and subprocess.run(["git", "-C", str(repo), "check-ignore", "-q", str(graph)]).returncode:
-        exclude = Path(git(repo, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude"))
-        exclude.parent.mkdir(exist_ok=True)
-        with open(exclude, "a") as f:
-            f.write("\n/graphify-out/\n")
+    if not shared:
+        exclude(repo, "graphify-out/graph.json")
     return str(graph) if graph.is_file() else build_graph(repo, "graphify-out", config["limits"]["command_timeout"])
 
 
@@ -251,6 +382,10 @@ def abandon(run, s):
     """An unfinished run that loses its worktree is history, not work in progress."""
     if s["status"] != "done":
         write_json(run / "state.json", {**s, "status": "abandoned", "updated": now()})
+
+
+def stages_for(config):
+    return {n: {"status": "pending"} for n in STAGES if n != "qa" or (config.get("qa") or {}).get("enabled")}
 
 
 def cmd_start(a):
@@ -263,26 +398,20 @@ def cmd_start(a):
         if not a.restart:
             if s["status"] != "done" and not Path(s["worktree"]).is_dir():
                 raise Refused(f"worktree {s['worktree']} is gone; use --restart to begin again")
+            setup = None
+            if s["stages"]["intake"]["status"] == "pending" and Path(s["worktree"]).is_dir():
+                # Nothing began: the setup failed or never ran. The contract may have been fixed since.
+                with state_of(run) as s:
+                    s["config"], s["stages"], setup = config, stages_for(config), config["worktree"].get("setup")
+                copy_ignored(repo, Path(s["worktree"]), config["worktree"].get("copy", []))
             graph = run_graph(run, s) if Path(s["worktree"]).is_dir() else None  # delivered and cleaned
-            return {"mode": "resume", "run": str(run), "graph": graph, "state": s}
+            return {"mode": "resume", "run": str(run), "graph": graph, "setup": setup, "companions": companions(repo, s["config"], a.ticket), "state": s}
         if Path(s["worktree"]).exists():
             raise Refused("the previous worktree still exists; `clean` it before --restart")
         abandon(run, s)
         run.rename(run.with_name(f"{run.name}.{int(time.time())}"))
 
-    branch, remote = config["repo"]["default_branch"], config["repo"].get("remote")
-    if remote:
-        git(repo, "fetch", remote, branch)
-        base_sha = git(repo, "rev-parse", "FETCH_HEAD")
-    else:
-        base_sha = git(repo, "rev-parse", branch)
-    root = Path(config["worktree"].get("root") or "../worktrees/{repo}".format(repo=repo.name))
-    wt = (repo / root / slug(a.ticket)).resolve()
-    if wt.exists():
-        raise Refused(f"{wt} already exists and belongs to no run")
-    wt.parent.mkdir(parents=True, exist_ok=True)
-    git(repo, "worktree", "add", "--detach", str(wt), base_sha)
-
+    wt, base_sha = new_worktree(repo, config, slug(a.ticket))
     try:
         copied = copy_ignored(repo, wt, config["worktree"].get("copy", []))
         run.mkdir(parents=True, exist_ok=True)
@@ -293,15 +422,16 @@ def cmd_start(a):
 
     s = {
         "ticket": a.ticket, "url": a.url, "title": a.ticket, "repo": str(repo), "repo_name": repo.name,
-        "worktree": str(wt), "branch": None, "base": branch, "base_sha": base_sha,
+        "worktree": str(wt), "branch": None, "base": config["repo"]["default_branch"], "base_sha": base_sha,
         # Snapshot: a run cannot loosen its own gates by editing the config.
         "config": config, "round": 0, "reopened": 0, "status": "running", "created": now(), "updated": now(),
-        "stages": {n: {"status": "pending"} for n in STAGES}, "events": [],
+        "stages": stages_for(config), "events": [],
         "locked": {}, "spec": None, "tree": None, "accepted": [], "pr": None, "classification": None, "reasons": [],
     }
-    event(s, "intake", "created", f"from {branch} {base_sha[:9]}")
+    event(s, "intake", "created", f"from {s['base']} {base_sha[:9]}")
     write_json(run / "state.json", s)
-    return {"mode": "new", "run": str(run), "graph": graph, "copied": copied, "setup": config["worktree"].get("setup"), "state": s}
+    return {"mode": "new", "run": str(run), "graph": graph, "copied": copied, "setup": config["worktree"].get("setup"),
+            "companions": companions(repo, config, a.ticket), "state": s}
 
 
 def cmd_branch(a):
@@ -313,6 +443,9 @@ def cmd_branch(a):
     with state_of(a.run) as s:
         if s["branch"]:
             raise Refused(f"already on {s['branch']}")
+        for c in companions(s["repo"], s["config"], s["ticket"]):
+            if c.get("same_branch") and (c["run"] or {}).get("branch") not in (None, a.name):
+                raise Refused(f"{c['name']} already works on this ticket in branch {c['run']['branch']}, and both must have the same name")
         git(s["worktree"], "switch", "-c", a.name)
         s["branch"], s["title"] = a.name, title[1].strip()
         event(s, "intake", "branch", a.name)
@@ -333,6 +466,8 @@ def spec_of(run, s):
     if not criteria:
         bad.append("no criteria")
     for c in criteria:
+        if "qa" in s["stages"] and not isinstance(c.get("browser"), bool):
+            bad.append(f"{c.get('id')}: needs `browser`, true if a person would see its result on a screen")
         if c.get("manual"):
             continue
         if not c.get("run") or not c.get("tests"):
@@ -362,6 +497,209 @@ def execute(command, wt, timeout):
             p.wait()
         out.seek(0)
         return code, out.read().decode(errors="replace")
+
+
+# --- the app ----------------------------------------------------------------
+
+def answer(url):
+    """HTTP status of a local URL, or None. A redirect is an answer: following it could leave this machine."""
+    u = urlsplit(url)
+    c = http.client.HTTPConnection(u.hostname, u.port, timeout=10)
+    try:
+        c.request("GET", u.path or "/")
+        return c.getresponse().status
+    except (OSError, http.client.HTTPException):
+        return None
+    finally:
+        c.close()
+
+
+def taken(url):
+    try:
+        socket.create_connection((urlsplit(url).hostname, urlsplit(url).port), timeout=2).close()
+        return True
+    except OSError:
+        return False
+
+
+def alive(p):
+    p.poll()  # a zombie would keep its group
+    try:
+        os.killpg(p.pid, 0)
+        return True
+    except (ProcessLookupError, PermissionError):
+        return False
+
+
+@contextlib.contextmanager
+def one_at_a_time(fixed):
+    """Apps on fixed ports take turns, whatever their repo."""
+    if not fixed:
+        yield
+        return
+    home().mkdir(parents=True, exist_ok=True)
+    with open(home() / ".serving.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+@contextlib.contextmanager
+def serving(services, repo, wt, ticket=None):
+    """The app's services, started in order and answering; yields where. Stops only what it started."""
+    held = [socket.create_server(("127.0.0.1", 0)) for _ in services]  # held together, so no two are the same
+    ports = {x["name"]: str(h.getsockname()[1]) for x, h in zip(services, held)}
+    for h in held:
+        h.close()
+
+    def fill(value):
+        for name, port in ports.items():
+            value = value.replace("{" + name + "}", port)
+        return value
+
+    up, started = [], []
+    with one_at_a_time(any(fill(x["url"]) == x["url"] for x in services)), tempfile.TemporaryDirectory() as logs:
+        try:
+            for x in services:
+                url, command, p, log = fill(x["url"]), fill(x["run"]), None, Path(logs) / str(len(up))
+                there = sibling(repo, x["repo"], ticket) if x.get("repo") else {"path": str(wt), "own": True, "name": Path(repo).name}
+                if not there["path"]:
+                    raise Refused(f"`{x['name']}`: {there['repo']} does not exist")
+                log.touch()
+                if not taken(url):
+                    with open(log, "w") as out:
+                        p = subprocess.Popen(command, shell=True, cwd=there["path"], stdout=out, stderr=subprocess.STDOUT,
+                                             stdin=subprocess.DEVNULL, start_new_session=True)
+                    started.append(p)
+                elif there["own"]:
+                    raise Refused(f"`{x['name']}`: something else already uses {url}, and it is not {there['path']}. Stop it first")
+                deadline = time.monotonic() + READY_SECONDS
+                while (status := answer(url)) is None or status >= 500:
+                    ended = p and p.poll() is not None
+                    if not p or ended or time.monotonic() > deadline:
+                        raise Down(f"`{x['name']}`: {url} answers {status or 'nothing'}"
+                                   + (f"; `{command}` ended with {p.returncode}" if ended else "")
+                                   + "\n" + log.read_text(errors="replace")[-3000:])
+                    time.sleep(0.5)
+                up.append({"name": x["name"], "url": url, "status": status, "already_running": p is None, "repo": there["name"], "at": at(there["path"])})
+            yield up
+        finally:
+            for sig, seconds in ((signal.SIGTERM, 10), (signal.SIGKILL, 2)):  # first let them clean up
+                for p in started:
+                    with contextlib.suppress(ProcessLookupError, PermissionError):
+                        os.killpg(p.pid, sig)
+                deadline = time.monotonic() + seconds
+                while any(alive(p) for p in started) and time.monotonic() < deadline:
+                    time.sleep(0.1)
+
+
+# --- the browser ------------------------------------------------------------
+
+def browse(checks, out, url, ids, timeout):
+    """Run checks.py with Playwright; the results, with their videos and screenshots in `out`."""
+    if not shutil.which("uv"):
+        raise Refused("uv is needed to run the browser: https://docs.astral.sh/uv/")
+    for old in [out / "results.json", *out.glob("*.webm"), *out.glob("*.png")]:
+        old.unlink(missing_ok=True)
+    code, text = execute(shlex.join(["uv", "run", str(RUNNER), str(checks), str(out), url, *ids]), out, timeout)
+    if code or not (out / "results.json").is_file():
+        raise Refused(f"the browser checks did not finish (exit {code}). If the browser is missing: `{BROWSER}`\n{text[-3000:]}")
+    return read_json(out / "results.json")
+
+
+def in_browser(run):
+    return [c["id"] for c in read_json(Path(run) / "spec.json")["criteria"] if c.get("browser")]
+
+
+def checks_of(path, ids):
+    """(criteria with a check, {criterion: why a browser cannot prove it}), read without running the file."""
+    try:
+        body = ast.parse(path.read_text()).body
+        manual = next((ast.literal_eval(n.value) for n in body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "MANUAL"), {})
+        manual = {str(k): str(v) for k, v in manual.items()}
+    except (OSError, SyntaxError, ValueError, AttributeError) as e:
+        raise Refused(f"{path}: {e}")
+    named = {n.name for n in body if isinstance(n, ast.FunctionDef)}
+    if missing := [i for i in ids if i not in named and not manual.get(i)]:
+        raise Refused(f"checks.py: no function nor MANUAL reason for {', '.join(missing)}")
+    if extra := [i for i in manual if i not in ids or i in named]:
+        raise Refused(f"checks.py: MANUAL has criteria that are not of the browser, or that also have a check: {', '.join(extra)}")
+    return [i for i in ids if i in named], manual
+
+
+def check_qa(a):
+    """Not under the run's check lock: it takes minutes and the two reviews close their stages meanwhile."""
+    run = Path(a.run).resolve()
+    s = read_json(run / "state.json")
+    if s["stages"].get("qa", {}).get("status") != "running":
+        raise Refused("start the qa stage first")
+    out, wt = run / "qa", s["worktree"]
+    ids, manual = checks_of(out / "checks.py", in_browser(run))
+    use_contracts(s)
+    with open(run / ".qa.lock", "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Refused("the browser checks of this run are still running; wait for them")
+        before, up, results, down = tree(wt), [], [], None
+        if ids:
+            try:
+                with serving(s["config"]["qa"]["services"], s["repo"], wt, s["ticket"]) as up:
+                    results = browse(out / "checks.py", out, up[-1]["url"], ids, s["config"]["limits"]["command_timeout"])
+            except Down as e:
+                down = str(e)
+        after = tree(wt)
+        ok = not down and all(r["ok"] for r in results) and before == after
+        write_json(run / "check-qa.json", {
+            "ok": ok, "at": now(), "round": s["round"], "tree": after, "spec": sha(run / "spec.json"), "tree_changed": before != after,
+            "down": down, "services": up, "results": results, "manual": [{"id": i, "why": w} for i, w in manual.items()]})
+    passed = sum(r["ok"] for r in results)
+    with state_of(run) as st:
+        event(st, "qa", "check:qa", f"{passed}/{len(ids)} {'ok' if ok else 'FAILED'}")
+    return {"ok": ok, "passed": passed, "total": len(ids), "down": down, "services": up, "manual": manual, "evidence": str(out),
+            "failed": [r for r in results if not r["ok"]], **({"tree_changed": "the app wrote files that git does not ignore"} if before != after else {})}
+
+
+def cmd_trial(a):
+    """Prove that a new worktree works: prepare one as a run would, test it, serve the app, undo everything."""
+    repo = main_checkout(a.repo)
+    config = load_config(repo)
+    prepare, services, test = config["worktree"], (config.get("qa") or {}).get("services") or [], config["commands"].get("test_one")
+    if a.test and not test:
+        raise Refused("--test needs commands.test_one")
+    wt, base_sha = new_worktree(repo, config, "konstruct-trial")
+    steps = []
+
+    def step(name, command):
+        began = time.monotonic()
+        code, out = execute(command, wt, config["limits"]["command_timeout"])
+        steps.append({"step": name, "ok": code == 0, "command": command, "exit": code, "seconds": round(time.monotonic() - began), "output": out[-3000:] if code else ""})
+        return code == 0
+
+    try:
+        copied = copy_ignored(repo, wt, prepare.get("copy", []))
+        ready = not prepare.get("setup") or step("setup", prepare["setup"])
+        if ready and a.test:
+            step("test_one", test.replace("{path}", shlex.quote(a.test)))
+        if ready and services:
+            try:
+                with serving(services, repo, wt) as up:
+                    steps.append({"step": "services", "ok": True, "up": up})
+                    if config["qa"].get("enabled"):
+                        with tempfile.TemporaryDirectory() as d:
+                            (Path(d) / "checks.py").write_text("from qa import expect\n\ndef HOME(page):\n    page.goto('')\n    expect(page.locator('body')).to_be_visible()\n")
+                            home_page = browse(Path(d) / "checks.py", Path(d), up[-1]["url"], ["HOME"], config["limits"]["command_timeout"])[0]
+                        steps.append({"step": "browser", "ok": home_page["ok"], "output": home_page["why"] or ""})
+            except (Refused, OSError) as e:
+                steps.append({"step": "browser" if steps[-1:] and steps[-1]["step"] == "services" else "services", "ok": False, "output": str(e)})
+        # The approver commits everything in the worktree: this would end in every PR.
+        changed = git(wt, "status", "--porcelain").splitlines()
+    finally:
+        try:
+            if prepare.get("teardown"):
+                step("teardown", prepare["teardown"])
+        finally:
+            git(repo, "worktree", "remove", "--force", str(wt))
+    return {"ok": all(x["ok"] for x in steps) and not changed, "base": base_sha, "copied": copied, "steps": steps, "changed_files": changed}
 
 
 def failed_for_real(code):
@@ -465,6 +803,8 @@ def check_mutate(criteria, wt, timeout, run, locked):
 
 
 def cmd_check(a):
+    if a.kind == "qa":
+        return check_qa(a)
     with no_check_running(a.run):
         return run_check(a)
 
@@ -475,6 +815,7 @@ def run_check(a):
     wt, config = s["worktree"], s["config"]
     timeout = config["limits"]["command_timeout"]
     criteria = spec_of(run, s)
+    use_contracts(s)
     before = tree(wt)
     if a.kind == "red":
         results = check_red(criteria, wt, timeout)
@@ -502,10 +843,11 @@ def run_check(a):
 
 def need_check(run, s, kind):
     c = read_json(Path(run) / f"check-{kind}.json")
-    if not c["ok"]:
+    if not c["ok"] and not c.get("down"):  # an app that does not come up is not a failure of the change: a person will look
         raise Refused(f"check {kind} did not pass")
     if c["tree"] != tree(s["worktree"]) or c["spec"] != sha(Path(run) / "spec.json"):
         raise Refused(f"check {kind} is stale: files changed after it ran")
+    return c
 
 
 def need_locked(run, s):
@@ -529,14 +871,17 @@ def risk(run, s):
             reasons.append(f"binary file: {path}")
         else:
             lines += int(added) + int(removed)
-        # fnmatch's * also crosses "/", and the leading slash lets **/x match at the root
-        if hit := next((p for p in rules["paths"] if fnmatch.fnmatchcase("/" + path.lower(), p.lower())
-                        or fnmatch.fnmatchcase(path.lower(), p.lower())), None):
+        if hit := matching(path, rules["paths"]):
             reasons.append(f"sensitive path: {path} ({hit})")
     if lines > rules["max_lines"]:
         reasons.append(f"{lines} changed lines, over the limit of {rules['max_lines']}")
     if manual := [c["id"] for c in spec_of(run, s) if c.get("manual")]:
         reasons.append(f"criteria without an automated test: {', '.join(manual)}")
+    qa = s.get("qa") or {}
+    if qa.get("down"):
+        reasons.append(f"QA could not open the app: {qa['down']}")
+    if qa.get("manual"):
+        reasons.append(f"criteria that the browser could not prove: {', '.join(qa['manual'])}")
     reasons += [f"finding accepted by the user: {x}" for x in s["accepted"]]
     return reasons
 
@@ -597,7 +942,8 @@ def finish(a, run, s, stage):
     elif stage == "build":
         need_check(run, s, "green")
         s["tree"] = tree(wt)
-    elif stage in ("verify", "security", "review"):
+        s["needs"] = needs_of(s)
+    elif stage in ("verify", "security", "review", "qa"):
         if tree(wt) != s["tree"]:
             raise Refused("files changed after the build stage; this stage is read-only")
         if not a.verdict:
@@ -606,6 +952,9 @@ def finish(a, run, s, stage):
             return "changes"
         if stage == "verify":
             need_check(run, s, "mutate")
+        if stage == "qa":
+            c = read_json(run / "check-qa.json") if a.accepted else need_check(run, s, "qa")
+            s["qa"] = {"down": (c["down"] or "").split("\n")[0], "manual": [m["id"] for m in c["manual"]]}
         if a.accepted:
             s["accepted"] += a.accepted.splitlines()
     elif stage == "approve":
@@ -628,15 +977,23 @@ def finish(a, run, s, stage):
 def cmd_stage(a):
     run = Path(a.run)
     with no_check_running(run), state_of(run) as s:
+        if a.stage not in s["stages"]:
+            raise Refused(f"this run has no {a.stage} stage")
         st = s["stages"][a.stage]
         if a.action == "start":
-            if waiting := [p for p in STAGES[a.stage][0] if s["stages"][p]["status"] != "done"]:
+            if waiting := [p for p in STAGES[a.stage][0] if p in s["stages"] and s["stages"][p]["status"] != "done"]:
                 raise Refused(f"{a.stage} needs {', '.join(waiting)} done first")
             if st["status"] == "done" or (st["status"] == "changes" and not a.user_decision):
                 raise Refused(f"{a.stage} already finished; use repair, or --user-decision to review it again as is")
             if a.user_decision:
                 event(s, a.stage, "decision", a.user_decision)
             s["stages"][a.stage] = {"status": "running", "started": now(), "epoch": time.time()}
+            if a.stage == "qa":
+                s["qa"] = None
+                if not in_browser(run):
+                    event(s, "qa", "running")
+                    a.note = "No criterion shows on a screen"
+                    s["stages"]["qa"].update(status="done", ended=now(), note=a.note)
         else:
             if st["status"] != "running":
                 raise Refused(f"{a.stage} is not running")
@@ -786,7 +1143,7 @@ def cmd_repair(a):
         s["round"] += 1
         if delivered:  # people asked for this: the agents' repair budget starts again
             s.update(reopened=s["round"], classification=None, reasons=[])
-        names = list(STAGES)
+        names = list(s["stages"])
         for n in names[names.index(a.to):]:
             s["stages"][n] = {"status": "pending"}
         event(s, a.to, "repair", a.reason + (f" — user: {a.user_decision}" if a.user_decision else ""))
@@ -806,7 +1163,7 @@ def cmd_guide(a):
 def cmd_risk(a):
     s = read_json(Path(a.run) / "state.json")
     reasons = risk(Path(a.run), s)
-    return {"must_be_human": bool(reasons), "reasons": reasons}
+    return {"must_be_human": bool(reasons), "reasons": reasons, "needs": unmet(s)}
 
 
 def cmd_show(a):
@@ -822,7 +1179,15 @@ def cmd_list(_):
 def cmd_clean(a):
     s = read_json(Path(a.run) / "state.json")
     if Path(s["worktree"]).exists():
-        git(s["repo"], "worktree", "remove", s["worktree"])  # git refuses when there is uncommitted work
+        if git(s["worktree"], "status", "--porcelain"):
+            raise Refused(f"there is uncommitted work in {s['worktree']}")
+        current = Path(s["repo"]) / ".konstruct" / "config.json"  # not the snapshot: a broken teardown must be fixable
+        teardown = (read_json(current) if current.is_file() else s["config"])["worktree"].get("teardown")
+        if teardown:
+            code, out = execute(teardown, s["worktree"], s["config"]["limits"]["command_timeout"])
+            if code:
+                raise Refused(f"worktree.teardown ended with {code}, so the worktree stays: {out[-600:]}")
+        git(s["repo"], "worktree", "remove", s["worktree"])
     shutil.rmtree(Path(a.run) / "graph", ignore_errors=True)
     abandon(Path(a.run), s)
     return {"removed": s["worktree"], "kept": "branch and run history"}
@@ -847,6 +1212,8 @@ def cmd_place(a):
 def cmd_config(a):
     repo = main_checkout(a.repo)
     config = load_config(repo)
+    for folder in config["repo"].get("local_only") or []:
+        exclude(repo, f"{folder}/config.json")
     return {"ok": True, "graphify": upgrade_graphify(), "graph": repo_graph(repo, config)}
 
 
@@ -876,6 +1243,9 @@ def main():
 
     c = add("config", cmd_config, run=False)
     c.add_argument("--repo", default=".")
+    c = add("trial", cmd_trial, run=False)
+    c.add_argument("--repo", default=".")
+    c.add_argument("--test", metavar="PATH", help="a real test file, to run commands.test_one in the new worktree")
     c = add("place", cmd_place, run=False)
     c.add_argument("--repo", default=".")
     c.add_argument("--client")
@@ -888,7 +1258,7 @@ def main():
     c = add("branch", cmd_branch)
     c.add_argument("--name", required=True)
     c = add("check", cmd_check)
-    c.add_argument("kind", choices=["red", "green", "mutate"])
+    c.add_argument("kind", choices=["red", "green", "mutate", "qa"])
     c = add("stage", cmd_stage)
     c.add_argument("stage", choices=STAGES)
     c.add_argument("action", choices=["start", "done", "blocked"])
@@ -909,6 +1279,10 @@ def main():
     c.add_argument("--reason", type=text, required=True, help="@file")
     c.add_argument("--user-decision", type=text, help="@file")
     c.add_argument("--pr-comments", action="store_true", help="reopen a delivered run to fix the PR comments the user approved, or what their own review asked for (--user-decision)")
+    c = add("companion", cmd_companion)
+    c.add_argument("--name", required=True, help="the other repo, as `needs` names it")
+    c.add_argument("--pr", help="its pull request, when no run opened it")
+    c.add_argument("--user-decision", type=text, help="@file: the user's words that say it is not needed")
     add("risk", cmd_risk)
     add("guide", cmd_guide)
     add("show", cmd_show)

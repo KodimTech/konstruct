@@ -16,6 +16,23 @@ CLI, BOARD = ROOT / "scripts/konstruct.py", ROOT / "scripts/board.py"
 TEST = "import unittest\nfrom calc import fee\nclass T(unittest.TestCase):\n    def test_fee(self):\n        self.assertEqual(fee(100), {expected})\n"
 RUN = f"{sys.executable} -m unittest test_fee"
 
+# `uv run qa_runner.py …` without a browser: a criterion fails when its check says `fails`.
+FAKE_UV = """#!{python}
+import json, os, re, sys, urllib.request
+from pathlib import Path
+if sys.argv[1] != "run":
+    open("{tmp}/upgrades", "a").write(" ".join(sys.argv[1:]) + "\\n")
+    sys.exit()
+checks, out, url, ids = Path(sys.argv[3]).read_text(), Path(sys.argv[4]), sys.argv[5], sys.argv[6:]
+page = urllib.request.urlopen(url).read().decode()
+results = []
+for i in ids:
+    bad = "fails" in checks.split("def " + i)[1].split("def ")[0]
+    (out / (i + ".webm")).write_bytes(b"0123456789")
+    results.append(dict(id=i, criterion="x", ok=not bad, why="expected" if bad else None, url=url, seconds=1, video=i + ".webm", screenshot=None, page=page))
+(out / "results.json").write_text(json.dumps(results))
+"""
+
 
 class Base(unittest.TestCase):
     def setUp(self):
@@ -28,7 +45,7 @@ class Base(unittest.TestCase):
         self.graphify = self.tmp / "tools/graphify"  # its graph is the list of modules
         self.graphify.write_text('#!/bin/sh\n[ "$1" = --version ] && echo graphify 9.9 && exit\n'
                                  'mkdir -p "$GRAPHIFY_OUT" && ls *.py > "$GRAPHIFY_OUT/graph.json"\n')
-        (self.tmp / "tools/uv").write_text(f'#!/bin/sh\necho "$@" >> {self.tmp}/upgrades\n')
+        (self.tmp / "tools/uv").write_text(FAKE_UV.format(python=sys.executable, tmp=self.tmp))
         for tool in (self.graphify, self.tmp / "tools/uv"):
             tool.chmod(0o755)
         self.env["PATH"] = f"{self.tmp}/tools:{os.environ['PATH']}"
@@ -55,7 +72,7 @@ class Base(unittest.TestCase):
         return subprocess.run(["git", *args], cwd=cwd or self.repo, env=self.env, check=True, capture_output=True, text=True).stdout.strip()
 
     def k(self, *args, refused=None):
-        if args[0] not in ("start", "config", "list", "place"):
+        if args[0] not in ("start", "config", "list", "place", "trial"):
             args = (*args, "--run", str(self.run_dir))
         r = subprocess.run([sys.executable, str(CLI), *map(str, args)], cwd=self.repo, env=self.env, capture_output=True, text=True)
         self.assertEqual(r.stderr, "")
@@ -123,6 +140,15 @@ class Base(unittest.TestCase):
             self.k("stage", name, "done", "--verdict", "approved")
         self.k("stage", "approve", "start")
         self.artifact("pr.md")
+
+    def other(self, name):
+        """Another repo of the same product, next to this one."""
+        repo = self.tmp / name
+        repo.mkdir()
+        (repo / "schema.graphql").write_text("type Query { a: Int }\n")
+        for args in (("init", "-q", "-b", "main"), ("add", "-A"), ("commit", "-qm", "base")):
+            self.git(*args, cwd=repo)
+        return repo
 
     def commit(self):
         self.git("add", "-A", cwd=self.wt)
@@ -258,6 +284,270 @@ class Flow(Base):
         out = self.k("config", refused="unknown ['merge']")["refused"]
         self.assertIn("`pr` needs `push`", out)
         self.assertIn("`lint`, which has no command", out)
+
+
+class Trial(Base):
+    """`trial`: what init runs to prove that a new worktree works."""
+    SERVER = f"{sys.executable} -m http.server --bind 127.0.0.1"
+
+    def setUp(self):
+        super().setUp()
+        self.left = self.tmp / "worktrees/shop/konstruct-trial"
+        self.config["worktree"].update(setup="test -f .env && echo x > .env.local", teardown=f"cat .env.local > {self.tmp}/dropped")
+        self.config["commands"]["test_one"] = f"{sys.executable} {{path}}"
+        (self.repo / ".gitignore").write_text("__pycache__/\n.env\n.env.local\n")
+        self.git("commit", "-qam", "ignore")
+
+    def trial(self, services=(), args=("--test", "calc.py"), **kw):
+        self.config["qa"] = {"enabled": True, "services": list(services)} if services else {}
+        self.save_config()
+        out = self.k("trial", *args, **kw)
+        self.assertFalse(self.left.exists())
+        self.assertEqual(self.git("worktree", "list").count("\n"), 0)
+        return out
+
+    def test_prepares_tests_serves_and_undoes(self):
+        self.other("api")
+        out = self.trial([{"name": "api", "repo": "../api", "run": f"pwd > {self.tmp}/api-ran; {self.SERVER} {{api}}", "url": "http://localhost:{api}/"},
+                          {"name": "web", "run": f"echo {{api}} {{web}} > {self.tmp}/web-ran; {self.SERVER} {{web}}", "url": "http://127.0.0.1:{web}/calc.py"}])
+        self.assertTrue(out["ok"], out)
+        self.assertEqual([x["step"] for x in out["steps"]], ["setup", "test_one", "services", "browser", "teardown"])
+        self.assertEqual((self.tmp / "api-ran").read_text().strip(), str(self.tmp / "api"))
+        api, web = (self.tmp / "web-ran").read_text().split()  # one service can point to another
+        self.assertNotEqual(api, web)
+        self.assertTrue((self.tmp / "dropped").exists())
+        for port in (api, web):  # nothing stays running
+            with self.assertRaises(OSError):
+                http.client.HTTPConnection("127.0.0.1", int(port), timeout=1).connect()
+
+    def test_says_what_failed(self):
+        self.config["worktree"]["setup"] = "echo no database; exit 3"
+        out = self.trial([{"name": "web", "run": "touch never", "url": "http://localhost:{web}"}])
+        self.assertEqual((out["ok"], out["steps"][0]["exit"], out["steps"][0]["output"]), (False, 3, "no database\n"))
+        self.assertEqual([x["step"] for x in out["steps"]], ["setup", "teardown"])
+        self.config["worktree"]["setup"] = "echo 1 > .env.local; echo '#' >> calc.py"  # would end in every PR
+        out = self.trial([{"name": "web", "run": "echo boom; exit 4", "url": "http://localhost:{web}"}])
+        self.assertEqual(out["changed_files"], ["M calc.py"])
+        self.assertIn("ended with 4\nboom", out["steps"][2]["output"])
+
+    def test_a_taken_port_is_never_taken_for_the_worktree(self):
+        other = subprocess.Popen([sys.executable, "-c", "import http.server as h; s = h.HTTPServer(('127.0.0.1', 0), h.SimpleHTTPRequestHandler); print(s.server_port, flush=True); s.serve_forever()"],
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, cwd=self.tmp)
+        self.addCleanup(lambda: (other.kill(), other.wait(), other.stdout.close()))
+        web = {"name": "web", "run": "true", "url": f"http://127.0.0.1:{other.stdout.readline().strip()}"}
+        self.assertIn("Stop it first", self.trial([web])["steps"][2]["output"])
+        self.other("api")
+        out = self.trial([{**web, "repo": "../api"}])  # another repo's service may be the one the user already runs
+        self.assertTrue(out["steps"][2]["up"][0]["already_running"])
+        self.assertIsNone(other.poll())
+
+    def test_services_are_checked(self):
+        self.trial([{"name": "web", "run": "x", "url": "https://staging.example.com"}], refused="url must be local")
+        self.trial([{"name": "web", "run": "x"}], refused="needs name, run and url")
+        self.config["qa"] = {"enabled": True}
+        self.save_config()
+        self.k("config", refused="qa.enabled needs qa.services")
+
+    def test_clean_runs_teardown_and_keeps_unsaved_work(self):
+        self.save_config()
+        self.start()
+        (self.wt / ".env.local").write_text("db_shop_1")
+        (self.wt / "new.py").write_text("")
+        self.k("clean", refused="uncommitted work")
+        self.assertFalse((self.tmp / "dropped").exists())
+        (self.wt / "new.py").unlink()
+        self.config["worktree"]["teardown"], good = "echo no server; exit 1", self.config["worktree"]["teardown"]
+        self.save_config()
+        self.k("clean", refused="no server")
+        self.assertTrue(self.wt.exists())
+        self.config["worktree"]["teardown"] = good
+        self.save_config()
+        self.k("clean")
+        self.assertEqual((self.tmp / "dropped").read_text(), "db_shop_1")
+        self.assertFalse(self.wt.exists())
+
+    def test_a_failed_setup_can_be_fixed_and_resumed(self):
+        self.save_config()
+        self.start()
+        self.config["worktree"]["setup"] = "true"
+        self.save_config()
+        out = self.start()
+        self.assertEqual((out["mode"], out["setup"], self.k("show")["config"]["worktree"]["setup"]), ("resume", "true", "true"))
+        self.k("stage", "intake", "start")
+        self.assertIsNone(self.start()["setup"])
+
+    def test_folders_the_team_does_not_want_stay_out_of_git(self):
+        self.config["repo"]["local_only"] = [".kickoff"]
+        self.save_config()
+        (self.repo / ".kickoff").mkdir()
+        (self.repo / ".kickoff/prd.md").write_text("x")
+        self.k("config")
+        self.k("config")
+        self.assertNotIn(".kickoff", self.git("status", "--porcelain"))
+        self.assertEqual((self.repo / ".git/info/exclude").read_text().count("/.kickoff/"), 1)
+        self.config["repo"]["local_only"] = ["src"]
+        self.save_config()
+        self.k("config", refused="valid folders")
+
+
+class Qa(Base):
+    """The browser stage, with a fake browser; the real one is `qa_runner.py`."""
+    CHECK = "from qa import expect, show\ndef AC1(page):\n    pass\n"
+
+    def setUp(self):
+        super().setUp()
+        self.config["qa"] = {"enabled": True, "services": [{"name": "web", "run": f"{sys.executable} -m http.server --bind 127.0.0.1 {{web}}", "url": "http://localhost:{web}/calc.py"}]}
+        self.save_config()
+
+    def to_qa(self, **criterion):
+        self.intake()
+        self.assertTrue(self.spec(**{"browser": True, **criterion})["ok"])
+        self.k("stage", "spec", "done")
+        self.build()
+        self.k("stage", "build", "done")
+        self.k("stage", "verify", "start")
+        self.artifact("verify.md")
+        self.mutate()
+        self.k("stage", "verify", "done", "--verdict", "approved")
+        return self.k("stage", "qa", "start")
+
+    def checks(self, text):
+        (self.run_dir / "qa").mkdir(exist_ok=True)
+        (self.run_dir / "qa/checks.py").write_text(text)
+
+    def deliver(self):
+        for name in ("security", "review"):
+            self.k("stage", name, "start")
+            self.artifact(f"{name}.md")
+            self.k("stage", name, "done", "--verdict", "approved")
+        self.k("stage", "approve", "start")
+        self.artifact("pr.md")
+        self.commit()
+
+    def test_a_failure_goes_back_to_the_builder(self):
+        self.to_qa()
+        self.k("check", "qa", refused="checks.py")
+        self.checks("def AC2(page): pass")
+        self.k("check", "qa", refused="AC1")
+        self.checks(self.CHECK.replace("pass", "fails"))
+        out = self.k("check", "qa")
+        self.assertEqual((out["ok"], out["failed"][0]["why"], out["services"][0]["repo"]), (False, "expected", "shop"))
+        self.assertIn("return x * 10", out["failed"][0]["page"])  # the code of the worktree, not of the checkout
+        self.artifact("qa.md")
+        self.k("stage", "qa", "done", "--verdict", "approved", refused="did not pass")
+        self.k("stage", "qa", "done", "--verdict", "changes")
+        self.k("stage", "approve", "start", refused="qa done first")
+        self.k("repair", "--to", "build", "--reason", self.text("AC1 fails in the browser"))
+        self.assertEqual(self.k("show")["stages"]["qa"]["status"], "pending")
+
+    def test_evidence_and_what_nobody_could_prove(self):
+        self.to_qa()
+        self.checks(self.CHECK)
+        self.assertTrue(self.k("check", "qa")["ok"])
+        self.artifact("qa.md")
+        self.k("stage", "qa", "done", "--verdict", "approved")
+        self.deliver()
+        self.assertEqual(self.k("risk")["reasons"], [])
+        self.assertTrue((self.run_dir / "qa/AC1.webm").exists())
+
+    def test_manual_or_a_broken_app_needs_a_person(self):
+        self.to_qa()
+        self.checks("MANUAL = {'AC1': 'needs a real phone'}")
+        self.assertEqual(self.k("check", "qa")["services"], [])  # nothing to open
+        self.artifact("qa.md")
+        self.k("stage", "qa", "done", "--verdict", "approved")
+        self.assertIn("could not prove: AC1", self.k("risk")["reasons"][0])
+
+    def test_app_that_does_not_come_up(self):
+        self.config["qa"]["services"][0]["run"] = "echo no database; exit 1"
+        self.save_config()
+        self.to_qa()
+        self.checks(self.CHECK)
+        self.assertIn("no database", self.k("check", "qa")["down"])
+        self.artifact("qa.md")
+        self.k("stage", "qa", "done", "--verdict", "approved")
+        self.deliver()
+        self.k("stage", "approve", "done", "--classification", "safe", refused="QA could not open the app")
+
+    def test_only_for_what_shows_on_a_screen(self):
+        self.assertEqual(self.to_qa(browser=False)["status"], "done")
+        self.deliver()
+        self.k("stage", "approve", "done", "--classification", "safe")
+
+    def test_spec_says_what_shows_and_other_repos_have_no_qa(self):
+        self.intake()
+        self.k("stage", "spec", "start")
+        (self.wt / "test_fee.py").write_text(TEST.format(expected=10))
+        self.artifact("spec.json", {"criteria": [{"id": "AC1", "tests": ["test_fee.py"], "run": RUN, "red_match": "0 != 10"}]})
+        self.k("check", "red", refused="needs `browser`")
+        self.k("clean", refused="uncommitted")
+        self.config["qa"] = {"enabled": False}
+        self.save_config()
+        self.k("start", "--ticket", "SHOP-2")
+        self.run_dir = self.run_dir.with_name("SHOP-2")
+        self.k("stage", "qa", "start", refused="no qa stage")
+
+
+class Companions(Base):
+    """A change here that needs another repo, and the other way round."""
+
+    def setUp(self):
+        super().setUp()
+        self.web = self.other("web")
+        self.config["companions"] = [{"repo": "../web", "when": ["calc.py"], "same_branch": True, "provides": "schema.graphql", "env": "SCHEMA"}]
+        self.save_config()
+
+    def web_run(self, **over):
+        """The same ticket in the other repo, as its own run leaves it."""
+        run, wt = self.tmp / "home/runs/web-1/SHOP-1", self.tmp / "web-wt"
+        run.mkdir(parents=True)
+        wt.exists() or self.git("worktree", "add", "-q", "-b", "feat/fee", str(wt), cwd=self.web)
+        (run / "state.json").write_text(json.dumps({"repo": str(self.web), "ticket": "shop-1", "status": "running", "updated": "2026", "branch": "feat/fee", "pr": None, "worktree": str(wt), **over}))
+        return wt
+
+    def test_change_that_needs_the_other_repo(self):
+        self.assertEqual(self.start()["companions"][0]["contract"], str(self.web / "schema.graphql"))
+        shutil.rmtree(self.tmp / "home")
+        self.git("worktree", "remove", "--force", str(self.wt))
+        self.to_approve()
+        need = self.k("risk")["needs"][0]
+        self.assertEqual((need["name"], need["branch"], need["files"]), ("web", "feat/fee", ["calc.py"]))
+        self.web_run()
+        self.assertEqual(len(self.k("risk")["needs"]), 1)  # started, still without a pull request
+        self.k("companion", "--name", "web", refused="one of")
+        self.k("companion", "--name", "api", "--pr", "https://x", refused="needs nothing from api")
+        self.k("companion", "--name", "web", "--user-decision", self.text("only comments changed"))
+        self.assertEqual(self.k("risk")["needs"], [])
+        self.commit()
+        self.k("stage", "approve", "done", "--classification", "safe")
+
+    def test_a_pull_request_there_settles_it(self):
+        self.to_approve()
+        self.web_run(pr="https://github.com/a/web/pull/1")
+        self.assertEqual(self.k("risk")["needs"], [])
+
+    def test_uses_the_code_of_the_same_ticket(self):
+        wt = self.web_run(branch="feat/other")
+        there = self.start()["companions"][0]
+        self.assertEqual((there["contract"], there["at"], there["run"]["branch"]), (str(wt / "schema.graphql"), "feat/fee", "feat/other"))
+        self.artifact("brief.md", "# T\nAC1")
+        self.k("branch", "--name", "feat/fee", refused="branch feat/other")
+        self.k("branch", "--name", "feat/other")
+        self.k("stage", "intake", "start")
+        self.artifact("brief.md", "# T\nAC1")
+        self.k("stage", "intake", "done")
+        self.k("stage", "spec", "start")
+        (self.wt / "test_fee.py").write_text(TEST.format(expected=10))
+        self.artifact("spec.json", {"criteria": [{"id": "AC1", "tests": ["test_fee.py"], "run": f'echo "$SCHEMA"; {RUN}', "red_match": str(wt)}]})
+        self.assertTrue(self.k("check", "red")["ok"])  # its commands read that contract
+
+    def test_teammate_without_the_other_repo(self):
+        self.config["companions"][0]["repo"] = "../gone"
+        self.save_config()
+        self.assertIsNone(self.start()["companions"][0]["path"])
+        self.config["companions"] = [{"repo": "../web"}]
+        self.save_config()
+        self.k("config", refused="`when` or `provides`")
 
 
 class Spec(Base):
@@ -542,9 +832,9 @@ class Board(Base):
         self.addCleanup(subprocess.run, [sys.executable, str(BOARD), "stop", "--port", port], env=self.env, capture_output=True)
         subprocess.run([sys.executable, str(BOARD), "start", "--port", port], env=self.env, check=True, capture_output=True)
 
-        def get(path, host="localhost"):
+        def get(path, host="localhost", **headers):
             c = http.client.HTTPConnection("127.0.0.1", int(port), timeout=5)
-            c.request("GET", path, headers={"Host": f"{host}:{port}"})
+            c.request("GET", path, headers={"Host": f"{host}:{port}", **headers})
             r = c.getresponse()
             return r.status, r.read()
 
@@ -563,6 +853,15 @@ class Board(Base):
         for name in ("state.json", "../../../../shop/.env", "/etc/passwd"):
             self.assertEqual(get(f"/api/file?run={run['run']}&name={name}")[0], 404)
         self.assertEqual(get("/api/file?run=../..&name=brief.md")[0], 404)
+        (self.run_dir / "qa").mkdir()
+        (self.run_dir / "qa/AC1.webm").write_bytes(b"0123456789")
+        (self.run_dir / "qa/checks.py").write_text("secret")
+        video = f"/api/media?run={run['run']}&name=AC1.webm"
+        self.assertEqual(get(video), (200, b"0123456789"))
+        for asked, want in (("bytes=2-4", (206, b"234")), ("bytes=7-", (206, b"789")), ("bytes=-2", (206, b"89")), ("bytes=50-", (416, b""))):
+            self.assertEqual(get(video, Range=asked), want)
+        for name in ("checks.py", "../state.json", "../brief.md"):
+            self.assertEqual(get(f"/api/media?run={run['run']}&name={name}")[0], 404)
         self.assertEqual(get("/api/runs", host="evil.example")[0], 403)
 
     def test_pull_request(self):
@@ -681,7 +980,7 @@ const document = { createElement: t => new N(t) }
     def test_page_draws_a_run_in_every_state(self):
         html = (ROOT / "scripts/board.html").read_text()
         code = html[html.index("const STAGES ="):html.index("// The artifact on screen is part")] + html[html.index("function keep("):html.index("function diff(")]
-        code += "\n" + next(line for line in html.splitlines() if line.startswith("const when ="))
+        code += "\n" + "\n".join(line for line in html.splitlines() if line.startswith(("const when =", "const chip =")))
         dom = """
 class N { constructor(t) { this.t = t; this.childNodes = []; this.dataset = {} } get tagName() { return this.t.toUpperCase() }
   setAttribute() {} addEventListener() {} append(...x) { this.childNodes.push(...x) } replaceChildren(...x) { this.childNodes = x }
@@ -707,6 +1006,31 @@ const document = { createElement: t => new N(t), getElementById: id => page_[id]
                 if case["guide"]:
                     self.assertIn("Te falta 1 de 2" if case["events"] else "2 pasos", shown)
                 self.assertEqual("Ver por qué" in shown, case["round"] == 1 and case["status"] in ("running", "blocked"))
+
+        # One ticket in two repos: a card that says what is missing, until its pull request exists.
+        api = {**cases[-2], "run": "api", "repo": "/api", "repo_name": "api", "needs": [{"repo": "/web", "name": "web", "branch": "feat/x", "files": ["schema.graphql"], "met": None}]}
+        web = {**cases[0], "run": "web", "repo": "/web", "repo_name": "web", "ticket": "t-1", "stages": {**cases[0]["stages"], "qa": {"status": "running"}}}
+        run = """
+location.hash = ''
+const told = list => { runs = list; draw(); return page_.main.text }, [api, web] = JSON.parse(process.argv[1])
+const proof = { at: '2026-01-01T00:00:00Z', down: null, tree_changed: false, services: [{ name: 'app', repo: 'web', at: 'main' }], manual: [{ id: 'AC3', why: 'needs a phone' }], results: [{ id: 'AC1', ok: true, video: 'AC1.webm', seconds: 3 }, { id: 'AC2', ok: false, why: 'not there', video: 'AC2.webm', seconds: 3 }] }
+const lists = [told([api]), told([api, web]), told([api, { ...web, pr: 'https://x' }])]
+location.hash = '#run=web'
+console.log(JSON.stringify([...lists, told([api, web]), el('div', {}, ...report('check-qa.json', proof, web)).text]))"""
+        r = subprocess.run(["node", "-e", dom + code + run, "--", json.dumps([api, web])], capture_output=True, text=True, timeout=20)
+        self.assertEqual(r.stderr, "")
+        alone, both, met, page, proof = json.loads(r.stdout)
+        for text in ("En curso (1)", "Falta su PR", "Espera a web", "feat/x", "/konstruct:run T-1"):
+            self.assertIn(text, alone)
+        self.assertIn("En curso (1)", both)
+        self.assertNotIn("Falta su PR", both)
+        self.assertIn("Une primero api", met)
+        self.assertNotIn("Espera a", met)
+        self.assertIn("Lo prueba en el navegador", page)
+        self.assertIn("También en", page)
+        for text in ("1 de 2 comprobados", "needs a phone", "web @ main"):
+            self.assertIn(text, proof)
+        self.assertLess(proof.index("AC2"), proof.index("AC1"))  # what fails goes first
 
         # Every answer given: the page says what is next, and a merged pull request asks for nothing.
         run = """

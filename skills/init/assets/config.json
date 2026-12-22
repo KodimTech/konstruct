@@ -2,6 +2,7 @@
   "repo": {
     "default_branch": "main",
     "remote": "origin",
+    "local_only": null,
     "branch_pattern": "{type}/{ticket}-{slug}",
     "commit_convention": "unknown"
   },
@@ -22,6 +23,8 @@
     "max_lines": 400
   },
   "limits": { "repair_rounds": 2, "command_timeout": 1800 },
-  "worktree": { "root": null, "setup": null, "copy": [] },
+  "worktree": { "root": null, "setup": null, "teardown": null, "copy": [] },
+  "qa": { "enabled": false, "services": [] },
+  "companions": [],
   "unknown": []
 }

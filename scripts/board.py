@@ -10,6 +10,7 @@ import http.client
 import json
 import os
 import plistlib
+import re
 import shutil
 import signal
 import subprocess
@@ -23,6 +24,7 @@ import github
 
 PAGE = Path(__file__).with_name("board.html")
 PORT = int(os.environ.get("KONSTRUCT_PORT") or 4517)
+MEDIA = {".webm": "video/webm", ".png": "image/png"}
 LABEL = "tech.kodim.konstruct.board"
 
 
@@ -72,15 +74,23 @@ def read_file(run, name):
     return (folder / name).read_bytes() if folder and name in files_of(folder) else None
 
 
+def media(run, name):
+    """A video or screenshot that QA left in an existing run: anything else is None."""
+    folder = next((p.parent / "qa" for p in runs_dir().glob("*/*/state.json") if f"{p.parent.parent.name}/{p.parent.name}" == run), None)
+    return next((p for p in folder.glob("*") if p.name == name and p.suffix in MEDIA), None) if folder else None
+
+
 class Handler(BaseHTTPRequestHandler):
-    def reply(self, code, body, kind="application/json"):
+    def reply(self, code, body, kind="application/json; charset=utf-8", **headers):
         self.send_response(code)
-        self.send_header("Content-Type", f"{kind}; charset=utf-8")
+        self.send_header("Content-Type", kind)
+        for name, value in headers.items():
+            self.send_header(name.replace("_", "-"), value)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy",
-                         "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:")
+                         "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; media-src 'self'")
         self.end_headers()
         self.wfile.write(body)
 
@@ -90,7 +100,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, b"{}")
         url = urlparse(self.path)
         if url.path == "/":
-            return self.reply(200, PAGE.read_bytes(), "text/html")
+            return self.reply(200, PAGE.read_bytes(), "text/html; charset=utf-8")
         if url.path == "/api/health":
             return self.reply(200, json.dumps({"app": "konstruct", "pid": os.getpid(), "file": __file__}).encode())
         if url.path == "/api/runs":
@@ -106,8 +116,24 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/file":
             q = parse_qs(url.query)
             body = read_file(q.get("run", [""])[0], q.get("name", [""])[0])
-            return self.reply(200, body, "text/plain") if body is not None else self.reply(404, b"{}")
+            return self.reply(200, body, "text/plain; charset=utf-8") if body is not None else self.reply(404, b"{}")
+        if url.path == "/api/media":
+            q = parse_qs(url.query)
+            path = media(q.get("run", [""])[0], q.get("name", [""])[0])
+            return self.play(path) if path else self.reply(404, b"{}")
         self.reply(404, b"{}")
+
+    def play(self, path):
+        """Browsers ask for a video in pieces: without them it cannot be moved forward."""
+        body, kind = path.read_bytes(), MEDIA[path.suffix]
+        m = re.fullmatch(r"bytes=(\d+)-(\d*)|bytes=-(\d+)", self.headers.get("Range") or "")
+        if not m:
+            return self.reply(200, body, kind, Accept_Ranges="bytes")
+        first = int(m[1]) if m[1] else max(0, len(body) - int(m[3]))
+        last = min(int(m[2] or len(body)), len(body) - 1)
+        if first > last:
+            return self.reply(416, b"", kind, Content_Range=f"bytes */{len(body)}")
+        self.reply(206, body[first:last + 1], kind, Accept_Ranges="bytes", Content_Range=f"bytes {first}-{last}/{len(body)}")
 
     def log_message(self, *_):
         pass

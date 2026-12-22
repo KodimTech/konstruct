@@ -34,6 +34,8 @@ All of them live in the run directory. Prose follows `language.artifacts`.
 }
 ```
 
+- `browser`, only in runs with a `qa` stage (`state.json` → `stages`), and then in every criterion: `true` when a person would see its result on a screen, `false` when not. QA checks those in the app, besides their test. One that only a screen can prove is `manual` with `browser: true`.
+
 - Every `AC` of the brief appears once. `tests` are paths relative to the worktree; they get locked when the stage ends, together with this file.
 - `run` executes only that criterion's tests, from the worktree root, without watch mode or prompts.
 - `red_match` is text you expect in the failure output, written before running it. Prefer the assertion's message. A "not found" error is valid only when the module or route is new.
@@ -53,6 +55,7 @@ All of them live in the run directory. Prose follows `language.artifacts`.
 python3 <konstruct.py> check red --run <run>      # before the code: each test fails showing red_match
 python3 <konstruct.py> check green --run <run>    # after the code: criteria and gate commands pass
 python3 <konstruct.py> check mutate --run <run>   # breaks the code, runs the test, restores the file
+python3 <konstruct.py> check qa --run <run>       # opens the app and runs QA's checks.py in a browser
 ```
 
 They print `ok`, the failures and the path with the details. Slow suites outlast a foreground command: run them in the background and wait. One check at a time. Never edit files while `mutate` runs, and never write a `check-*.json` by hand.

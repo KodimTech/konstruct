@@ -60,6 +60,16 @@ aside { border-right: 1px solid var(--rule); padding: 14px 0 22px; }
 .run .waiting { color: var(--warn); }
 .run small:not(.waiting), .run > span { color: var(--soft); font-size: 13px; }
 .run > span { padding-top: 2px; font-variant-numeric: tabular-nums; }
+/* One ticket in several repos: its name once, then a row for each. */
+.ticket { padding: 11px 0 9px; border-top: 1px solid var(--rule); }
+.ticket > b, .ticket > small { display: block; padding: 0 10px 0 34px; overflow-wrap: anywhere; }
+.ticket > small { margin-bottom: 4px; color: var(--soft); font-size: 13px; }
+.ticket .run { padding: 5px 10px 5px 34px; border: 0; }
+.ticket .run b { font-size: 14px; }
+.ticket .missing .dot { background: none; border: 2px solid var(--warn); }
+.ticket .missing:hover { background: none; }
+.ticket > p { margin: 5px 0 0; padding: 0 10px 0 58px; color: var(--soft); font-size: 14px; }
+.run code, .ticket code, .notice code { font: .92em var(--mono); overflow-wrap: anywhere; }
 .crumbs { display: flex; flex-wrap: wrap; gap: 2px 8px; margin-bottom: 8px; color: var(--soft); font-size: 14px; }
 .crumbs button { color: var(--run); text-decoration: underline; }
 
@@ -88,11 +98,12 @@ h1 { margin: 0 0 6px; font: 600 clamp(24px, 3vw, 34px)/1.15 var(--narrow); text-
 .todo small { display: block; color: var(--soft); font-size: 14px; }
 .todo .go { align-self: center; color: var(--run); text-decoration: underline; }
 
-/* The line: seven stations; the two reviews share a column on parallel tracks. */
-.line { display: grid; grid-template-columns: repeat(6, minmax(104px, 1fr)); grid-template-rows: auto auto auto; margin: 0 0 30px; overflow-x: auto; padding-bottom: 4px; }
-.stop { position: relative; display: flex; flex-direction: column; justify-content: flex-start; padding: 36px 26px 16px 0; grid-row: 2 / span 2; }
+/* The line: the reviews, and QA where the repo has it, share a column on parallel tracks. */
+.line { display: grid; grid-template-columns: repeat(6, minmax(104px, 1fr)); grid-template-rows: auto auto auto auto; margin: 0 0 30px; overflow-x: auto; padding-bottom: 4px; }
+.stop { position: relative; display: flex; flex-direction: column; justify-content: flex-start; padding: 36px 26px 16px 0; grid-row: 2 / span 3; }
 .stop.security { grid-column: 5; grid-row: 2; }
 .stop.review { grid-column: 5; grid-row: 3; }
+.stop.qa { grid-column: 5; grid-row: 4; }
 /* The way back: from the stage that asked for changes to the one that must redo its part. */
 .back { grid-row: 1; position: relative; margin: 0 -12px -2px 8px; padding: 0 0 22px; white-space: nowrap; font-size: 13px; color: var(--warn); }
 .back b { font-weight: 600; }
@@ -103,9 +114,9 @@ h1 { margin: 0 0 6px; font: 600 clamp(24px, 3vw, 34px)/1.15 var(--narrow); text-
 .stop::before { content: ""; position: absolute; top: 12px; left: 0; right: 0; height: 4px; background: var(--line, var(--track)); }
 .stop.approve::before { right: auto; width: 12px; }
 /* The siding: leaves the main track before Security, passes Code Review and joins again. */
-.stop.review::before { display: none; }
-.stop.security::after { content: ""; position: absolute; top: 12px; bottom: -16px; left: -20px; right: 16px; border: 4px solid var(--track); border-top: 0; border-radius: 0 0 8px 8px; }
-.line:has(.review.done) .security::after { border-color: var(--go); }
+.stop.review::before, .stop.qa::before { display: none; }
+.stop.security::after, .line:has(.qa) .review::after { content: ""; position: absolute; top: 12px; bottom: -16px; left: -20px; right: 16px; border: 4px solid var(--track); border-top: 0; border-radius: 0 0 8px 8px; }
+.line:has(.review.done) .security::after, .line:has(.qa.done) .review::after { border-color: var(--go); }
 .stop i { position: absolute; z-index: 1; top: 4px; left: 0; width: 20px; height: 20px; border-radius: 50%; background: var(--bg); border: 4px solid var(--c, var(--track)); }
 .stop.done i { background: var(--c); }
 .stop.running i { animation: pulse 1.6s ease-in-out infinite; }
@@ -260,6 +271,9 @@ dialog.live { width: min(1560px, 97vw); }
 .proof > summary b { flex: none; color: var(--ink); }
 .proof > summary span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .said > pre { max-height: 320px; overflow-y: auto; }
+/* What QA saw: each criterion with its recording. */
+.seen { max-width: 960px; margin: 0 0 34px; }
+.seen video { display: block; width: 100%; aspect-ratio: 16 / 9; border: 1px solid var(--rule); border-radius: 8px; background: #000; }
 .empty { max-width: 46ch; margin-top: 12vh; color: var(--soft); }
 .empty code { font: 14px var(--mono); color: var(--ink); }
 .offline { color: var(--stop); margin: 12px 20px; font-size: 14px; }
@@ -279,10 +293,10 @@ dialog.live { width: min(1560px, 97vw); }
   .run { grid-template-columns: 10px minmax(0, 1fr); }
   .run > span:not(.dot) { grid-column: 2; padding: 0; }
   .line { grid-template-columns: minmax(0, 1fr); }
-  .stop, .stop.security, .stop.review, .stop.approve { grid-column: 1; grid-row: auto; padding: 2px 0 20px 34px; }
+  .stop, .stop.security, .stop.review, .stop.qa, .stop.approve { grid-column: 1; grid-row: auto; padding: 2px 0 20px 34px; }
   .stop::before { top: 8px; bottom: -8px; left: 8px; right: auto; width: 4px; height: auto; }
-  .stop.review::before { display: block; }
-  .stop.approve::before, .stop.security::after { display: none; }
+  .stop.review::before, .stop.qa::before { display: block; }
+  .stop.approve::before, .stop.security::after, .line:has(.qa) .review::after { display: none; }
   .stop i { top: 2px; }
   .back { grid-column: 1 !important; grid-row: auto; margin: 0; padding: 0 0 16px; white-space: normal; }
   .back::before, .back::after { display: none; }
@@ -321,15 +335,16 @@ toggle.onclick = () => {
 }
 // Name, document and what it does, for who does not know the line.
 const STAGES = { intake: ['Intake', 'brief.md', 'Entiende el ticket'], spec: ['Spec Writer', 'spec.md', 'Escribe los tests'], build: ['Builder', 'build.md', 'Escribe el código'],
-  verify: ['Cobertura', 'verify.md', 'Pone a prueba los tests'], security: ['Security Review', 'security.md', 'Busca fallos de seguridad'], review: ['Code Review', 'review.md', 'Revisa el código'], approve: ['Approver', 'pr.md', 'Entrega el PR'] }
+  verify: ['Cobertura', 'verify.md', 'Pone a prueba los tests'], security: ['Security Review', 'security.md', 'Busca fallos de seguridad'], review: ['Code Review', 'review.md', 'Revisa el código'],
+  qa: ['QA', 'check-qa.json', 'Lo prueba en el navegador'], approve: ['Approver', 'pr.md', 'Entrega el PR'] }
 const STATUS = { pending: 'Pendiente', running: 'En curso', done: 'Listo', changes: 'Pide cambios', blocked: 'Bloqueado' }
 const KIND = { decision: 'Tu decisión', comments: 'Comentarios del PR', verdicts: 'Veredictos' }
-const CHECK = { red: 'como se esperaba', green: 'en verde', mutate: 'detectadas' }
+const CHECK = { red: 'como se esperaba', green: 'en verde', mutate: 'detectadas', qa: 'comprobados' }
 // What else each stage leaves, besides its document.
-const EXTRA = { spec: ['spec.json', 'check-red.json'], build: ['check-green.json'], verify: ['check-mutate.json', 'mutations.json'], approve: ['comments.json', 'verdicts.json'] }
+const EXTRA = { spec: ['spec.json', 'check-red.json'], build: ['check-green.json'], verify: ['check-mutate.json', 'mutations.json'], qa: ['qa.md'], approve: ['comments.json', 'verdicts.json'] }
 const FILES = { 'brief.md': 'Brief', 'spec.md': 'Especificación', 'spec.json': 'Tests por criterio', 'check-red.json': 'Tests antes del build',
   'build.md': 'Qué cambió', 'check-green.json': 'Tests después del build', 'verify.md': 'Informe de cobertura', 'mutations.json': 'Mutaciones planeadas',
-  'check-mutate.json': 'Mutaciones', 'security.md': 'Revisión de seguridad', 'review.md': 'Revisión de código', 'comments.json': 'Comentarios que leyó el juez', 'verdicts.json': 'Veredictos sobre los comentarios', 'pr.md': 'Pull request', 'guide.json': 'Tu revisión' }
+  'check-mutate.json': 'Mutaciones', 'security.md': 'Revisión de seguridad', 'review.md': 'Revisión de código', 'check-qa.json': 'Evidencia en video', 'qa.md': 'Informe de QA', 'comments.json': 'Comentarios que leyó el juez', 'verdicts.json': 'Veredictos sobre los comentarios', 'pr.md': 'Pull request', 'guide.json': 'Tu revisión' }
 let runs = [], repos = [], last = '', page = null, reading = null, pulls = {}, only = 'open'
 
 // Everything shown comes from tickets and agents: text nodes only, never innerHTML.
@@ -413,17 +428,36 @@ function markdown(text) {
 const link = (href, text, cls) => /^https?:\/\//.test(href || '') ? el('a', { href, target: '_blank', rel: 'noreferrer', class: cls }, text) : text
 const mins = ms => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min` }
 const spent = s => s.started ? mins((s.ended ? Date.parse(s.ended) : Date.now()) - Date.parse(s.started)) : ''
+const lineOf = r => Object.keys(STAGES).filter(k => r.stages[k])  // not every repo has QA
 const active = r => {
-  const is = (...want) => Object.keys(STAGES).filter(k => want.includes(r.stages[k].status))
+  const is = (...want) => lineOf(r).filter(k => want.includes(r.stages[k].status))
   return is('blocked')[0] || is('running')[0] || is('changes')[0] || is('done').pop() || 'intake'
 }
 const where = r => {
   if (r.status === 'abandoned') return 'Abandonada'
+  if (r.status === 'done' && unmet(r).length) return `Espera a ${and(unmet(r).map(n => n.name))}`
   if (r.status === 'done') return r.classification === 'safe' ? 'Seguro para merge' : 'Revisión humana'
   const a = active(r); return `${STAGES[a][0]}: ${STATUS[r.stages[a].status].toLowerCase()}`
 }
 const tag = r => el('span', { class: `tag ${tone(r)}` }, where(r))
-const tone = r => r.status === 'done' ? (r.classification === 'safe' ? 'done' : 'changes') : r.status
+const tone = r => r.status === 'done' ? (r.classification === 'safe' && !unmet(r).length ? 'done' : 'changes') : r.status
+
+// --- one ticket in several repos
+const same = (a, b) => a.repo !== b.repo && a.ticket.toLowerCase() === b.ticket.toLowerCase() && a.status !== 'abandoned' && b.status !== 'abandoned'
+  && ((a.client != null && a.client === b.client && a.project === b.project) || [[a, b], [b, a]].some(([x, y]) => x.needs?.some(n => n.repo === y.repo)))
+const mates = r => runs.filter(x => same(x, r))
+// The repos that this change needs and that still have no pull request.
+const unmet = r => r.status === 'abandoned' ? [] : (r.needs || []).filter(n => !n.met && !mates(r).some(x => x.repo === n.repo && x.pr))
+const asks = (r, n) => [`${r.repo_name} cambió ${and(n.files)}: hace falta un PR en ${n.name}`, ...(n.branch ? [' desde la rama ', el('code', {}, n.branch)] : []), '. ', n.note && `${n.note}. `]
+function tickets(list) {
+  const out = []
+  for (const r of list) {
+    const group = out.find(g => g.every(x => same(x, r)))
+    group ? group.push(r) : out.push([r])
+  }
+  return out.map(g => g.sort((a, b) => (a.created || a.updated).localeCompare(b.created || b.updated)))
+}
+// --- end one ticket
 
 // The address says what is on screen: #run=… or #client=…&project=…&repo=… (empty value: not placed yet).
 const here = () => Object.fromEntries(new URLSearchParams(location.hash.slice(1)))
@@ -464,15 +498,23 @@ const waiting = r => pulls[r.run]?.state === 'OPEN' && pulls[r.run].open ? `${pu
 
 function drawRuns(at) {
   const mine = runs.filter(r => within(r, at)), repo = repos.find(x => x.repo === at.repo)
-  const section = (title, list) => list.length ? [el('h2', {}, `${title} (${list.length})`), el('div', { class: 'runs' }, ...list.map(r =>
-    el('button', { class: `run ${tone(r)}`, onclick: () => go({ run: r.run }) }, el('span', { class: 'dot' }),
-      el('div', {}, el('b', {}, r.title), el('small', {}, [r.ticket, r.client, r.project, r.repo_name].filter(Boolean).join(' · ')),
-        waiting(r) && el('small', { class: 'waiting' }, ` · ${waiting(r)}`)),
-      el('span', {}, r.classification ? tag(r) : where(r)), el('span', {}, r.round === 1 ? '1 corrección' : `${r.round} correcciones`), el('span', {}, day(r.updated)))))] : []
+  const row = (r, name, ...about) => el('button', { class: `run ${tone(r)}`, onclick: () => go({ run: r.run }) }, el('span', { class: 'dot' }),
+    el('div', {}, el('b', {}, name), about.length ? el('small', {}, about.filter(Boolean).join(' · ')) : null, waiting(r) && el('small', { class: 'waiting' }, `${about.length ? ' · ' : ''}${waiting(r)}`)),
+    el('span', {}, r.classification ? tag(r) : where(r)), el('span', {}, r.round === 1 ? '1 corrección' : `${r.round} correcciones`), el('span', {}, day(r.updated)))
+  const card = g => {
+    const [r] = g, lacks = g.flatMap(x => unmet(x).map(n => [x, n])), first = g.length > 1 && !lacks.length && g.find(x => x.needs?.length)
+    if (g.length === 1 && !lacks.length) return row(r, r.title, r.ticket, r.client, r.project, r.repo_name)
+    return el('div', { class: 'ticket' }, el('b', {}, r.title), el('small', {}, [r.ticket, r.client, r.project].filter(Boolean).join(' · ')), ...g.map(x => row(x, x.repo_name)),
+      ...lacks.filter(([, n]) => !g.some(x => x.repo === n.repo)).map(([, n]) => el('div', { class: 'run missing changes' }, el('span', { class: 'dot' }), el('div', {}, el('b', {}, n.name)), el('span', {}, 'Falta su PR'))),
+      ...lacks.map(([x, n]) => el('p', {}, ...asks(x, n), 'Ejecuta allí ', el('code', {}, `/konstruct:run ${x.ticket}`))),
+      first ? el('p', {}, `Une primero ${first.repo_name}: los demás dependen de su cambio.`) : null)
+  }
+  const all = tickets(mine), busy = g => g.some(r => open(r) || unmet(r).length)
+  const section = (title, list) => list.length ? [el('h2', {}, `${title} (${list.length})`), el('div', { class: 'runs' }, ...list.map(card))] : []
   document.getElementById('main').replaceChildren(
     el('h1', { style: 'margin-bottom: 26px' }, repo?.name || at.project || at.client || ('client' in at ? 'Sin clasificar' : 'Todas las tareas')),
     ...(at.client === '' ? [el('p', {}, 'Estos repositorios no tienen cliente ni proyecto. Pídelo en Claude Code, desde cualquier carpeta: /konstruct:board pon <repo> en <cliente> / <proyecto>.')] : []),
-    ...section('En curso', mine.filter(open)), ...section('Historial', mine.filter(r => !open(r))),
+    ...section('En curso', all.filter(busy)), ...section('Historial', all.filter(g => !busy(g))),
     ...(mine.length ? [] : [el('p', { class: 'empty' }, 'Aún no hay tareas aquí. Ejecuta ', el('code', {}, '/konstruct:run <ticket>'), ' en el repositorio y el recorrido aparecerá en esta lista.')]))
 }
 
@@ -488,7 +530,8 @@ function papers(r) {
     return el('button', { class: main && 'main', 'data-file': f, 'data-key': f, 'aria-haspopup': 'dialog', title: f, onclick: () => go({ run: r.run, file: f }) }, el('span', {}, FILES[f] || f), check && outcome(kind, check.text))
   }
   const known = ['guide.json', 'guide-code.json', ...Object.keys(STAGES).flatMap(k => [STAGES[k][1], ...(EXTRA[k] || [])])], rest = r.files.filter(f => !known.includes(f))
-  const groups = Object.entries(STAGES).map(([k, [name, doc]]) => {
+  const groups = lineOf(r).map(k => {
+    const [name, doc] = STAGES[k]
     const has = [doc, ...(EXTRA[k] || [])].filter(f => r.files.includes(f)), s = r.stages[k].status
     return has.length ? el('div', { class: s }, el('h3', {}, el('span', { class: 'dot' }), el('span', {}, name, r.round && s === 'pending' ? el('small', {}, 'de la vuelta anterior') : null)),
       el('div', {}, ...has.map(f => paper(f, f === doc)))) : null
@@ -532,7 +575,7 @@ const sentBack = x => `${sender(x)} ${x.from.length > 1 || x.from[0]?.stage === 
 function wayBack(r) {
   const round = open(r) && rounds(r.events).at(-1), x = round && round.rows.find(x => x.kind === 'repair')
   if (!x || !x.from.length) return null
-  const column = k => ({ review: 5, approve: 6 })[k] || Object.keys(STAGES).indexOf(k) + 1, check = x.from.map(p => p.check).find(Boolean), id = `${r.run}/${round.n}`
+  const column = k => ({ review: 5, qa: 5, approve: 6 })[k] || Object.keys(STAGES).indexOf(k) + 1, check = x.from.map(p => p.check).find(Boolean), id = `${r.run}/${round.n}`
   return el('button', { class: 'back', style: `grid-column: ${column(x.stage)} / ${Math.max(...x.from.map(p => column(p.stage)))}`, 'data-key': 'back', onclick: () => {
     shown.opened.set(id, true).set(`${id}/${round.rows.indexOf(x)}`, true)
     draw()
@@ -564,6 +607,7 @@ function activity(r) {
 
 // --- your review: what only a person can settle, one step at a time.
 const DO = { decide: 'Decidir', try: 'Probar', read: 'Leer' }
+const HOW = { decide: 'eliges una de las opciones', try: 'sigues los comandos que te da y dices si funciona', read: 'miras un trozo del código y dices si está bien' }
 const OPTIONS = { try: [{ label: 'Funciona', fix: false }, { label: 'Falla', fix: true }], read: [{ label: 'Está bien', fix: false }, { label: 'Hay que cambiarlo', fix: true }] }
 // The reasons the script writes, in words. The rest are the approver's and stay as they are.
 function because(reasons) {
@@ -574,6 +618,8 @@ function because(reasons) {
     else if (m = x.match(/^(\d+) changed lines, over the limit of (\d+)$/)) out.push(`${(+m[1]).toLocaleString('es')} líneas cambiadas, sobre el límite de ${m[2]}`)
     else if (m = x.match(/^criteria without an automated test: (.+)$/)) out.push(`${m[1].split(', ').length} criterios sin test automático`)
     else if (m = x.match(/^finding accepted by the user: (.+)$/s)) out.push(`hallazgo que aceptaste: ${m[1]}`)
+    else if (m = x.match(/^criteria that the browser could not prove: (.+)$/)) out.push(`QA no pudo probar en el navegador: ${m[1]}`)
+    else if (m = x.match(/^QA could not open the app: (.+)$/s)) out.push(`QA no pudo abrir la app: ${m[1]}`)
     else out.push(x)
   }
   if (paths.length) out.push(`archivos delicados: ${paths.join(', ')}`)
@@ -587,7 +633,7 @@ const answersOf = r => { try { return JSON.parse(localStorage[answersKey(r)]) } 
 function standing(r, guide, answers) {
   const all = guide.length, left = guide.filter((_, i) => !answers[i]?.label).length, fixes = guide.filter((_, i) => answers[i]?.fix).length
   const [title, about] = pulls[r.run]?.state === 'MERGED' ? ['El PR ya está unido', 'Lo que falte por corregir va en otro ticket.']
-    : left === all ? [`Falta tu revisión: ${all} ${all === 1 ? 'paso' : 'pasos'}`, 'Los agentes terminaron. Esto solo lo puede resolver una persona antes de unir el cambio.']
+    : left === all ? [`Falta tu revisión: ${all} ${all === 1 ? 'paso' : 'pasos'}`, 'Los agentes terminaron el cambio y ya lo revisaron. Aquí queda solo lo que no pudieron comprobar o no les toca decidir. Al terminar sabrás si se puede unir o qué pedirles que corrijan.']
     : left ? [`Te ${left === 1 ? 'falta' : 'faltan'} ${left} de ${all}`, 'Tus respuestas están guardadas en este navegador.']
     : fixes ? [`Terminaste. Falta pedir ${fixes === 1 ? '1 corrección' : `${fixes} correcciones`}`, 'Pega el pedido en Claude Code, en el repositorio. Los agentes lo corrigen y actualizan el PR.']
     : ['Terminaste. No pediste cambios', waiting(r) ? `Antes de unir el PR, míralo: tiene ${waiting(r)}.` : 'Ya puedes aprobar el PR y unirlo en GitHub.']
@@ -598,7 +644,7 @@ function checklist(guide, answers, step) {
   const group = (name, is) => {
     const list = guide.map((g, i) => ({ g, i, a: answers[i] })).filter(x => is(x.a))
     return list.length ? [el('h3', {}, `${name} (${list.length})`), el('ol', { class: 'todo' }, ...list.map(({ g, i, a }) => el('li', {}, el('button', { class: mark(a), 'data-key': `step-${i}`, onclick: () => step(i) },
-      el('span', { class: 'dot' }), el('span', {}, g.title, el('small', {}, a?.label ? `Tu respuesta: ${a.label}` : DO[g.kind])), el('small', { class: 'go' }, a?.label ? 'Cambiar' : 'Responder')))))] : []
+      el('span', { class: 'dot' }), el('span', {}, g.title, el('small', {}, a?.label ? `Tu respuesta: ${a.label}` : `${DO[g.kind]}: ${HOW[g.kind]}`)), el('small', { class: 'go' }, a?.label ? 'Cambiar' : 'Responder')))))] : []
   }
   return [...group('Por responder', a => !a?.label), ...group('Se corrige antes de unir', a => a?.label && a.fix), ...group('Sin cambios', a => a?.label && !a.fix)]
 }
@@ -694,11 +740,13 @@ function draw() {
       .filter(Boolean).flatMap(([text, to], n) => [n ? '/' : '', el('button', { onclick: () => go(to) }, text)])),
     el('h1', {}, r.title),
     el('div', { class: 'meta' }, el('span', {}, link(r.url, r.ticket)), el('span', {}, day(r.created || r.updated)),
-      r.branch && el('code', {}, r.branch), r.round ? el('span', {}, `Corregido ${r.round} ${r.round === 1 ? 'vez' : 'veces'}`) : null, r.pr && el('span', {}, link(r.pr, 'Ver PR'))),
+      r.branch && el('code', {}, r.branch), r.round ? el('span', {}, `Corregido ${r.round} ${r.round === 1 ? 'vez' : 'veces'}`) : null, r.pr && el('span', {}, link(r.pr, 'Ver PR')),
+      ...mates(r).map(x => el('span', { class: 'crumbs', style: 'margin: 0' }, 'También en ', el('button', { 'data-key': x.run, onclick: () => go({ run: x.run }) }, x.repo_name)))),
+    ...unmet(r).map(n => el('p', { class: 'notice', style: 'margin-top: 14px' }, ...asks(r, n), 'Ejecuta allí ', el('code', {}, `/konstruct:run ${r.ticket}`))),
     r.classification && ruling(r),
     el('h2', { class: 'way' }, 'Recorrido'),
-    el('div', { class: 'line' }, wayBack(r), ...Object.entries(STAGES).map(([k, [name, , does]]) => {
-      const s = r.stages[k]
+    el('div', { class: 'line' }, wayBack(r), ...lineOf(r).map(k => {
+      const s = r.stages[k], [name, , does] = STAGES[k]
       return el('button', { class: `stop ${k} ${s.status}`, 'data-file': STAGES[k][1], disabled: r.files.includes(STAGES[k][1]) ? null : '', title: s.note, onclick: () => go({ run: r.run, file: STAGES[k][1] }) },
         el('i'), el('b', {}, name), el('span', { class: 'does' }, does), el('span', {}, STATUS[s.status], s.started && ' · ', el('time', { 'data-since': s.status === 'running' ? s.started : null }, spent(s))))
     })),
@@ -711,8 +759,20 @@ function draw() {
 // The evidence the script keeps as JSON, for people: what failed first, and the detail one click away.
 const WHY = { survived: 'Ningún test nota este cambio.', inconclusive: 'No concluye: se agotó el tiempo o falta el comando.',
   'guard must': 'Debía pasar desde antes.', 'must fail': 'Debía fallar con el mensaje previsto.' }
-function report(file, data) {
+function evidence(r, data) {
+  const from = name => `/api/media?${new URLSearchParams({ run: r.run, name, at: data.at })}`  // another round must not show the old video
+  const seen = x => el('section', { class: 'seen' }, el('h2', {}, `${x.id}: ${x.criterion || 'sin descripción'}`), el('p', { class: 'chips' }, chip(x.ok ? 'Se cumple' : 'No se cumple', x.ok ? 'done' : 'changes'), `${x.seconds} s`),
+    x.why && el('pre', {}, x.why), el('video', { src: from(x.video), poster: x.screenshot && from(x.screenshot), controls: '', preload: 'metadata', 'aria-label': `Grabación de ${x.id}` }))
+  const total = data.results.length
+  return [el('h1', {}, data.down ? 'QA no pudo abrir la app' : total ? `${data.results.filter(x => x.ok).length} de ${total} ${CHECK.qa} en el navegador` : 'Nada se pudo probar en el navegador'),
+    el('p', {}, when(data.at), ...data.services.flatMap(x => [' · ', x.name, ' de ', el('code', {}, `${x.repo} @ ${x.at}`), x.already_running && ' (ya estaba en marcha)'].filter(Boolean))),
+    data.down && el('pre', {}, data.down), data.tree_changed && el('p', { class: 'notice' }, 'La app escribió archivos que git no ignora.'),
+    ...data.results.filter(x => !x.ok).map(seen), ...data.results.filter(x => x.ok).map(seen),
+    data.manual.length && el('h2', {}, `Falta que lo pruebe una persona (${data.manual.length})`), data.manual.length && el('ul', {}, ...data.manual.map(x => el('li', {}, el('b', {}, x.id), `: ${x.why}`)))].filter(Boolean)
+}
+function report(file, data, r) {
   const kind = file.match(/^check-(\w+)\.json$/)?.[1]
+  if (kind === 'qa') return evidence(r, data)
   // The line that a mutation broke tells one from another; the file is usually the same.
   const broken = x => { const was = x.old.split('\n'), now = x.new.split('\n'); return el('code', {}, (now.find((l, i) => l !== was[i]) ?? was[now.length] ?? '').trim() || 'línea borrada') }
   const change = x => x.old != null ? [el('pre', { class: 'del' }, x.old), el('pre', { class: 'add' }, x.new)] : []
@@ -728,9 +788,9 @@ function report(file, data) {
     c.manual && el('p', {}, c.manual), c.guard && el('p', {}, el('b', {}, 'Ya pasaba: '), c.guard), !c.guard && c.red_match && el('p', {}, el('b', {}, 'Debe fallar con: '), el('code', {}, c.red_match)), c.run && el('p', {}, el('code', {}, c.run))))
   if (file === 'mutations.json') return data.map(m => item('', m.ac, m.why || m.file, el('p', {}, el('code', {}, m.file)), ...change(m)))
 }
-function show(file, text) {
+function show(file, text, r) {
   if (!file.endsWith('.json')) return markdown(text.replace(/<!--[\s\S]*?-->/g, ''))
-  try { return report(file, JSON.parse(text)) || [el('pre', {}, text)] } catch { return [el('pre', {}, text)] }  // an agent may write something else
+  try { return report(file, JSON.parse(text), r) || [el('pre', {}, text)] } catch { return [el('pre', {}, text)] }  // an agent may write something else
 }
 
 // The artifact on screen is part of the address, so it survives a reload and Back closes it.
@@ -768,7 +828,7 @@ async function read(r, file) {
   if (text === null) return now.text === undefined && part('doc').replaceChildren('No se pudo leer el archivo.')
   now.text = text
   const top = part('doc').scrollTop
-  part('doc').replaceChildren(...show(file, text))
+  part('doc').replaceChildren(...show(file, text, r))
   const heads = [...part('doc').querySelectorAll('h2')]
   part('toc').replaceChildren(...(heads.length > 2 ? heads.map(h => el('button', { onclick: () => h.scrollIntoView() }, h.textContent)) : []))
   part('doc').scrollTop = top

@@ -20,17 +20,29 @@ Every permission in `allow` gets an explicit `true` or `false` from the user: wh
 2. **Database migrations** (`rules.migrations`), only when the repo has them: ask (recommended) · allowed · never.
 3. **Language per action.** One question for the usual case: "everything in <detected or user's language>, with code and commits in English" (recommended), everything in English, or choose one by one. One by one → chat, artifacts (brief, spec, reports), PR, commits, code comments, tracker comments. Store tags (`es`, `en`, `pt-BR`). Identifiers always follow the repo.
 
-## Round 3: when a person must review
+## Round 3: how it runs
+
+1. **Browser QA** (`qa.enabled`): say what kind of repo it is and with what evidence, and ask if its tickets need checking in a browser. An agent does it with Playwright, without opening anything on screen, and the videos stay on the board; what fails goes back to the builder. It adds minutes and one agent to each run with something to see. Yes when it has an interface (recommended), no otherwise; no interface at all → do not ask, it is `false`.
+2. **Services** (`qa.services`), when the answer is yes: show the table of what would start, from which repo and on which port, and ask if it is right. The API is another repo → confirm which.
+3. **Other repos** (`companions`), when there is evidence of one: show the relation, with its `path:line`, and what it does: which change here asks for a PR there, or which file of the other says what it offers.
+4. **Databases**, when the setup creates them: one per worktree, dropped when it is removed (recommended) · shared, one ticket at a time. Show the exact `setup` and `teardown`.
+5. **Trial**: now (recommended) · not now, and the first run finds out. Say what it does: a temporary worktree, the install, the services on these ports, and removing it all.
+
+## Round 4: when a person must review
 
 1. **Sensitive paths** (`human_review.paths`): show the list found, grouped by reason, and ask what to add or remove. A path removed here can be classified as safe to merge: say so.
 2. **Maximum size** (`human_review.max_lines`): 400 changed lines (recommended) · 200 · 800.
 3. **Repair rounds** (`limits.repair_rounds`): how many times agents may fix findings before stopping: 2 (recommended) · 1 · 3.
 
-## Round 4: where it goes on the board
+## Round 5: where it goes on the board
 
 **Client and project**: `python3 "<plugin>/scripts/konstruct.py" place --repo .` returns the current place and the ones already used. No place yet → ask for both in one question. Offer the known pairs that fit, and one inferred from the parent folders and the remote's organization (`~/work/Acme/store` → client Acme, project Store); say that several repos can share a project. Then `place --repo . --client '<client>' --project '<project>'`. It is saved in `~/.konstruct/`, on this machine only: never write a client's name in the repo.
 
-## Round 5: only if undecided
+## Round 6: what goes in the repo
+
+**Shared or only here** (`repo.local_only`): does the team want `.konstruct/` in the repository? Ask it always, with no default when the repo belongs to a client. Also for `.kickoff/` when it exists. Committed: everyone works with the same contract. Only on this machine: git ignores it through `.git/info/exclude`, so nothing shows in the repo. The answer is the list of folders to keep out, `[]` when they go in. A folder that is already in git is settled: do not ask, and never remove it from there yourself.
+
+## Round 7: only if undecided
 
 - Tracker, project or states, when there are several candidates.
 - Ignored files to copy into each worktree (`worktree.copy`): show names, explain that they may hold secrets, that they stay on this machine and that git keeps ignoring them. Nothing is copied without a yes.

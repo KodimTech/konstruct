@@ -4,7 +4,8 @@ Lleva un ticket hasta un pull request revisado y clasificado, con una línea fij
 
 ```
 Intake → Spec Writer → Builder → Cobertura → Security Review ┐→ Approver → PR
-                                           └→ Code Review ───┘
+                                           ├→ Code Review ───┤
+                                           └→ QA (opcional) ─┘
 ```
 
 | Etapa | Qué hace | Qué se comprueba por script |
@@ -15,6 +16,7 @@ Intake → Spec Writer → Builder → Cobertura → Security Review ┐→ Appr
 | Cobertura | El Spec Writer rompe el código a propósito | Cada mutación hace fallar su test y el código queda restaurado |
 | Security Review | Audita el cambio y lo que conecta con él | El código revisado es el construido |
 | Code Review | `ponytail-review` más las convenciones del repo | Igual |
+| QA | Solo si el repo lo pide: usa la app con Playwright, sin abrir nada en pantalla, y graba un video por criterio | Cada criterio que se ve en pantalla se comprobó o dice por qué no; lo que falla vuelve al Builder |
 | Approver | Commit, PR, y la etiqueta "Seguro para merge" o "Revisión humana", que solo aparece en el board | El commit es exactamente lo revisado; hay riesgos que obligan a revisión humana |
 
 Todos los subagentes usan el alias `opus` con esfuerzo `high`, así que siguen a la última versión de Opus. konstruct **nunca hace merge**.
@@ -42,6 +44,8 @@ Ponytail se instala como dependencia. Para probar sin instalar: `claude --plugin
 - **Un ticket por run**, cada uno en su worktree. Para varios, abre una sesión por ticket: el board los muestra todos.
 - **Los comentarios del PR, en vivo:** cada tarea con PR en GitHub tiene "Cambios y comentarios" en el board, con el diff, cada hilo bajo su línea y si es de Copilot, de otro bot o de una persona. Lee con tu sesión de `gh` cada 15 s mientras lo miras; no responde ni resuelve nada.
 - **Para atender los comentarios de un PR ya entregado**, repite `/konstruct:run` con el mismo ticket. Un juez que no escribió el código examina cada comentario, sin saber quién lo hizo, y dice con evidencia si procede, si procede con otro arreglo o si no procede. **Tú decides** antes de que cambie una línea, y los veredictos quedan en el board junto a cada hilo.
+- **La evidencia de QA** se ve en el board: en la etapa QA de cada tarea están los videos por criterio, primero los que fallan, con la rama de cada servicio que se usó.
+- **Un ticket en varios repos** (API y front) es un run por repo. El board los junta en una tarjeta y dice qué falta: si un cambio de la API obliga a tocar el front, la tarea espera su PR y te da el comando. Al revés, intake compara lo que pide el ticket con lo que la API ya ofrece, y solo te manda allí si falta algo.
 - **Se detiene solo** si falta una regla de negocio, hay una dependencia sin cumplir o las correcciones no convergen.
 - **El board** reúne todos los repos por cliente, proyecto y repositorio, con lo que está en curso y el historial completo. En cada tarea ves sus artefactos por etapa, con su resultado, y la actividad por corrección: si pide revisión humana, te guía paso a paso (decidir, probar o leer) con el código delante y te da el texto para pedir las correcciones; cuando una etapa devuelve el trabajo, el recorrido muestra quién, adónde y por qué. Esa organización se guarda en `~/.konstruct/projects.json`, nunca en el repo.
 - **Siempre encendido** (macOS): `/konstruct:board always` lo instala como servicio de inicio de sesión. Usa una copia en `~/.konstruct/board/`, que se actualiza sola con el plugin.
@@ -60,7 +64,10 @@ Ponytail se instala como dependencia. Para probar sin instalar: `claude --plugin
 | `commands.gate` | Comandos que deben pasar antes de revisar |
 | `human_review` | Rutas sensibles y tamaño máximo que obligan a revisión humana |
 | `limits` | Rondas de corrección y tiempo máximo por comando |
-| `worktree` | Carpeta, preparación y archivos ignorados que se copian |
+| `worktree` | Carpeta, preparación (`setup`), limpieza (`teardown`, por ejemplo borrar su base de datos) y archivos ignorados que se copian |
+| `qa` | Si los tickets se revisan en el navegador, y qué servicios levantan la app: uno, API y front, o el front con la API de otro repo |
+| `companions` | Los otros repos del producto: qué cambio de aquí obliga a un PR allí (`when`), o qué archivo dice lo que ofrecen (`provides`) |
+| `repo.local_only` | Carpetas que no van al repo, `.konstruct` o `.kickoff`: git las ignora solo en tu máquina |
 
 Permisos de `allow`. `init` los pregunta todos y un run no empieza si falta alguna respuesta:
 
@@ -74,10 +81,15 @@ Permisos de `allow`. `init` los pregunta todos y un run no empieza si falta algu
 | `tracker_comment` | Comentar en el ticket el enlace del PR |
 | `issue_create` | Crear tickets para problemas encontrados fuera del cambio |
 
+`init` también prueba, con tu permiso, que un worktree nuevo funciona: lo crea, corre la preparación y un test, levanta los servicios, comprueba que respondan y lo deshace todo. Lo que aprendió queda en `.konstruct/running.md`.
+
 Si el repo ya tiene `.shipit/`, `init` importa sus respuestas sin modificarlo. Cada run usa una copia de la configuración: no puede relajar sus propias reglas.
 
 ## Límites conocidos
 
+- QA necesita `uv` y el Chromium de Playwright, que `init` instala con tu permiso. Prueba con los datos que tenga tu base local: lo que no se pueda crear desde la app queda para una persona.
+- Una app con puertos fijos en el código solo puede pasar por QA de una en una; las demás esperan su turno.
+- El board guarda los videos de la última vuelta de cada run. Pueden mostrar datos de tu base local; no salen de tu máquina.
 - Los worktrees de un repo comparten la base de datos de pruebas, salvo que `worktree.setup` cree una por worktree. Si la comparten, no corras dos tickets a la vez.
 - Las mutaciones las elige el agente: prueban que los tests detectan errores realistas, no todos los posibles.
 - Cada ticket pasa por todas las etapas con Opus, también los triviales. Uno de prueba, con 9 líneas de código y una corrección, tardó 8 minutos y costó 4,31 USD.

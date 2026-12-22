@@ -1,5 +1,7 @@
 <What changes for whoever uses it, in one or two sentences. Closes/Refs ticket.>
 
+<Another repo must change too: which, from which branch and why. Delete if none.>
+
 ## What to look at
 
 - `<path:line>`: <what to verify and why. Delete the section if nothing stands out.>
@@ -13,6 +15,8 @@
 | Criterion | Test | Fails when the code breaks |
 | --- | --- | --- |
 | AC1: <short> | `<test>` | <mutation noticed> |
+
+<Checked in a browser: which criteria. No videos or local paths.>
 
 <Manual criteria: steps and expected result.>
 
