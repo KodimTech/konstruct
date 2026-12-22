@@ -21,7 +21,7 @@ Todos los subagentes usan el alias `opus` con esfuerzo `high`, así que siguen a
 
 ## Instalar
 
-Requiere Claude Code, git, Python 3.10+ y macOS o Linux. `gh` para crear PR y [graphify](https://pypi.org/project/graphifyy/) para el grafo (opcional; `init` lo ofrece).
+Requiere Claude Code, git, Python 3.10+ y macOS o Linux. `gh` para crear PR. [graphify](https://github.com/Graphify-Labs/graphify) es obligatorio: `init` lo instala con tu permiso, y cada run actualiza el grafo al empezar.
 
 ```
 claude plugin marketplace add DietrichGebert/ponytail

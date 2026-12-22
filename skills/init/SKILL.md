@@ -21,14 +21,14 @@ The user asked for: $ARGUMENTS
 
 1. **State.** Not a git repository → stop. Work in the main checkout, never in a linked worktree. `.konstruct/config.json` exists → this is an update: keep every recorded answer, detect again, show what drifted and ask only about that or about what the user asked to change. Never overwrite a document that a person edited: propose the change.
 2. **Existing docs.** Read `AGENTS.md`, `CLAUDE.md`, the files they link and the headings of `docs/`. What they already state gets linked, not copied. `.shipit/` exists → import it as `references/detection.md` says.
-3. **Graph**, then **detection**, following `references/detection.md`. Use the graph to find layers and exemplars, and confirm each one in source.
+3. **Graph** (required: without graphify, init stops), then **detection**, following `references/detection.md`. Use the graph to find layers and exemplars, and confirm each one in source.
 4. **Interview**, following `references/interview.md`. Where it says `<plugin>`, use `${CLAUDE_PLUGIN_ROOT}`.
 5. **Write.** The config from `assets/config.json` with all its keys; the documents short, one fact or rule per line with its `path:line`. A convention needs at least two files that follow it. Files disagree → write down both and which one is newer, or ask.
-6. **Check.** `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/konstruct.py" config --repo .` must return `ok`. Every path you cited exists. `unknown[]` matches what you could not determine.
-7. **Report**, in `language.chat`: what was detected and imported, commands with their exit code, every permission with its yes or no, when human review is forced and, prominently, everything in `unknown[]`. Recommend committing `.konstruct/` so the team shares it; do not commit it yourself. Next: `/konstruct:run <ticket>`.
+6. **Check.** `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/konstruct.py" config --repo .` must return `ok` and the path of the graph. Every path you cited exists. `unknown[]` matches what you could not determine.
+7. **Report**, in `language.chat`: what was detected and imported, graphify's version and the size of the graph, commands with their exit code, every permission with its yes or no, when human review is forced and, prominently, everything in `unknown[]`. Recommend committing `.konstruct/` so the team shares it; do not commit it yourself. Next: `/konstruct:run <ticket>`.
 
 ## Limits
 
 - Never write a secret, and never print the content of an ignored file.
-- Install only graphify, and only after a yes. No product code, commits, pushes or tracker writes.
+- Install or upgrade only graphify, and only after a yes. No product code, commits, pushes or tracker writes.
 - `ponytail` is a required plugin. `ponytail:ponytail-review` missing from the session → say `claude plugin install ponytail@ponytail`.

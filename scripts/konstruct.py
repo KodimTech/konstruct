@@ -186,6 +186,28 @@ def copy_ignored(repo, wt, patterns):
     return copied
 
 
+def ensure_graph(repo, config, refresh=False):
+    """The code graph every agent queries. Built when missing, so a fresh clone works too."""
+    graph = repo / "graphify-out" / "graph.json"
+    if not shutil.which("graphify"):
+        raise Refused("graphify is not installed: run /konstruct:init, or `uv tool install graphifyy`")
+    shared = git(repo, "ls-files", "graphify-out")  # a team that commits its graph refreshes it itself
+    if not shared and subprocess.run(["git", "-C", str(repo), "check-ignore", "-q", str(graph)]).returncode:
+        exclude = Path(git(repo, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude"))
+        exclude.parent.mkdir(exist_ok=True)
+        with open(exclude, "a") as f:
+            f.write("\n/graphify-out/\n")
+    if not graph.is_file() or (refresh and not shared):
+        try:
+            r = subprocess.run(["graphify", "update", "."], cwd=repo, capture_output=True, text=True,
+                               timeout=config["limits"]["command_timeout"])
+        except subprocess.TimeoutExpired:
+            raise Refused("`graphify update .` ran out of time (limits.command_timeout)")
+        if r.returncode or not graph.is_file():
+            raise Refused(f"`graphify update .` built no graph: {(r.stderr or r.stdout).strip()[-600:]}")
+    return str(graph)
+
+
 def abandon(run, s):
     """An unfinished run that loses its worktree is history, not work in progress."""
     if s["status"] != "done":
@@ -202,12 +224,13 @@ def cmd_start(a):
         if not a.restart:
             if s["status"] != "done" and not Path(s["worktree"]).is_dir():
                 raise Refused(f"worktree {s['worktree']} is gone; use --restart to begin again")
-            return {"mode": "resume", "run": str(run), "state": s}
+            return {"mode": "resume", "run": str(run), "graph": ensure_graph(repo, config), "state": s}
         if Path(s["worktree"]).exists():
             raise Refused("the previous worktree still exists; `clean` it before --restart")
         abandon(run, s)
         run.rename(run.with_name(f"{run.name}.{int(time.time())}"))
 
+    graph = ensure_graph(repo, config, refresh=True)
     branch, remote = config["repo"]["default_branch"], config["repo"].get("remote")
     if remote:
         git(repo, "fetch", remote, branch)
@@ -238,7 +261,7 @@ def cmd_start(a):
     }
     event(s, "intake", "created", f"from {branch} {base_sha[:9]}")
     write_json(run / "state.json", s)
-    return {"mode": "new", "run": str(run), "copied": copied, "setup": config["worktree"].get("setup"), "state": s}
+    return {"mode": "new", "run": str(run), "graph": graph, "copied": copied, "setup": config["worktree"].get("setup"), "state": s}
 
 
 def cmd_branch(a):
@@ -613,8 +636,8 @@ def cmd_place(a):
 
 
 def cmd_config(a):
-    load_config(main_checkout(a.repo))
-    return {"ok": True}
+    repo = main_checkout(a.repo)
+    return {"ok": True, "graph": ensure_graph(repo, load_config(repo))}
 
 
 def text(value):

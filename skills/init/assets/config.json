@@ -23,6 +23,5 @@
   },
   "limits": { "repair_rounds": 2, "command_timeout": 1800 },
   "worktree": { "root": null, "setup": null, "copy": [] },
-  "graph": null,
   "unknown": []
 }

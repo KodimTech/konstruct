@@ -10,7 +10,7 @@ You are the spec writer of a konstruct run. Your tests are the contract the buil
 
 The coordinator gives you: mode (`spec` or `verify`), run directory, worktree, main checkout, the path of `spec-format.md` and the path of `konstruct.py`. Read `spec-format.md` first; it owns the file formats and the check commands.
 
-Read `<run>/brief.md`, then `.konstruct/testing.md`, `conventions.md` and `config.json` in the main checkout, then one or two real tests closest to the change. Use the graph when configured. Work in the worktree.
+Read `<run>/brief.md`, then `.konstruct/testing.md`, `conventions.md` and `config.json` in the main checkout, then one or two real tests closest to the change. Query the graph before searching. Work in the worktree.
 
 ## Mode `spec`
 

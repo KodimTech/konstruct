@@ -23,6 +23,11 @@ class Base(unittest.TestCase):
         self.tmp = Path(tmp.name).resolve()
         self.env = {**os.environ, "KONSTRUCT_HOME": str(self.tmp / "home"), "GIT_CONFIG_GLOBAL": "/dev/null",
                     **{f"GIT_{w}_{k}": "t@example.com" for w in ("AUTHOR", "COMMITTER") for k in ("NAME", "EMAIL")}}
+        (self.tmp / "tools").mkdir()
+        self.graphify = self.tmp / "tools/graphify"  # counts its calls in the graph
+        self.graphify.write_text("#!/bin/sh\nmkdir -p graphify-out && echo built >> graphify-out/graph.json\n")
+        self.graphify.chmod(0o755)
+        self.env["PATH"] = f"{self.tmp}/tools:{os.environ['PATH']}"
         self.repo = self.tmp / "shop"
         self.repo.mkdir()
         self.git("init", "-q", "-b", "main")
@@ -136,6 +141,25 @@ class Flow(Base):
     def test_start_copies_only_ignored_files_and_resumes(self):
         self.assertEqual(self.start()["copied"], [".env"])
         self.assertEqual(self.start()["mode"], "resume")
+
+    def test_graph_is_required_and_fresh(self):
+        graph = self.repo / "graphify-out/graph.json"
+        self.assertEqual(self.k("config")["graph"], str(graph))
+        self.k("config")
+        self.assertEqual(graph.read_text(), "built\n")  # present: checking does not rebuild
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.start()
+        self.assertEqual(graph.read_text(), "built\nbuilt\n")
+        self.assertEqual((self.repo / ".git/info/exclude").read_text().count("graphify-out"), 1)
+        self.git("add", "-f", "graphify-out")  # committed by the team: never dirtied by a run
+        self.k("start", "--ticket", "SHOP-2")
+        self.assertEqual(graph.read_text(), "built\nbuilt\n")
+        self.git("rm", "-rqf", "graphify-out")
+        self.graphify.write_text("#!/bin/sh\necho broken >&2; exit 1\n")
+        self.k("start", "--ticket", "SHOP-3", refused="built no graph: broken")
+        self.graphify.unlink()
+        self.env["PATH"] = "/usr/bin:/bin"
+        self.k("config", refused="graphify is not installed")
 
     def test_history_keeps_abandoned_and_restarted_runs(self):
         self.intake()
