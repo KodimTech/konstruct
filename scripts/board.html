@@ -480,7 +480,7 @@ function papers(r) {
     const kind = f.match(/^check-(\w+)\.json$/)?.[1], check = kind && r.events.findLast(e => e.kind === `check:${kind}`)
     return el('button', { class: main && 'main', 'data-file': f, 'data-key': f, 'aria-haspopup': 'dialog', title: f, onclick: () => go({ run: r.run, file: f }) }, el('span', {}, FILES[f] || f), check && outcome(kind, check.text))
   }
-  const known = ['guide.json', ...Object.keys(STAGES).flatMap(k => [STAGES[k][1], ...(EXTRA[k] || [])])], rest = r.files.filter(f => !known.includes(f))
+  const known = ['guide.json', 'guide-code.json', ...Object.keys(STAGES).flatMap(k => [STAGES[k][1], ...(EXTRA[k] || [])])], rest = r.files.filter(f => !known.includes(f))
   const groups = Object.entries(STAGES).map(([k, [name, doc]]) => {
     const has = [doc, ...(EXTRA[k] || [])].filter(f => r.files.includes(f)), s = r.stages[k].status
     return has.length ? el('div', { class: s }, el('h3', {}, el('span', { class: 'dot' }), el('span', {}, name, r.round && s === 'pending' ? el('small', {}, 'de la vuelta anterior') : null)),
@@ -608,8 +608,8 @@ function code(r, where) {
   const [, path, from, to] = where.match(/^(.+?):(\d+)(?:-(\d+))?$/) || []
   const box = el('details', { class: 'file piece' }, el('summary', {}, el('span', {}, path || where), from && el('span', {}, to ? `Líneas ${from}–${to}` : `Línea ${from}`)))
   box.open = true
-  if (path) fetch(`/api/code?run=${encodeURIComponent(r.run)}&path=${encodeURIComponent(path)}`).then(async x => {
-    const patch = x.ok && piece(await x.text(), +from, +(to || from))
+  if (path) fetch(`/api/file?run=${encodeURIComponent(r.run)}&name=guide-code.json`).then(async x => {
+    const files = x.ok ? await x.json() : {}, patch = files[path] && piece(files[path], +from, +(to || from))
     box.append(...(patch ? diff({ patch }, [], {}) : [el('p', {}, 'No se pudo leer este archivo.')]))
   }).catch(() => box.append(el('p', {}, 'Sin conexión con el board.')))
   return box

@@ -541,6 +541,16 @@ def risk(run, s):
     return reasons
 
 
+def code_of(s, tree_now, path):
+    """The whole file with the change marked, as a patch."""
+    # Bytes: a file may not be UTF-8, and git() would strip the last lines.
+    read = lambda *args: subprocess.run(["git", "--literal-pathspecs", "-C", s["worktree"], *args], capture_output=True, check=True).stdout.decode(errors="replace")
+    patch = read("diff", "--no-ext-diff", "--no-color", "--no-renames", "-U9999999", s["base_sha"], tree_now, "--", path)
+    if (start := patch.find("\n@@ ")) >= 0:
+        return patch[start + 1:]
+    return "@@ -1 +1 @@\n" + "".join(f" {line}\n" for line in read("show", f"{tree_now}:{path}").split("\n"))
+
+
 def need_guide(run, s):
     """guide.json: what the person has to decide, try or read, each step with its place in the code."""
     steps, bad = read_json(run / "guide.json"), []
@@ -562,6 +572,9 @@ def need_guide(run, s):
         raise Refused("guide.json: " + "; ".join(bad))
     s["guide"] = [{"kind": x["kind"], "title": x["title"]} for x in steps]
     s["guide_tree"] = tree(s["worktree"])  # the code its lines point to: people may have pushed after the review
+    # Kept with the run: as a login service, the board may not read the repo (macOS guards Desktop and Documents).
+    files = {w.rsplit(":", 1)[0] for x in steps for w in x.get("where") or []}
+    write_json(run / "guide-code.json", {f: code_of(s, s["guide_tree"], f) for f in sorted(files)})
 
 
 def finish(a, run, s, stage):

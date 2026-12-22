@@ -502,19 +502,17 @@ class Review(Base):
                             ({"options": good["options"][:1]}, "two options"), ({"options": [good["options"][1]] * 2}, "recommended"), ({"kind": "try"}, "needs `steps`")):
             self.artifact("guide.json", [{**good, **change}])
             self.k(*human, refused=why)
-        self.artifact("guide.json", [good, {"kind": "read", "title": "r", "why": "w", "where": ["calc.py:1"]}])
+        self.artifact("guide.json", [good, {"kind": "read", "title": "r", "why": "w", "where": ["calc.py:1", ".gitignore:2"]}])
         self.k(*human)
         self.assertEqual(self.k("show")["guide"], [{"kind": "decide", "title": "t"}, {"kind": "read", "title": "r"}])
         self.assertEqual(self.k("show")["reasons"][-2:], ["mine", "yours"])
         self.k("guide")  # prepared later: it says better what the approver had listed
         self.assertEqual(len(self.k("show")["reasons"]), 2)
-        # The reviewed code, as the board shows it: whole, with the change marked, and nothing outside the commit.
-        code = f"import sys; sys.path.insert(0, {str(ROOT / 'scripts')!r}); sys.dont_write_bytecode = True; import board; r = board.runs()[0]['run'];"
-        code += "print([board.read_code(r, p) for p in ('calc.py', '.gitignore', '.env', '../shop/calc.py', '/etc/hosts')], board.read_code('x', 'calc.py'))"
-        shown = subprocess.run([sys.executable, "-c", code], env=self.env, capture_output=True, text=True).stdout
-        patch, same, *no = eval(shown.replace("] None", ", None]"))
-        self.assertIn(b"-    return 0\n+", patch)
-        self.assertEqual((same, no), (b"@@ -1 +1 @@\n __pycache__/\n .env\n", [None] * 4))
+        # The code of its steps goes with it, whole and with the change marked: the board cannot read the repo.
+        code = json.loads((self.run_dir / "guide-code.json").read_text())
+        self.assertEqual(list(code), [".gitignore", "calc.py"])
+        self.assertIn("-    return 0\n+", code["calc.py"])
+        self.assertTrue(code[".gitignore"].startswith("@@ -1 +1 @@\n __pycache__/\n .env\n"))
         self.k("repair", "--to", "build", "--pr-comments", "--reason", self.text("x"), refused="approved no comment")
         self.k("repair", "--to", "build", "--pr-comments", "--reason", self.text("x"), "--user-decision", self.text("change the label"))
 

@@ -72,21 +72,6 @@ def read_file(run, name):
     return (folder / name).read_bytes() if folder and name in files_of(folder) else None
 
 
-def read_code(run, path):
-    """A file as it was reviewed, whole, with the change marked: a patch, or None. Only what the run's commit holds."""
-    s = next((s for s in runs() if s["run"] == run and s.get("tree")), None)
-    if not s:
-        return None
-    tree = s.get("guide_tree") or s["tree"]
-    git = lambda *args: subprocess.run(["git", "--literal-pathspecs", "-C", s["repo"], *args], capture_output=True)
-    code = git("show", f"{tree}:{path}")
-    if code.returncode or b"\0" in code.stdout:
-        return None
-    patch = git("diff", "--no-ext-diff", "--no-color", "--no-renames", "-U9999999", s["base_sha"], tree, "--", path).stdout
-    start = patch.find(b"\n@@ ")
-    return patch[start + 1:] if start >= 0 else b"@@ -1 +1 @@\n" + b"".join(b" " + line for line in code.stdout.splitlines(True))
-
-
 class Handler(BaseHTTPRequestHandler):
     def reply(self, code, body, kind="application/json"):
         self.send_response(code)
@@ -118,10 +103,6 @@ class Handler(BaseHTTPRequestHandler):
             prs = {s["run"]: s["pr"] for s in runs() if s.get("pr")}
             data = github.pending(list(prs.values())) if prs else {}
             return self.reply(200, json.dumps({run: data[u] for run, u in prs.items() if u in data}).encode())
-        if url.path == "/api/code":
-            q = parse_qs(url.query)
-            code = read_code(q.get("run", [""])[0], q.get("path", [""])[0])
-            return self.reply(200, code, "text/plain; charset=utf-8") if code is not None else self.reply(404, b"")
         if url.path == "/api/file":
             q = parse_qs(url.query)
             body = read_file(q.get("run", [""])[0], q.get("name", [""])[0])
