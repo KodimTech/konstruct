@@ -25,8 +25,17 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 a { color: var(--run); }
 
 .app { display: grid; grid-template-columns: 300px minmax(0, 1fr); min-height: 100vh; }
-aside { border-right: 1px solid var(--rule); padding: 22px 0; }
-.brand { margin: 0 20px 18px; font: 700 21px/1 var(--narrow); }
+aside { border-right: 1px solid var(--rule); padding: 14px 0 22px; }
+.brand { display: flex; align-items: center; justify-content: space-between; min-height: 34px; margin: 0 12px 12px 20px; font: 700 21px/1 var(--narrow); }
+.toggle { padding: 8px; border-radius: 6px; color: var(--soft); line-height: 0; }
+.toggle:hover { background: var(--panel); color: var(--ink); }
+.closed nav { display: none; }
+@media (min-width: 761px) {
+  .app.closed { grid-template-columns: 58px minmax(0, 1fr); }
+  .closed .brand { margin: 0 12px; }
+  .closed .brand span { display: none; }
+  .closed .offline { position: fixed; bottom: 16px; left: 74px; z-index: 2; margin: 0; padding: 10px 14px; background: var(--panel); border-radius: 6px; }
+}
 .brand i { display: inline-block; width: 11px; height: 11px; margin-right: 8px; border: 3px solid var(--go); border-radius: 50%; }
 .node { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 5px 20px; overflow-wrap: anywhere; }
 .node:hover, .run:hover { background: color-mix(in srgb, var(--panel) 60%, transparent); }
@@ -111,13 +120,25 @@ ol b { font-weight: 600; color: var(--c, inherit); }
 <body>
 <div class="app">
   <aside>
-    <div class="brand"><i></i>konstruct</div>
+    <div class="brand"><span><i></i>konstruct</span>
+      <button class="toggle" id="toggle" aria-controls="nav"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="1.8" y="2.8" width="14.4" height="12.4" rx="2.2"/><path d="M6.8 3v12"/></svg></button></div>
     <div class="offline" id="offline" role="status" hidden>Sin conexión con el board. Ejecuta /konstruct:board para volver a iniciarlo.</div>
     <nav id="nav" aria-label="Clientes, proyectos y repositorios"></nav>
   </aside>
   <main id="main"></main>
 </div>
 <script>
+const toggle = document.getElementById('toggle')
+const setSidebar = closed => {
+  document.querySelector('.app').classList.toggle('closed', closed)
+  toggle.setAttribute('aria-expanded', !closed)
+  toggle.ariaLabel = toggle.title = closed ? 'Mostrar la barra lateral' : 'Ocultar la barra lateral'
+}
+setSidebar(localStorage.sidebar === 'closed')
+toggle.onclick = () => {
+  localStorage.sidebar = localStorage.sidebar === 'closed' ? 'open' : 'closed'
+  setSidebar(localStorage.sidebar === 'closed')
+}
 const STAGES = { intake: ['Intake', 'brief.md'], spec: ['Spec Writer', 'spec.md'], build: ['Builder', 'build.md'],
   verify: ['Cobertura', 'verify.md'], security: ['Security Review', 'security.md'], review: ['Code Review', 'review.md'], approve: ['Approver', 'pr.md'] }
 const STATUS = { pending: 'Pendiente', running: 'En curso', done: 'Listo', changes: 'Pide cambios', blocked: 'Bloqueado' }
