@@ -715,12 +715,15 @@ def browse(out, url, ids, timeout):
     for old in [*out.glob("*.webm"), *out.glob("*.png"), *out.glob("*.md")]:
         if old.stem.split("-")[0] in ids:
             old.unlink()
-    named, results, again = "|".join(map(re.escape, ids)), {}, []
+    def titled(some):  # by the criterion the title starts with, not one it mentions later
+        return rf"^[^:]*\b(?:{'|'.join(map(re.escape, some))}):"
+
+    results, again = {}, []
     for alone in (False, True):
-        tests = [rf"({named}):[\s\S]*@together", "--grep-invert", "@alone"]
+        tests = [titled(ids) + r"[\s\S]*@together", "--grep-invert", "@alone"]
         if alone:  # all but the ones that Playwright itself sees as @together, and what failed next to others: they may have changed its data
             again = [i for i, r in results.items() if not r["ok"]] if len(results) > 1 else []
-            tests = ["|".join([rf"({named}):(?:[\s\S]*@alone|(?![\s\S]*@together))", *(f"{re.escape(i)}:" for i in again)]), "--workers", "1"]
+            tests = ["|".join([titled(ids) + r"(?:[\s\S]*@alone|(?![\s\S]*@together))", *([titled(again)] if again else [])]), "--workers", "1"]
             for i in again:
                 (out / f"{i}.md").unlink(missing_ok=True)
         report = out / "report.json"
@@ -735,6 +738,8 @@ def browse(out, url, ids, timeout):
             raise Refused(f"the browser checks did not finish (exit {code})\n" + ("\n".join(e.get("message", "") for e in found["errors"]) or text)[-3000:])
         seen = {i for i in results if i not in again}
         for x in tests_in(found["suites"]):
+            if x["title"].split(":")[0] not in ids:
+                raise Refused(f"checks.js: the title `{x['title']}` must start with its criterion, as in `AC1: …`")
             result = result_of(x, out)
             if result["id"] in seen:
                 raise Refused(f"checks.js: {result['id']} has more than one test")

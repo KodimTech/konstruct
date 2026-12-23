@@ -619,11 +619,12 @@ class Qa(Base):
         spec = json.loads((self.run_dir / "spec.json").read_text())
         spec["criteria"] += [{**spec["criteria"][0], "id": i} for i in ("AC11", "AC2")]
         self.artifact("spec.json", spec)
-        self.checks(self.CHECK + "test('AC11: b', { tag: '@together' }, fails)\ntest('AC2: c', { tag: '@alone' }, passes)\n")
+        check = self.CHECK.replace("shows", "shows before AC11: b")  # to mention a criterion is not to be its test
+        self.checks(check + "test('AC11: b', { tag: '@together' }, fails)\ntest('AC2: c', { tag: '@alone' }, passes)\n")
         self.k("check", "qa", "--only", "AC11", refused="without --only")
         self.assertEqual(self.k("check", "qa")["passed"], 2)
         self.assertEqual((self.tmp / "browsed").read_text().split("\n"), ["AC1", "AC11", "AC11 alone", "AC2 alone", ""])
-        self.checks(self.CHECK + "test('AC11: b', { tag: '@together' }, passes)\ntest('AC2: c', { tag: '@alone' }, passes)\n")
+        self.checks(check + "test('AC11: b', { tag: '@together' }, passes)\ntest('AC2: c', { tag: '@alone' }, passes)\n")
         self.k("check", "qa", "--only", "AC9", refused="no test for AC9")
         out = self.k("check", "qa", "--only", "AC11")
         self.assertEqual((out["ok"], out["passed"], out["total"]), (True, 3, 3))
