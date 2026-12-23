@@ -507,7 +507,7 @@ const asksPush = r => !!r.ask && r.status === 'running' && r.permit !== r.tree &
 const owesRetro = r => Object.values(r.comments || {}).some(c => c.round >= r.reopened) && !r.lessons?.some(x => x.round === r.round)
 // The comments, as the last stop of the line: [tone, what happens with them]. Null while there is nothing to comment on.
 function talks(r) {
-  const all = Object.values(r.comments || {}), pull = pulls[r.run], fresh = pull?.state === 'OPEN' ? (pull.ids || []).filter(id => !r.comments?.[id]).length : 0
+  const all = Object.values(r.comments || {}), pull = pulls[r.run], fresh = pull?.state === 'OPEN' ? Object.entries(pull.last || {}).filter(([id, said]) => !r.comments?.[id] || (said && !r.comments[id].seen.includes(said))).length : 0
   if (r.ask && r.status === 'blocked') return ['blocked', 'Detenido']
   if (r.ask && r.status === 'running') return asksPush(r) ? ['changes', 'Espera tu permiso'] : r.permit === r.tree ? ['running', 'Respondiendo'] : ['running', 'Corrigiendo']
   if (all.some(c => !c.verdict)) return ['running', 'Juzgando']

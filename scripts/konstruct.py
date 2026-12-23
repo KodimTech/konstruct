@@ -50,7 +50,7 @@ VERDICTS = {  # what the judge says of a PR comment: the fields it must bring
 }
 FIXES = ("applies", "other_fix")  # verdicts that change the code without asking first: the user sees them before the push
 LESSON_FILES = ("conventions.md", "testing.md")  # what every agent reads before it writes or reviews
-MARK = "<!-- konstruct -->"  # ends every reply the approver posts, so it is not taken for a new comment
+MARK = github.MARK
 LOCAL_ONLY = (".konstruct", ".kickoff")  # folders a team may not want in its repository
 READY_SECONDS = 300  # a cold boot: the first bundle of a big front takes minutes
 RUNNER = Path(__file__).with_name("qa_runner.py")
@@ -242,8 +242,10 @@ def new_worktree(repo, config, name, branch=None):
     """A worktree at the latest base, or at the latest of another remote branch: (its path, the commit)."""
     branch, remote = f"refs/heads/{branch}" if branch else config["repo"]["default_branch"], config["repo"].get("remote")
     if remote:
-        git(repo, "fetch", remote, branch)
-        base_sha = git(repo, "rev-parse", "FETCH_HEAD")
+        ref = f"refs/konstruct/{os.getpid()}"  # not FETCH_HEAD: another session or an editor may fetch before it is read
+        git(repo, "fetch", remote, f"+{branch}:{ref}")
+        base_sha = git(repo, "rev-parse", ref)
+        git(repo, "update-ref", "-d", ref)
     else:
         base_sha = git(repo, "rev-parse", branch)
     root = Path(config["worktree"].get("root") or "../worktrees/{repo}".format(repo=repo.name))
@@ -1052,6 +1054,8 @@ def cmd_stage(a):
                 raise Refused("the user has not seen this code: show them the verdicts, the diff and the lessons, then `decide`")
             if st["status"] == "done" or (st["status"] == "changes" and not a.user_decision):
                 raise Refused(f"{a.stage} already finished; use repair, or --user-decision to review it again as is")
+            if a.stage == "approve" and tree(s["worktree"]) != s["tree"]:  # `finish` would notice after the push
+                raise Refused("files changed after the reviews: this is not the code they approved")
             if a.user_decision:
                 event(s, a.stage, "decision", a.user_decision)
             s["stages"][a.stage] = {"status": "running", "started": now(), "epoch": time.time()}
@@ -1325,7 +1329,7 @@ def cmd_decide(a):
         for i, c in current.items():
             c.update(approved=i in a.fix, decision=a.user_decision, resolve=False)
         for i in a.resolve:
-            comments[i]["resolve"] = True
+            comments[i].update(resolve=True, resolved=False)  # closed before and still approved: somebody opened it again
         if a.reply_language:
             s["reply_language"] = a.reply_language
         event(s, "approve", "decision", a.user_decision)
