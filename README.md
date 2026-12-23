@@ -19,7 +19,7 @@ Intake → Spec Writer → Builder → Cobertura → Security Review ┐→ Appr
 | QA | Solo si el repo lo pide: usa la app con Playwright, sin abrir nada en pantalla, y graba un video por criterio | Cada criterio que se ve en pantalla se comprobó o dice por qué no; lo que falla vuelve al Builder |
 | Approver | Commit, PR, y la etiqueta "Seguro para merge" o "Revisión humana", que solo aparece en el board | El commit es exactamente lo revisado; hay riesgos que obligan a revisión humana |
 
-Todos los subagentes usan el alias `opus` con esfuerzo `high`, así que siguen a la última versión de Opus. Los agentes **nunca hacen merge**.
+Todos los subagentes usan el alias `opus`, así que siguen a la última versión de Opus, con esfuerzo `high` (`retro`, `medium`). Los agentes **nunca hacen merge**.
 
 ## Instalar
 

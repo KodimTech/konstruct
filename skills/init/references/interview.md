@@ -1,6 +1,6 @@
 # Interview
 
-Ask after detecting, so every question shows what was found and recommends an answer. Use AskUserQuestion, up to four questions at a time, in the user's language. One line per option on what changes in practice. Never ask what the repo or a previous answer already settles. Merging is never offered: konstruct does not merge.
+Ask after detecting, so every question shows what was found and recommends an answer. Use AskUserQuestion, up to four questions at a time, in the user's language. One line per option on what changes in practice. Never ask what the repo or a previous answer already settles. Never offer merging: agents do not merge, and the button of the board is turned on with `/konstruct:board`, only when the user asks for it.
 
 ## Round 1: what is allowed
 
