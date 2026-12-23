@@ -96,15 +96,21 @@ Every agent finds code through [graphify](https://github.com/Graphify-Labs/graph
 | `language.plan` | `language.chat`, `language.artifacts` |
 | `language.task` | `language.tracker` |
 | `language.pr`, `language.code` | same; `commit` starts as `en` |
-| `commands.*` | same keys, verified again |
+| `commands`: `test_all`, `test_one`, `lint`, `typecheck`, `security`, `build` | same keys, verified again |
+| `commands.coverage_gate` | same key, as a candidate for `gate`, with the base branch written in place of `{base}`: konstruct does not fill it |
+| `commands.setup` | candidate for `worktree.setup` when that one is `null` |
+| `commands.lint_fix` | not imported |
 | `tracker.adapter`, `workspace`, `create.project` | `tracker.adapter`, `workspace`, `project` |
 | `handoff.allow`: `push`, `pr_ready`, `thread_replies`, `tracker_status`, `tracker_comment`, `issue_create` | same names in `allow`, as preselection only: the user still answers each one |
 | `handoff.allow`: `pr_body` | `pr`, same condition |
+| `handoff.allow`: `thread_replies` | also `thread_resolve`, same condition: in Shipit it covers both |
 | `worktree.setup`, `worktree.link` | `worktree.setup`, `worktree.copy`; a script it calls inside `.shipit/` must be moved, or written again, before the user deletes that folder |
+| `worktree.root` | same; `null` when it is the default, which is the same in both |
+| `worktree.database` | preselects the answer about databases. Shipit changes `config/database.yml` by itself; here `worktree.setup` must do it |
 | `qa.services`: `start`, `cwd` | `qa.services`: `run`, `repo` |
 | `qa.serve`, `qa.url` | one service, with its name instead of `{port}` |
 | `qa.md` | `running.md`, checked against the code |
 | `stack.md`, `conventions.md`, `rules/**` | source for the three documents; check that each exemplar still exists |
-| `product/**`, `design-system.md` | not imported |
+| Anything else, such as `product/**`, `docs/**`, `design-system.md`, `glossary.md` or `tech-design.md` | not imported: it is still only in `.shipit/` |
 
-Go through `rules/**`, `conventions.md` and the verified commands of `stack.md` one rule at a time. Each one ends up in the new documents or in the report under "Not carried over", with its reason: false today, or already stated in a document you link. Shorter wording is fine; a rule that vanishes without a word is not. The user may delete `.shipit/` trusting that everything was moved.
+Go through `rules/**`, `conventions.md` and the verified commands of `stack.md` one rule at a time. Each one ends up in the new documents or in the report under "Not carried over", with its reason: false today, or already stated in a document you link. Shorter wording is fine; a rule that vanishes without a word is not. The user may delete `.shipit/` trusting the report, so it also lists every file that was not imported and is only there.

@@ -2,7 +2,7 @@
 name: retro
 description: Asks why the line let through the comments that a delivered pull request got and that were right, and proposes the few rules or checks that would stop the next one. Read-only. Dispatched by the run coordinator only.
 model: opus
-effort: high
+effort: medium
 disallowedTools: Agent, Edit, NotebookEdit
 ---
 
