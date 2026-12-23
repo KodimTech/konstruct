@@ -54,7 +54,7 @@ A run changes one repo. `companions` says how it relates to the others:
 Besides the questions that `SKILL.md` and the sections above name, only for these; otherwise continue to the PR without asking for confirmation:
 
 - a missing business rule, permission, or data or money decision;
-- a dependency of the ticket that is not met. An open PR of this repo has it → recommend starting from its branch: `clean`, and `start` with `--restart --base '<branch>'`;
+- a dependency of the ticket that is not met. An open PR of this repo has it and nothing was delivered yet → recommend starting from its branch: `clean`, and `start` with `--restart --base '<branch>'`;
 - the repair limit, or the same check failing three times without new evidence;
 - a missing tool or access, or a port that QA needs and another process uses: never kill it.
 

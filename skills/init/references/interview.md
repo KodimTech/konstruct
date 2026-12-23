@@ -7,7 +7,7 @@ Ask after detecting, so every question shows what was found and recommends an an
 Every permission in `allow` gets an explicit `true` or `false` from the user: what they do not choose is `false`. An imported `.shipit/` only preselects the recommendation, because Shipit writes its defaults without asking. On an update, ask only for the ones still `null` or missing.
 
 1. **Delivery** (one choice; sets `push`, `pr`, `pr_ready`): PR ready for review (recommended) · draft PR · only push the branch · nothing leaves the machine, only a local commit. No git remote → do not ask, all three are `false`, and say so.
-2. **Comments on the PR** (one choice; sets `thread_replies` and `thread_resolve`), when there will be one: what happens in its threads when you run a delivered ticket again, always after you say yes to the push. Answer them and close the ones that are settled (recommended) · only answer · only close · neither, and the answers are left in `pr.md` for you to post.
+2. **Comments on the PR** (one choice; sets `thread_replies` and `thread_resolve`), when there will be one: what happens in its threads when `/konstruct:fix` attends them, always after you say yes to the push. Answer them and close the ones that are settled (recommended) · only answer · only close · neither, and the answers are left in `pr.md` for you to post.
 3. **In the tracker** (multiple choice), when there is one; otherwise all `false`:
    - `tracker_status`: move the ticket to in progress and to review.
    - `tracker_comment`: comment the PR link.

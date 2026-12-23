@@ -441,7 +441,7 @@ def others_pr(repo, config, a):
         return f"{e.kind}: {e.detail}"
     if found:
         raise Refused(f"{a.ticket} already has an open pull request that this run did not deliver: " + "; ".join(f"{p['url']} ({p['title']})" for p in found)
-                      + ". Ask the user: --pr <url> attends its comments, --another-pr does the ticket again from the base in a new one")
+                      + ". Ask the user: `/konstruct:fix <url>` attends its comments, --another-pr does the ticket again from the base in a new one")
 
 
 def for_fix(s):
@@ -462,8 +462,8 @@ def cmd_start(a):
         a.ticket = known[0]["ticket"] if known else a.ticket or f"PR-{a.pr.rsplit('/', 1)[1]}"
     elif not a.ticket:
         raise Refused("--ticket or --pr is required")
-    elif github.canonical(a.ticket) or github.canonical(a.url):
-        raise Refused("that is a pull request, not a ticket: use --pr")
+    elif url := github.canonical(a.ticket) or github.canonical(a.url):
+        raise Refused(f"that is a pull request, not a ticket: `/konstruct:fix {url}` attends it, and to start it there use --pr")
     if a.pr and a.base is not None:
         raise Refused("--base is for a ticket: a pull request already has its own")
     run = home() / "runs" / repo_id / slug(a.ticket)
@@ -479,10 +479,15 @@ def cmd_start(a):
         if a.pr and (s["pr"] or "").lower() != a.pr.lower():
             raise Refused(f"{a.ticket} already has a run here, with {s['pr'] or 'no pull request yet'}: adopt this one without --ticket")
         if not a.restart:
+            if not (a.fix or a.pr) and for_fix(s):
+                why = "was already delivered" if s["status"] == "done" else "has a pull request that is being corrected"
+                raise Refused(f"{a.ticket} {why}: `/konstruct:fix {a.ticket}` attends it")
             if a.base not in (None, s["base"]):
                 raise Refused(f"{a.ticket} already has a run here that starts from `{s['base']}`, not from `{a.base}`: go on with it without --base, or `clean` it and use --restart with --base")
             if s["status"] != "done" and not Path(s["worktree"]).is_dir():
-                raise Refused(f"worktree {s['worktree']} is gone; use --restart to begin again")
+                # --fix never restarts a ticket, so a correction begins again from its pull request.
+                again = f"--pr '{s['pr']}' --restart" if for_fix(s) and s["pr"] else "--restart"
+                raise Refused(f"worktree {s['worktree']} is gone; use {again} to begin again")
             setup = None
             if s["stages"]["intake"]["status"] == "pending" and Path(s["worktree"]).is_dir():
                 # Nothing began: the setup failed or never ran. The contract may have been fixed since.

@@ -19,6 +19,7 @@ The reference files are in `${CLAUDE_PLUGIN_ROOT}/skills/run/references/`.
 
 1. `K config --repo .` It also brings graphify to its latest version; `graphify.not_upgraded` not null → tell the user in one line and continue. No contract → `/konstruct:init` first. `ponytail:ponytail-review` must be among the available skills, and the tracker reachable; there is a pull request → `gh auth status`. Something missing → stop, with the exact fix.
 2. A ticket → `K start --repo . --ticket '<ID>' --fix`. A pull request URL → step 1 of `Somebody else's PR`. It returns `run` (the run directory), `graph`, `setup`, `companions` (the other repos of the product: where their code for this ticket is, their contract and their run) and the state. `refused` → say it and stop: never start the ticket from here.
+   - `refused` because its worktree is gone and it names `--pr` with `--restart` → the correction cannot be resumed: tell the user and, if they agree, go on as `Somebody else's PR`, adding `--restart` to its step 1.
    - `setup` not null → run it inside the worktree, also with `mode: resume`: it had not finished. It fails → stop with its output; once `.konstruct/config.json` is fixed, the same command picks it up.
    - A stage left `running` may belong to another live session: ask the user before taking it over, then `stage <x> blocked --note @<file>` and start it again.
 3. `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/board.py" start` and give the user the URL it prints.
@@ -72,7 +73,7 @@ A run left at this point says so on resume: `ask` true, the reviews `done` and `
 
 ## The user's own review
 
-Words after the ticket that are not just the path of a file, `--base <branch>` or the language of the replies, on a run that is `done`: the user finished the review the board guides (`guide.json`) and says what to fix. They already decided, so there is no judge. Bring the worktree up to date as above, record what changes the ticket in `brief.md`, and `repair --pr-comments --to build|spec --reason @<file> --user-decision @<file>`, with their exact words in the second; `spec` when behaviour or tests change. Give those words to every agent, then the whole line. Something they ask is unclear → ask before `repair`.
+Words after the ticket that are not just the path of a file or the language of the replies, on a run that is `done`: the user finished the review the board guides (`guide.json`) and says what to fix. They already decided, so there is no judge. Bring the worktree up to date as above, record what changes the ticket in `brief.md`, and `repair --pr-comments --to build|spec --reason @<file> --user-decision @<file>`, with their exact words in the second; `spec` when behaviour or tests change. Give those words to every agent, then the whole line. Something they ask is unclear → ask before `repair`.
 
 A delivered `human` run without `guide.json`, not `adopted` → offer to prepare it: `konstruct:approver` in mode `guide`.
 
