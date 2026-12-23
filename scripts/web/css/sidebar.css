@@ -1,0 +1,143 @@
+/* The clients, projects and repos, on the left. */
+
+.app {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  min-height: 100vh;
+}
+aside {
+  border-right: 1px solid var(--rule);
+  padding: 14px 0 22px;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 34px;
+  margin: 0 12px 12px 20px;
+  font: 700 21px/1 var(--narrow);
+}
+.toggle {
+  padding: 8px;
+  border-radius: 6px;
+  color: var(--soft);
+  line-height: 0;
+}
+.toggle:hover {
+  background: var(--panel);
+  color: var(--ink);
+}
+.closed nav {
+  display: none;
+}
+@media (min-width: 761px) {
+  .app.closed {
+    grid-template-columns: 58px minmax(0, 1fr);
+  }
+  .closed .brand {
+    margin: 0 12px;
+  }
+  .closed .brand span {
+    display: none;
+  }
+  .closed .offline {
+    position: fixed;
+    bottom: 16px;
+    left: 74px;
+    z-index: 2;
+    margin: 0;
+    padding: 10px 14px;
+    background: var(--panel);
+    border-radius: 6px;
+  }
+}
+.brand i {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  margin-right: 8px;
+  border: 3px solid var(--go);
+  border-radius: 50%;
+}
+.node {
+  position: relative;
+}
+.node > button:last-child {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 20px 5px calc(30px + var(--in, 0px));
+  overflow-wrap: anywhere;
+}
+.node:hover {
+  background: color-mix(in srgb, var(--panel) 60%, transparent);
+}
+.node.here {
+  background: var(--panel);
+}
+.node small {
+  margin-left: auto;
+  color: var(--soft);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.node .dot {
+  flex: none;
+  align-self: center;
+  margin: 0;
+  width: 8px;
+  height: 8px;
+}
+.fold {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(4px + var(--in, 0px));
+  width: 26px;
+  display: grid;
+  place-items: center;
+  color: var(--soft);
+}
+.fold:hover {
+  color: var(--ink);
+}
+.fold[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.node.all > button:last-child {
+  padding-left: 20px;
+}
+.node.client {
+  margin-top: 16px;
+  font: 600 18px/1.4 var(--narrow);
+}
+.node.project {
+  --in: 14px;
+  font-weight: 600;
+}
+.node.repo {
+  --in: 28px;
+  color: var(--soft);
+}
+.node.repo.here {
+  color: var(--ink);
+}
+.offline {
+  color: var(--stop);
+  margin: 12px 20px;
+  font-size: 14px;
+}
+
+@media (max-width: 760px) {
+  .app {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  aside {
+    border: 0;
+    border-bottom: 1px solid var(--rule);
+    padding-bottom: 8px;
+    max-height: 36vh;
+    overflow-y: auto;
+  }
+}

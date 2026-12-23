@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>konstruct</title>
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/sidebar.css">
+  <link rel="stylesheet" href="/css/run-list.css">
+  <link rel="stylesheet" href="/css/run-page.css">
+  <link rel="stylesheet" href="/css/report.css">
+  <link rel="stylesheet" href="/css/text.css">
+  <link rel="stylesheet" href="/css/reader.css">
+  <link rel="stylesheet" href="/css/guide.css">
+  <link rel="stylesheet" href="/css/pull.css">
+  <link rel="stylesheet" href="/css/evidence.css">
+  <script type="module" src="/js/main.js"></script>
+</head>
+<body>
+  <div class="app">
+    <aside>
+      <div class="brand">
+        <span><i></i>konstruct</span>
+        <button class="toggle" id="toggle" aria-controls="nav">
+          <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <rect x="1.8" y="2.8" width="14.4" height="12.4" rx="2.2"/>
+            <path d="M6.8 3v12"/>
+          </svg>
+        </button>
+      </div>
+      <div class="offline" id="offline" role="status" hidden>Sin conexión con el board. Ejecuta /konstruct:board para volver a iniciarlo.</div>
+      <nav id="nav" aria-label="Clientes, proyectos y repositorios"></nav>
+    </aside>
+    <main id="main"></main>
+  </div>
+
+  <dialog id="reader" aria-labelledby="reader-title">
+    <div class="sheet">
+      <header>
+        <button id="reader-back" hidden>← Resultados</button>
+        <b id="reader-title"></b>
+        <small id="reader-file"></small>
+        <button id="reader-close" aria-label="Cerrar" title="Cerrar (Esc)">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <path d="m3 3 10 10M13 3 3 13"/>
+          </svg>
+        </button>
+      </header>
+      <div class="pages">
+        <nav class="toc" id="reader-toc" aria-label="Secciones"></nav>
+        <div class="doc" id="reader-doc" tabindex="0"></div>
+      </div>
+    </div>
+  </dialog>
+</body>
+</html>

@@ -19,7 +19,7 @@ Intake → Spec Writer → Builder → Cobertura → Security Review ┐→ Appr
 | QA | Solo si el repo lo pide: usa la app con Playwright, sin abrir nada en pantalla, y graba un video por criterio | Cada criterio que se ve en pantalla se comprobó o dice por qué no; lo que falla vuelve al Builder |
 | Approver | Commit, PR, y la etiqueta "Seguro para merge" o "Revisión humana", que solo aparece en el board | El commit es exactamente lo revisado; hay riesgos que obligan a revisión humana |
 
-Todos los subagentes usan el alias `opus` con esfuerzo `high`, así que siguen a la última versión de Opus. konstruct **nunca hace merge**.
+Todos los subagentes usan el alias `opus` con esfuerzo `high`, así que siguen a la última versión de Opus. Los agentes **nunca hacen merge**.
 
 ## Instalar
 
@@ -43,7 +43,7 @@ Ponytail se instala como dependencia. Para probar sin instalar: `claude --plugin
 ```
 
 - **Un ticket por run**, cada uno en su worktree. Para varios, abre una sesión por ticket: el board los muestra todos.
-- **Los comentarios del PR, en vivo:** cada tarea con PR en GitHub tiene "Cambios y comentarios" en el board, con el diff, cada hilo bajo su línea y si es de Copilot, de otro bot o de una persona. Lee con tu sesión de `gh` cada 15 s mientras lo miras; no responde ni resuelve nada.
+- **Los comentarios del PR, en vivo:** cada tarea con PR en GitHub tiene "Cambios en el código" en el board, con el diff, cada hilo bajo su línea y si es de Copilot, de otro bot o de una persona. Lee con tu sesión de `gh` cada 15 s mientras lo miras; no responde ni resuelve nada.
 - **Para atender los comentarios de un PR ya entregado**, repite `/konstruct:run` con el mismo ticket. Un juez que no escribió el código examina cada comentario, sin saber quién lo hizo, y dice con evidencia si procede, si procede con otro arreglo o si no procede. Lo que procede se corrige y pasa otra vez por toda la línea. **Te pregunta una sola vez, antes del push**, con los veredictos, el cambio, las respuestas y el retro. Lo que cambia el alcance del ticket no se programa sin tu decisión.
 - **Los hilos quedan resueltos:** con ese mismo permiso, konstruct responde y resuelve en GitHub los hilos corregidos, los que ya estaban bien y los de bots. El de una persona cuyo comentario no procede queda abierto para que pueda contestar, salvo que pidas cerrarlo. Si alguien escribió después de juzgarlo, no se cierra.
 - **El idioma de las respuestas** es `language.replies`, o el del PR si no lo defines. Para una sola vez, dilo en el comando: `/konstruct:run KATHY-142 responde en inglés`.
@@ -51,14 +51,16 @@ Ponytail se instala como dependencia. Para probar sin instalar: `claude --plugin
 - **Sin PR duplicados:** si pides un ticket que ya tiene un PR abierto que konstruct no entregó aquí, se detiene antes de crear nada y te pregunta si quieres atender ese PR o hacer otro. Lo reconoce por la rama, el título o un "Closes" en la descripción.
 - **También en un archivo:** `/konstruct:run KATHY-142 comentarios.md`, con formato libre. Pasan por el mismo juez que los del PR; como no tienen hilo en GitHub, sus respuestas quedan en `pr.md`, que también se abre desde el board.
 - **El retro** dice qué etapa debió ver cada comentario que procedía y por qué no lo vio, y propone como máximo tres reglas o checks por ronda. Las reglas que apruebes se escriben en `conventions.md` o `testing.md` de `.konstruct/`, que los agentes leen en cada run. No van en el PR: si git sigue esa carpeta, el commit es tuyo.
-- **La tarjeta "Comentarios"** de cada tarea los reúne en el board, leídos con `gh`: en qué van, cuáles proceden y por qué, en qué corrección se arreglaron y qué se aprendió.
-- **La evidencia de QA** se ve en el board: en la etapa QA de cada tarea están los videos por criterio, primero los que fallan, con la rama de cada servicio que se usó.
+- **"Comentarios del PR"**, en cada tarea del board, los reúne leídos con `gh`: en qué van, cuáles proceden y por qué, en qué corrección se arreglaron y qué se aprendió. Los que ya tienen veredicto salen resumidos y se despliegan con un clic; sin conexión con GitHub se ven igual los veredictos.
+- **La evidencia de QA** se ve en el board: en "Resultados por etapa" de cada tarea, junto a QA, están los videos por criterio, primero los que fallan, con la rama de cada servicio que se usó.
 - **Un ticket en varios repos** (API y front) es un run por repo. El board los junta en una tarjeta y dice qué falta: si un cambio de la API obliga a tocar el front, la tarea espera su PR y te da el comando. Al revés, intake compara lo que pide el ticket con lo que la API ya ofrece, y solo te manda allí si falta algo.
 - **Se detiene solo** si falta una regla de negocio, hay una dependencia sin cumplir o las correcciones no convergen.
-- **El board** reúne todos los repos por cliente, proyecto y repositorio, con lo que está en curso y el historial completo. En cada tarea ves sus artefactos por etapa, con su resultado, y la actividad por corrección: si pide revisión humana, te guía paso a paso (decidir, probar o leer) con el código delante y te da el texto para pedir las correcciones; cuando una etapa devuelve el trabajo, el recorrido muestra quién, adónde y por qué. Esa organización se guarda en `~/.konstruct/projects.json`, nunca en el repo.
+- **El board** reúne todos los repos por cliente, proyecto y repositorio, con lo que está en curso y el historial completo. En cada tarea, el recorrido va en el orden real (en una ronda de comentarios: juzgarlos, corregir, revisar, dar tu permiso, subir y unir), dice qué se hace en cada paso y quién, y abre el actual: qué pasa, qué se necesita de ti, con el comando para copiar, y si hace falta mandar comentarios a revisar. Al pedirte permiso enumera lo que apruebas y lo que QA no pudo probar. Debajo, qué se logró y una fila por tema, que abre su ventana: los comentarios del PR, los cambios en el código, los resultados por etapa (en una frase de su agente y con sus artefactos como prueba) y el informe: cómo va, cuántas veces volvió atrás el trabajo y por quién, y cada corrección contada en frases (por qué, qué se hizo, cómo se comprobó y cómo acabó), agrupadas por entrega. Si pide revisión humana, te guía paso a paso (decidir, probar o leer) con el código delante y te da el texto para pedir las correcciones; cuando una etapa devuelve el trabajo, el paso actual dice quién, adónde y por qué. Esa organización se guarda en `~/.konstruct/projects.json`, nunca en el repo.
 - **Siempre encendido** (macOS): `/konstruct:board always` lo instala como servicio de inicio de sesión. Usa una copia en `~/.konstruct/board/`, que se actualiza sola con el plugin.
-- **Aprobar desde el board:** si terminas tu revisión sin pedir cambios y el PR está en borrador, el botón "Aprobar" lo pasa a listo para revisión con tu sesión de `gh`. No deja una aprobación en GitHub ni hace merge, y es lo único que el board escribe.
-- **Escucha** solo en tu máquina, en `http://localhost:4517` (`KONSTRUCT_PORT` lo cambia).
+- **Aprobar desde el board:** si terminas tu revisión sin pedir cambios y el PR está en borrador, el botón "Aprobar" lo pasa a listo para revisión con tu sesión de `gh`. No deja una aprobación en GitHub.
+- **Unir desde el board:** apagado hasta que lo actives en cada repo (`/konstruct:board`, "activa el merge en este repo"). El botón "Unir el PR" sale cuando la tarea es segura para merge o terminaste tu revisión sin pedir cambios, no quedan comentarios sin atender y GitHub lo permite; si no, dice qué falta. Pregunta antes, usa el método que GitHub te propone en ese repo, une solo el código que se revisó y no se salta las reglas de la rama aunque seas admin. Entre repos de un mismo ticket exige el orden.
+- **El mismo estado desde cualquier navegador:** todo sale de `~/.konstruct/runs/`, también tus respuestas a la revisión humana (`answers.json` de cada run). Puedes empezarla en un dispositivo y seguirla en otro.
+- **Escucha** solo en tu máquina, en `http://localhost:4517` (`KONSTRUCT_PORT` lo cambia). Para abrirlo desde otro equipo, usa un túnel que envíe `Host: localhost` y pida iniciar sesión: el board no tiene login, y quien entre puede leer los runs, responder revisiones, aprobar y, donde lo actives, unir PRs con tu cuenta.
 - El estado y los artefactos viven en `~/.konstruct/runs/`, fuera del repo. Fuera del modo sin confirmaciones, agrega esa carpeta y la de worktrees a `permissions.additionalDirectories`.
 
 ## Configuración
@@ -108,3 +110,5 @@ Si el repo ya tiene `.shipit/`, `init` importa sus respuestas sin modificarlo. C
 ## Desarrollo
 
 `tests/run.sh` corre los tests en paralelo y `claude plugin validate .` revisa el plugin.
+
+El board es `scripts/board.py` (el servidor) y `scripts/web/` (la página, sin dependencias ni compilación): `js/model/` decide qué se muestra, `js/views/` lo dibuja, `js/lib/` son utilidades y `css/` tiene una hoja por pantalla.

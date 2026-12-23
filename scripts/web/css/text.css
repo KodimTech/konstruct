@@ -1,0 +1,46 @@
+/* What an agent wrote: the first lines, and the rest one click away. */
+.why {
+  margin: 2px 0 8px;
+}
+.why > summary {
+  cursor: pointer;
+  list-style: none;
+}
+.why > summary::-webkit-details-marker {
+  display: none;
+}
+.why:not([open]) > summary > span {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.why > summary::after {
+  content: 'Leer completo';
+  color: var(--run);
+  font-size: 13px;
+  text-decoration: underline;
+}
+.why[open] > summary::after {
+  content: 'Mostrar menos';
+  display: block;
+}
+.prose {
+  max-width: 74ch;
+}
+.prose :is(p, ul, ol) {
+  margin: 8px 0 0;
+  padding: 0;
+  white-space: pre-line;
+}
+.prose :is(ul, ol) {
+  padding-left: 20px;
+  list-style: disc;
+  white-space: normal;
+}
+.prose ol {
+  list-style: decimal;
+}
+.prose li {
+  margin: 0 0 7px;
+}
