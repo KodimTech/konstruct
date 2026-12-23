@@ -37,21 +37,28 @@ for (const [name, value] of Object.entries(fakes)) Object.defineProperty(globalT
 TEST = "import unittest\nfrom calc import fee\nclass T(unittest.TestCase):\n    def test_fee(self):\n        self.assertEqual(fee(100), {expected})\n"
 RUN = f"{sys.executable} -m unittest test_fee"
 
-# `uv run qa_runner.py …` without a browser: a criterion fails when its check says `fails`.
 FAKE_UV = """#!{python}
+import sys
+open("{tmp}/upgrades", "a").write(" ".join(sys.argv[1:]) + "\\n")
+"""
+# `playwright test` without a browser: a test ends as its body says, and its error is the page it saw.
+FAKE_PLAYWRIGHT = """#!{python}
 import json, os, re, sys, urllib.request
 from pathlib import Path
-if sys.argv[1] != "run":
-    open("{tmp}/upgrades", "a").write(" ".join(sys.argv[1:]) + "\\n")
-    sys.exit()
-checks, out, url, ids = Path(sys.argv[3]).read_text(), Path(sys.argv[4]), sys.argv[5], sys.argv[6:]
-page = urllib.request.urlopen(url).read().decode()
-results = []
-for i in ids:
-    bad = "fails" in checks.split("def " + i)[1].split("def ")[0]
-    (out / (i + ".webm")).write_bytes(b"0123456789")
-    results.append(dict(id=i, criterion="x", ok=not bad, why="expected" if bad else None, url=url, seconds=1, video=i + ".webm", screenshot=None, page=page))
-(out / "results.json").write_text(json.dumps(results))
+out, url, args = Path(os.environ["QA_OUT"]), os.environ["QA_URL"], sys.argv
+page, specs = urllib.request.urlopen(url).read().decode(), []
+for title, body in re.findall(r"test\\('(.+?)'(.*)", (out / "checks.js").read_text()):
+    if not re.search(args[args.index("--grep") + 1], title + body) or "--grep-invert" in args and "@alone" in body:
+        continue
+    open("{tmp}/browsed", "a").write(title.split(":")[0] + (" alone" if "--workers" in args else "") + "\\n")
+    status = "failed" if "fails" in body or "crowded" in body and "--workers" not in args else "skipped" if "skips" in body else "passed"
+    video = out / "raw" / title.split(":")[0] / "video.webm"
+    video.parent.mkdir(parents=True, exist_ok=True)
+    video.write_bytes(b"0123456789")
+    specs.append(dict(title=title, tests=[dict(results=[dict(
+        status=status, duration=1000, annotations=[] if "stranger" in body else [dict(type="url", description=url)],
+        attachments=[dict(name="video", path=str(video))], **(dict(error=dict(message="\\x1b[31m" + page)) if status == "failed" else {{}}))])]))
+(out / "report.json").write_text(json.dumps(dict(suites=[dict(specs=[], suites=[dict(specs=specs)])], errors=[])))
 """
 
 
@@ -67,7 +74,11 @@ class Base(unittest.TestCase):
         self.graphify.write_text('#!/bin/sh\n[ "$1" = --version ] && echo graphify 9.9 && exit\n'
                                  'mkdir -p "$GRAPHIFY_OUT" && ls *.py > "$GRAPHIFY_OUT/graph.json"\n')
         (self.tmp / "tools/uv").write_text(FAKE_UV.format(python=sys.executable, tmp=self.tmp))
-        for tool in (self.graphify, self.tmp / "tools/uv"):
+        version = re.search(r'^PLAYWRIGHT = "(.+)"', CLI.read_text(), re.M)[1]
+        self.playwright = self.tmp / f"home/playwright-{version}/node_modules/.bin/playwright"
+        self.playwright.parent.mkdir(parents=True)
+        self.playwright.write_text(FAKE_PLAYWRIGHT.format(python=sys.executable, tmp=self.tmp))
+        for tool in (self.graphify, self.tmp / "tools/uv", self.playwright):
             tool.chmod(0o755)
         self.env["PATH"] = f"{self.tmp}/tools:{os.environ['PATH']}"
         self.repo = self.tmp / "shop"
@@ -528,8 +539,8 @@ class Trial(Base):
 
 
 class Qa(Base):
-    """The browser stage, with a fake browser; the real one is `qa_runner.py`."""
-    CHECK = "from qa import expect, show\ndef AC1(page):\n    pass\n"
+    """The browser stage, with a fake browser; the real one is `qa.config.js` and `qa.js`."""
+    CHECK = "test('AC1: the fee shows', { tag: '@together' }, passes)\n"
 
     def setUp(self):
         super().setUp()
@@ -550,7 +561,7 @@ class Qa(Base):
 
     def checks(self, text):
         (self.run_dir / "qa").mkdir(exist_ok=True)
-        (self.run_dir / "qa/checks.py").write_text(text)
+        (self.run_dir / "qa/checks.js").write_text(text)
 
     def deliver(self):
         for name in ("security", "review"):
@@ -563,13 +574,14 @@ class Qa(Base):
 
     def test_a_failure_goes_back_to_the_builder(self):
         self.to_qa()
-        self.k("check", "qa", refused="checks.py")
-        self.checks("def AC2(page): pass")
+        self.k("check", "qa", refused="checks.js")
+        self.checks("test('AC2: other', passes)")
         self.k("check", "qa", refused="AC1")
-        self.checks(self.CHECK.replace("pass", "fails"))
+        self.checks(self.CHECK.replace("passes", "fails"))
         out = self.k("check", "qa")
-        self.assertEqual((out["ok"], out["failed"][0]["why"], out["services"][0]["repo"]), (False, "expected", "shop"))
-        self.assertIn("return x * 10", out["failed"][0]["page"])  # the code of the worktree, not of the checkout
+        self.assertEqual((out["ok"], out["failed"][0]["criterion"], out["services"][0]["repo"]), (False, "the fee shows", "shop"))
+        self.assertTrue(out["failed"][0]["why"].startswith("def fee"))  # without the terminal's colors
+        self.assertIn("return x * 10", out["failed"][0]["why"])  # the code of the worktree, not of the checkout
         self.artifact("qa.md")
         self.k("stage", "qa", "done", "--verdict", "approved", refused="did not pass")
         self.k("stage", "qa", "done", "--verdict", "changes")
@@ -587,9 +599,53 @@ class Qa(Base):
         self.assertEqual(self.k("risk")["reasons"], [])
         self.assertTrue((self.run_dir / "qa/AC1.webm").exists())
 
+    def test_a_test_that_does_not_run_proves_nothing(self):
+        self.to_qa()
+        for body, why in (("skips", "ended as skipped"), ("stranger", "import test and expect from 'qa'")):
+            self.checks(self.CHECK.replace("passes", body))
+            self.assertIn(why, self.k("check", "qa")["failed"][0]["why"])
+        self.checks("// " + self.CHECK.replace("passes", "x").replace("test('AC1: ", "test(\"AC1: "))
+        self.assertIn("did not run", self.k("check", "qa")["failed"][0]["why"])
+        self.checks(self.CHECK * 2)
+        self.k("check", "qa", refused="more than one test")
+        self.playwright.unlink()
+        self.k("check", "qa", refused="npm install")
+
+    def test_runs_again_only_what_failed(self):
+        self.to_qa()
+        spec = json.loads((self.run_dir / "spec.json").read_text())
+        spec["criteria"] += [{**spec["criteria"][0], "id": i} for i in ("AC11", "AC2")]
+        self.artifact("spec.json", spec)
+        self.checks(self.CHECK + "test('AC11: b', { tag: '@together' }, fails)\ntest('AC2: c', { tag: '@alone' }, passes)\n")
+        self.k("check", "qa", "--only", "AC11", refused="without --only")
+        self.assertEqual(self.k("check", "qa")["passed"], 2)
+        self.assertEqual((self.tmp / "browsed").read_text().split("\n"), ["AC1", "AC11", "AC11 alone", "AC2 alone", ""])
+        self.checks(self.CHECK + "test('AC11: b', { tag: '@together' }, passes)\ntest('AC2: c', { tag: '@alone' }, passes)\n")
+        self.k("check", "qa", "--only", "AC9", refused="no test for AC9")
+        out = self.k("check", "qa", "--only", "AC11")
+        self.assertEqual((out["ok"], out["passed"], out["total"]), (True, 3, 3))
+        self.assertEqual((self.tmp / "browsed").read_text().split("\n")[4:], ["AC11", ""])
+        self.assertTrue(all((self.run_dir / f"qa/{i}.webm").exists() for i in ("AC1", "AC11", "AC2")))
+        (self.wt / "calc.py").write_text("def fee(x):\n    return x * 11\n")
+        self.k("check", "qa", "--only", "AC11", refused="without --only")  # the others were proven with other code
+
+    def test_a_forgotten_or_wrong_tag_never_fails_a_criterion(self):
+        self.to_qa()
+        spec = json.loads((self.run_dir / "spec.json").read_text())
+        spec["criteria"].append({**spec["criteria"][0], "id": "AC2"})
+        self.artifact("spec.json", spec)
+        self.checks("test('AC1: a', passes)\n" + "test('AC2: b', { tag: '@alone' }, passes)\n")
+        self.k("check", "qa", refused="tag AC1 with")
+        self.checks(self.CHECK + "test('AC2: b', { tag: '@together' }, crowded)\n")
+        out = self.k("check", "qa")
+        self.assertEqual((out["ok"], out["only_alone"]), (True, ["AC2"]))
+        self.checks(self.CHECK + "test('AC2: b', { tag: '@together' }, crowded)\n")
+        self.assertFalse(self.k("check", "qa", "--only", "AC2")["ok"])  # it was already by itself: no second chance
+
     def test_manual_or_a_broken_app_needs_a_person(self):
         self.to_qa()
-        self.checks("MANUAL = {'AC1': 'needs a real phone'}")
+        (self.run_dir / "qa").mkdir()
+        (self.run_dir / "qa/manual.json").write_text('{"AC1": "needs a real phone"}')
         self.assertEqual(self.k("check", "qa")["services"], [])  # nothing to open
         self.artifact("qa.md")
         self.k("stage", "qa", "done", "--verdict", "approved")
@@ -1320,12 +1376,12 @@ class Board(Base):
         self.assertEqual(get("/api/file?run=../..&name=brief.md")[0], 404)
         (self.run_dir / "qa").mkdir()
         (self.run_dir / "qa/AC1.webm").write_bytes(b"0123456789")
-        (self.run_dir / "qa/checks.py").write_text("secret")
+        (self.run_dir / "qa/checks.js").write_text("secret")
         video = f"/api/media?run={run['id']}&name=AC1.webm"
         self.assertEqual(get(video), (200, b"0123456789"))
         for asked, want in (("bytes=2-4", (206, b"234")), ("bytes=7-", (206, b"789")), ("bytes=-2", (206, b"89")), ("bytes=50-", (416, b""))):
             self.assertEqual(get(video, Range=asked), want)
-        for name in ("checks.py", "../state.json", "../brief.md"):
+        for name in ("checks.js", "../state.json", "../brief.md"):
             self.assertEqual(get(f"/api/media?run={run['id']}&name={name}")[0], 404)
         self.assertEqual(get("/api/runs", host="evil.example")[0], 403)
 

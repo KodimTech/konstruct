@@ -143,7 +143,7 @@ const recording = ({ id, criterion, ok, seconds, why, video, screenshot }, media
     ),
     why && el('pre', why),
     el('video', {
-      src: mediaUrl(video),
+      src: video && mediaUrl(video),
       poster: screenshot && mediaUrl(screenshot),
       controls: '',
       preload: 'metadata',

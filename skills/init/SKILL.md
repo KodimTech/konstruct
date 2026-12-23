@@ -32,5 +32,5 @@ The user asked for: $ARGUMENTS
 ## Limits
 
 - Never write a secret, and never print the content of an ignored file.
-- Install only graphify and, with browser QA, Playwright's headless Chromium, each after a yes; upgrading graphify needs no question. No product code, commits, pushes or tracker writes. Never start, seed, migrate or drop anything outside the trial.
+- Install only graphify and, with browser QA, Playwright with its headless Chromium, each after a yes; upgrading graphify needs no question. No product code, commits, pushes or tracker writes. Never start, seed, migrate or drop anything outside the trial.
 - `ponytail` is a required plugin. `ponytail:ponytail-review` missing from the session → say `claude plugin install ponytail@ponytail`.
