@@ -4,11 +4,14 @@ import { goTo } from '../model/address.js'
 import { answersOf } from '../model/answers.js'
 import { githubError } from '../model/labels.js'
 import { reasonsInWords } from '../model/reasons.js'
+import { canMerge, mergeOffer, questionOf } from '../model/merge.js'
+import { readPulls } from '../model/pulls.js'
 import { missingRepos } from '../model/related.js'
-import { answerTone, hasAnswer, isDraft, isMerged, reviewProgress } from '../model/review.js'
+import { answerTone, hasAnswer, isDraft, isMerged, readyText, reviewProgress } from '../model/review.js'
 import { isSafe, statusText } from '../model/run.js'
 import { situationOf } from '../model/situation.js'
 import { change, pullOf, state, unfolded } from '../model/state.js'
+import { mergeButton, mergeQuestion } from './merge.js'
 import { commentsNotice, stepNumber } from './now-panel.js'
 
 export function reviewPanel(run) {
@@ -31,11 +34,15 @@ export function reviewPanel(run) {
 function plainReview(run) {
   const { title, about } = plainText(run)
   const reasons = reasonsInWords(run.reasons)
+  const action = canFinishHere(run) ? finishButton(run) : pullLink(run)
   return {
     tone: isMerged(run) || isSafe(run) ? 'done' : 'changes',
-    body: [ask(title, about, pullLink(run)), reasons.length > 0 && reasonList(reasons)],
+    body: [ask(title, about, action), mergeQuestion(run), reasons.length > 0 && reasonList(reasons)],
   }
 }
+
+// With nothing for a person to review, the pull request can go in from here.
+const canFinishHere = run => isSafe(run) && mergeOffer(run)
 
 function plainText(run) {
   if (isMerged(run)) return { title: 'El PR ya está unido', about: 'No queda nada por hacer.' }
@@ -48,7 +55,7 @@ function plainText(run) {
   if (isSafe(run)) {
     return {
       title: 'Listo para unir',
-      about: 'Los agentes no encontraron nada que deba mirar una persona.',
+      about: `Los agentes no encontraron nada que deba mirar una persona.${mergeOffer(run) ? ` ${readyText(run)}` : ''}`,
     }
   }
   return {
@@ -72,6 +79,7 @@ function guidedReview(run) {
         progress.about,
         isFinished ? finishButton(run) : continueButton(run, answers, progress),
       ),
+      isFinished && mergeQuestion(run),
       ...checklist(run, answers),
       reasons.length > 0 && foldedReasons(run, reasons),
     ],
@@ -132,9 +140,13 @@ const stepButton = (run, { number, kind, title, answer }) =>
     el('small', { class: 'go' }, hasAnswer(answer) ? 'Cambiar' : 'Responder'),
   )
 
-// --- the last step: a draft is approved from here, the only thing the board changes in GitHub. The rest is done there.
+// --- the last step: a draft is approved from here, and merged where the user turned it on. The rest is done in GitHub.
 
-export const finishButton = run => (isDraft(run) ? approveButton(run) : pullLink(run))
+export function finishButton(run) {
+  if (isDraft(run)) return approveButton(run)
+  if (!canMerge(run)) return pullLink(run)
+  return questionOf(run) ? null : mergeButton(run)
+}
 
 const pullLink = run => run.pr && link(run.pr, 'Abrir el PR en GitHub', 'act')
 
@@ -152,6 +164,7 @@ function approveButton(run) {
       return
     }
     change({ pulls: { ...state.pulls, [run.id]: { ...pullOf(run), draft: false } } })
+    readPulls() // whether it can be merged now
   }
   const button = el('button', { class: 'act', 'data-key': 'ready', onclick: approve }, 'Aprobar')
   return el('div', button, note)

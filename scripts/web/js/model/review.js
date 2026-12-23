@@ -2,6 +2,7 @@
 import { corrections, count } from '../lib/format.js'
 import { unsentAnswers } from './answers.js'
 import { waitingText } from './comments.js'
+import { mergeOffer, mergeText } from './merge.js'
 import { pullOf } from './state.js'
 
 export const isMerged = run => pullOf(run)?.state === 'MERGED'
@@ -54,11 +55,13 @@ function reviewText(run, left, fixes) {
   return { title: 'Terminaste. No pediste cambios', about: readyText(run) }
 }
 
-function readyText(run) {
+// Once nothing is left to review.
+export function readyText(run) {
   const waiting = waitingText(run)
   if (isDraft(run)) {
     const notice = waiting ? `El PR tiene ${waiting}. ` : ''
     return `${notice}Al aprobar, deja de ser borrador y queda listo para revisión en GitHub.`
   }
+  if (mergeOffer(run)) return `${mergeText(run)}${waiting ? ` Tiene ${waiting}.` : ''}`
   return waiting ? `Antes de unir el PR, míralo: tiene ${waiting}.` : 'Ya puedes unir el PR en GitHub.'
 }

@@ -1,4 +1,4 @@
-"""Reads pull requests for the board through the user's own `gh`. It only writes in `ready` and `resolve`."""
+"""Reads pull requests for the board through the user's own `gh`. It only writes in `ready`, `merge` and `resolve`."""
 import json
 import os
 import re
@@ -22,6 +22,9 @@ QUERY = """query($owner:String!,$repo:String!,$number:Int!,$after:String){reposi
  comments(last:100){nodes{id url body createdAt %(who)s}}
  reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id isResolved isOutdated path line startLine diffSide
   comments(first:100){nodes{id url body createdAt diffHunk %(who)s}}}}}}}""" % {"who": WHO}
+
+SUMMARY = """id state isDraft baseRefName mergeStateStatus reviewDecision commits(last:1){nodes{commit{oid tree{oid} statusCheckRollup{state}}}}
+ reviewThreads(first:100){nodes{id isResolved comments(last:10){nodes{id body}}}}"""
 
 cache, closed, counts = {}, {}, {"at": 0, "data": {}}
 locks, count_lock = {}, threading.Lock()
@@ -137,8 +140,44 @@ def pull(url, fresh_for=10):
         return data
 
 
-def pending(urls, fresh_for=60):
-    """{url: {state, draft, open, last}}, `last` with each unresolved thread and the last message in it that is not ours, in one request per 40."""
+def why_not(pr, checks):
+    """What GitHub says against merging, or None. It lets an admin skip the rules of the branch; the board does not."""
+    if pr["isDraft"]:
+        return "draft"
+    if checks in ("FAILURE", "ERROR"):
+        return "ci_failed"
+    if checks in ("PENDING", "EXPECTED"):
+        return "ci_running"
+    if pr["reviewDecision"] == "CHANGES_REQUESTED":
+        return "changes_requested"
+    if pr["mergeStateStatus"] in ("CLEAN", "HAS_HOOKS"):
+        return None
+    return {"DIRTY": "conflicts", "BEHIND": "behind", "BLOCKED": "rules"}.get(pr["mergeStateStatus"], "unknown")
+
+
+def summary(repository):
+    """What the lists and the merge need of a pull request. `last`: each unresolved thread with the last message in it that is not ours."""
+    pr = repository["pullRequest"]
+    last = {t["id"]: next((c["id"] for c in reversed(t["comments"]["nodes"]) if not c["body"].rstrip().endswith(MARK)), None)
+            for t in pr["reviewThreads"]["nodes"] if not t["isResolved"]}
+    commit = (pr["commits"]["nodes"] or [{}])[0].get("commit") or {}  # none, after a push that took them all away
+    checks = (commit.get("statusCheckRollup") or {}).get("state")
+    return {"state": pr["state"], "draft": pr["isDraft"], "open": len(last), "last": last,
+            "merge": {"id": pr["id"], "head": commit.get("oid"), "tree": (commit.get("tree") or {}).get("oid"), "base": pr["baseRefName"],
+                      "method": repository["viewerDefaultMergeMethod"], "checks": checks, "stop": why_not(pr, checks)}}
+
+
+def summaries(host, prs):
+    """{url: summary} of some pull requests, (url, owner, repo, number), in one request. Raises Unavailable."""
+    heads = ",".join(f"$o{n}:String!,$r{n}:String!,$n{n}:Int!" for n in range(len(prs)))
+    body = " ".join(f"p{n}:repository(owner:$o{n},name:$r{n}){{viewerDefaultMergeMethod pullRequest(number:$n{n}){{{SUMMARY}}}}}" for n in range(len(prs)))
+    args = [x for n, (_, o, r, k) in enumerate(prs) for x in ("-f", f"o{n}={o}", "-f", f"r{n}={r}", "-F", f"n{n}={k}")]
+    got = gh(host, "graphql", *args, "-f", f"query=query({heads}){{{body}}}")["data"]
+    return {url: summary(got[f"p{n}"]) for n, (url, *_) in enumerate(prs) if (got.get(f"p{n}") or {}).get("pullRequest")}
+
+
+def pending(urls, fresh_for=10):
+    """{url: summary} of each pull request, in one request per 40. When GitHub cannot be read, the last one."""
     with count_lock:
         if time.monotonic() - counts["at"] < fresh_for and all(u in counts["data"] for u in urls):
             return counts["data"]
@@ -149,24 +188,33 @@ def pending(urls, fresh_for=60):
         data = {**counts["data"], **closed}
         for host, prs in hosts.items():
             for i in range(0, len(prs), 40):
-                some = prs[i:i + 40]
-                heads = ",".join(f"$o{n}:String!,$r{n}:String!,$n{n}:Int!" for n in range(len(some)))
-                body = " ".join(f"p{n}:repository(owner:$o{n},name:$r{n}){{pullRequest(number:$n{n}){{state isDraft reviewThreads(first:100){{nodes{{id isResolved comments(last:10){{nodes{{id body}}}}}}}}}}}}"
-                                for n in range(len(some)))
-                args = [x for n, (_, o, r, k) in enumerate(some) for x in ("-f", f"o{n}={o}", "-f", f"r{n}={r}", "-F", f"n{n}={k}")]
                 try:
-                    got = gh(host, "graphql", *args, "-f", f"query=query({heads}){{{body}}}")["data"]
+                    data.update(summaries(host, prs[i:i + 40]))
                 except Unavailable:
                     continue  # the numbers are an extra: keep the last ones
-                for n, (u, *_) in enumerate(some):
-                    if pr := (got.get(f"p{n}") or {}).get("pullRequest"):
-                        last = {t["id"]: next((c["id"] for c in reversed(t["comments"]["nodes"]) if not c["body"].rstrip().endswith(MARK)), None)
-                                for t in pr["reviewThreads"]["nodes"] if not t["isResolved"]}
-                        data[u] = {"state": pr["state"], "draft": pr["isDraft"], "open": len(last), "last": last}
-                        if pr["state"] != "OPEN":
-                            closed[u] = data[u]
+        closed.update({u: p for u, p in data.items() if p["state"] != "OPEN"})
         counts.update(at=time.monotonic(), data=data)
         return data
+
+
+def look(url):
+    """The summary of one pull request as it is right now. Raises Unavailable."""
+    if not (m := URL.fullmatch(url or "")):
+        raise Unavailable("access", "not a pull request URL")
+    counts["at"] = float("-inf")  # the lists must not say something older than this
+    if url not in (found := summaries(m[1], [(url, *m.groups()[1:])])):
+        raise Unavailable("access")
+    return found[url]
+
+
+def merge(url, seen):
+    """Merges a pull request as `look` saw it, the way GitHub offers it in that repository. With another commit since, GitHub refuses. Raises Unavailable."""
+    try:
+        gh(URL.fullmatch(url)[1], "graphql", "-f", f"id={seen['id']}", "-f", f"head={seen['head']}", "-f", f"method={seen['method']}",
+           "-f", "query=mutation($id:ID!,$head:GitObjectID!,$method:PullRequestMergeMethod!){mergePullRequest(input:{pullRequestId:$id,expectedHeadOid:$head,mergeMethod:$method}){pullRequest{state}}}")
+    finally:  # also after a timeout: it may be merged
+        cache.pop(url, None)
+        counts["at"] = float("-inf")
 
 
 def address(remote):
@@ -234,5 +282,5 @@ def ready(url):
     cache.pop(url, None)
     with count_lock:
         if old := counts["data"].get(url):
-            counts["data"] = {**counts["data"], url: {**old, "draft": False}}
+            counts["data"] = {**counts["data"], url: {**old, "draft": False, "merge": {**old["merge"], "stop": "unknown"}}}
     return {"error": None}

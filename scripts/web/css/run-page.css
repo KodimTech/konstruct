@@ -321,6 +321,23 @@
   font-size: 14px;
 }
 
+/* What it asks before merging. */
+.confirm {
+  max-width: 78ch;
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--rule);
+}
+.confirm > h3:first-child {
+  margin: 0 0 4px;
+}
+.confirm p {
+  margin: 0;
+}
+.confirm .nav {
+  margin: 14px 0 0;
+}
+
 /* Its lists: what is left to review, what you approve and why a person has to look. */
 .because {
   margin-top: 18px;

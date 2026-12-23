@@ -1,12 +1,14 @@
 // Your review: what only a person can settle, one step at a time, and the result at the end.
-import { chip, el, fill } from '../lib/dom.js'
+import { chip, el, fill, withKey } from '../lib/dom.js'
 import { inline, markdown } from '../lib/markdown.js'
 import { excerpt } from '../lib/patch.js'
 import { address } from '../model/address.js'
 import { answersOf, answersVersion, saveAnswer, sendAnswers } from '../model/answers.js'
+import { questionOf } from '../model/merge.js'
 import { answerTone, hasAnswer, isMerged, reviewProgress } from '../model/review.js'
 import { change, pullOf } from '../model/state.js'
 import { diff } from './diff.js'
+import { mergeQuestion } from './merge.js'
 import { copyButton, runCommand } from './pieces.js'
 import { checklist, finishButton, goToGuideStep } from './review-panel.js'
 
@@ -41,7 +43,7 @@ export function showGuide(session, run, text) {
 
 function versionOf({ steps }, run, current) {
   const isResult = current === steps.length
-  return JSON.stringify([current, answersVersion(run), isResult && pullOf(run)])
+  return JSON.stringify([current, answersVersion(run), isResult && [pullOf(run), questionOf(run)]])
 }
 
 function drawGuide(session, run, current) {
@@ -54,8 +56,10 @@ function drawGuide(session, run, current) {
     change()
     sendAnswers()
   }
+  const focused = document.activeElement?.dataset?.key
   fill(session.doc, ...(step ? stepNodes(run, step, current, save) : resultNodes(run)))
   session.doc.scrollTop = 0
+  if (focused) withKey(session.doc, focused)?.focus()
 }
 
 function drawIndex(toc, run, current) {
@@ -175,7 +179,7 @@ function resultNodes(run) {
 }
 
 function resultActions(run, answers, { left, fixes }) {
-  if (isMerged(run) || (!left && !fixes)) return [finishButton(run)]
+  if (isMerged(run) || (!left && !fixes)) return [finishButton(run), mergeQuestion(run)]
   if (!fixes) return []
   const text = requestText(run, answers)
   return [

@@ -1261,7 +1261,8 @@ case "$*" in *pulls/7/files*) cat {answers}/files;; *p0:repository*) cat {answer
         (answers / "page1").write_text(page([1, 2], after="next"))
         (answers / "page2").write_text(page([3]))
         (answers / "files").write_text(json.dumps([[{"filename": "calc.py", "status": "modified", "additions": 1, "deletions": 0, "patch": "@@ -1 +1 @@\n+x"}], [{"filename": "logo.png", "status": "added", "additions": 0, "deletions": 0}]]))
-        (answers / "counts").write_text(json.dumps({"data": {"p0": {"pullRequest": {"state": "OPEN", "isDraft": True, "reviewThreads": {"nodes": [
+        (answers / "counts").write_text(json.dumps({"data": {"p0": {"viewerDefaultMergeMethod": "MERGE", "pullRequest": {"id": "PR_7", "state": "OPEN", "isDraft": True, "baseRefName": "main", "mergeStateStatus": "BLOCKED", "reviewDecision": None,
+            "commits": {"nodes": [{"commit": {"oid": "abc", "tree": {"oid": "def"}, "statusCheckRollup": None}}]}, "reviewThreads": {"nodes": [
             {"id": "t2", "isResolved": True, "comments": {"nodes": [{"id": "c2", "body": "x"}]}}, {"id": "t1", "isResolved": False, "comments": {"nodes": [
                 {"id": "c0", "body": "x"}, {"id": "c1", "body": "written while it was being fixed"}, {"id": "r", "body": "Done.\n<!-- konstruct -->\n"}]}}]}}}}}))
 
@@ -1291,7 +1292,8 @@ case "$*" in *pulls/7/files*) cat {answers}/files;; *p0:repository*) cat {answer
         (self.tmp / "gh-away").rename(self.tmp / "tools/gh")
         (answers / "error").unlink()
         calls.write_text("")
-        self.assertEqual(ask("show(github.pending([u])); show(github.pending([u]))"), [{url: {"state": "OPEN", "draft": True, "open": 1, "last": {"t1": "c1"}}}] * 2)
+        self.assertEqual(ask("show(github.pending([u])); show(github.pending([u]))"), [{url: {"state": "OPEN", "draft": True, "open": 1, "last": {"t1": "c1"},
+            "merge": {"id": "PR_7", "head": "abc", "tree": "def", "base": "main", "method": "MERGE", "checks": None, "stop": "draft"}}}] * 2)
         self.assertEqual(calls.read_text().count("graphql"), 1)
         # Through the board: only a run's own pull request can be read.
         port = "45919"
@@ -1306,7 +1308,7 @@ case "$*" in *pulls/7/files*) cat {answers}/files;; *p0:repository*) cat {answer
 
         run = get("/api/runs")[1]["runs"][0]["id"]
         self.assertEqual(get(f"/api/pr?run={run}")[1]["name"], "acme/shop#7")
-        self.assertEqual(get("/api/pending")[1], {run: {"state": "OPEN", "draft": True, "open": 1, "last": {"t1": "c1"}}})
+        self.assertEqual(get("/api/pending")[1], {run: {"state": "OPEN", "draft": True, "open": 1, "last": {"t1": "c1"}, "merge": None}})
         self.assertEqual(get("/api/pr?run=" + url)[0], 404)
         # Approving takes it out of draft, once, and only when the board's own page asks.
         draft = lambda is_draft: (answers / "draft").write_text(json.dumps({"data": {"repository": {"pullRequest": {"id": "PR_7", "isDraft": is_draft}}}}))
@@ -1320,7 +1322,7 @@ case "$*" in *pulls/7/files*) cat {answers}/files;; *p0:repository*) cat {answer
         self.assertEqual(calls.read_text(), "")
         self.assertEqual(get(press, "POST", **ours), (200, {"error": None}))
         self.assertIn("id=PR_7", calls.read_text())
-        self.assertEqual(get("/api/pending")[1], {run: {"state": "OPEN", "draft": False, "open": 1, "last": {"t1": "c1"}}})
+        self.assertEqual(get("/api/pending")[1], {run: {"state": "OPEN", "draft": False, "open": 1, "last": {"t1": "c1"}, "merge": None}})
         draft(False)
         self.assertEqual(get(press, "POST", **ours), (200, {"error": None}))
         self.assertEqual(calls.read_text().count("mutation"), 1)
@@ -1361,6 +1363,85 @@ case "$*" in *pulls/7/files*) cat {answers}/files;; *p0:repository*) cat {answer
         self.assertEqual(run()["answers"], {"0": yes, "1": works})
         file.write_text(json.dumps({**state, "guide_tree": "new"}))  # other code: the review starts again
         self.assertEqual(run()["answers"], {})
+
+    def test_merge_from_the_board(self):
+        """Only where the user turned it on, only what was reviewed, and never against what GitHub or the review say."""
+        self.start()
+        url, calls, says, refuses = "https://github.com/acme/shop/pull/7", self.tmp / "gh-calls", self.tmp / "gh-says", self.tmp / "gh-refuses"
+        (self.tmp / "tools/gh").write_text(f"""#!/bin/sh
+echo "$@" | tr '\\n' ' ' >> {calls}; echo >> {calls}
+case "$*" in *mutation*) if [ -f {refuses} ]; then cat {refuses} >&2; exit 1; fi; echo '{{"data":{{"mergePullRequest":{{"pullRequest":{{"state":"MERGED"}}}}}}}}';; *) cat {says};; esac
+""")
+        (self.tmp / "tools/gh").chmod(0o755)
+        file = self.run_dir / "state.json"
+        id, state = f"{self.run_dir.parent.name}/{self.run_dir.name}", {**json.loads(file.read_text()), "pr": url, "status": "done", "classification": "safe", "tree": "t1"}
+        other = self.run_dir.parent.parent / "api-1/SHOP-1"
+        other.mkdir(parents=True)
+        need = lambda **met: [{"repo": state["repo"], "name": "shop", "files": [], "met": met or None}]
+        api = {**state, "repo": "/api", "repo_name": "api", "pr": "https://github.com/acme/api/pull/3", "updated": "2020-01-01T00:00:00+00:00"}
+        code = f"import sys, json; sys.path.insert(0, {str(BOARD.parent)!r}); sys.dont_write_bytecode = True; import board; print(json.dumps(board.merge({id!r})))"
+
+        def github_says(threads=(), checks="SUCCESS", merged="OPEN", **over):
+            nodes = [{"id": i, "isResolved": False, "comments": {"nodes": [{"id": last, "body": "x"}]}} for i, last in threads]
+            pr = {"id": "PR_7", "state": "OPEN", "isDraft": False, "baseRefName": "main", "mergeStateStatus": "CLEAN", "reviewDecision": None, "reviewThreads": {"nodes": nodes},
+                  "commits": {"nodes": [{"commit": {"oid": "head7", "tree": {"oid": over.pop("tree", "t1")}, "statusCheckRollup": checks and {"state": checks}}}]}, **over}
+            says.write_text(json.dumps({"data": {f"p{n}": {"viewerDefaultMergeMethod": "SQUASH", "pullRequest": x} for n, x in enumerate((pr, {**pr, "state": merged}))}}))
+
+        def merge(run={}, answers=None, first=None, **pr):
+            github_says(**pr)
+            calls.write_text("")
+            file.write_text(json.dumps({**state, **run}))
+            (self.run_dir / "answers.json").write_text(json.dumps({"t1": answers or {}}))
+            (other / "state.json").write_text(json.dumps({**api, "needs": first})) if first else (other / "state.json").unlink(missing_ok=True)
+            r = subprocess.run([sys.executable, "-c", code], env=self.env, capture_output=True, text=True)
+            self.assertEqual(r.stderr, "")
+            return json.loads(r.stdout), "mutation" in calls.read_text()
+
+        self.assertEqual(merge(), (None, False))  # off until somebody turns it on, and it keeps the client and the project
+        self.k("place", "--client", "Acme", "--project", "Store")
+        self.assertEqual(self.k("place", "--merge", "on")["place"], {"client": "Acme", "project": "Store", "merge": True})
+        done = ({"error": None, "stop": None}, True)
+        self.assertEqual(merge(), done)
+        for part in ("id=PR_7", "head=head7", "method=SQUASH", "expectedHeadOid:$head"):
+            self.assertIn(part, calls.read_text())
+        human, yes, judged = {"classification": "human", "guide": [{}, {}], "guide_tree": "t1"}, {"label": "Yes", "fix": False}, {"verdict": "rejected", "seen": ["c1"], "approved": False}
+        for name, case in {
+            "no CI": {"checks": None}, "reviewed": {"run": human, "answers": {"0": yes, "1": yes}}, "attended": {"run": {"comments": {"T": judged}}, "threads": [("T", "c1")]},
+            "its first is merged": {"first": need(), "merged": "MERGED"}, "nothing was needed": {"first": need(waived="no")},
+        }.items():
+            with self.subTest(name):
+                self.assertEqual(merge(**case), done)
+        for name, stop, case in [
+            ("running", "review", {"run": {"status": "running"}}), ("one step left", "review", {"run": human, "answers": {"0": yes}}), ("asked for a change", "review", {"run": human, "answers": {"0": yes, "1": {**yes, "fix": True}}}),
+            ("a human review without steps", "review", {"run": {**human, "guide": []}}), ("answers about older code", "review", {"run": {**human, "guide_tree": "t0"}, "answers": {"0": yes, "1": yes}}),
+            ("nobody judged it", "comments", {"threads": [("T", "c1")]}), ("a new message", "comments", {"run": {"comments": {"T": judged}}, "threads": [("T", "c2")]}), ("waits for a decision", "comments", {"run": {"comments": {"T": {**judged, "approved": None}}}}),
+            ("somebody pushed", "changed", {"tree": "t2"}), ("no commits left", "changed", {"commits": {"nodes": []}}), ("closed", "closed", {"state": "CLOSED"}), ("draft", "draft", {"isDraft": True}), ("conflicts", "conflicts", {"mergeStateStatus": "DIRTY"}), ("red", "ci_failed", {"checks": "FAILURE"}),
+            ("CI goes on", "ci_running", {"checks": "PENDING"}), ("asked in GitHub", "changes_requested", {"reviewDecision": "CHANGES_REQUESTED"}), ("rules", "rules", {"mergeStateStatus": "BLOCKED"}), ("behind", "behind", {"mergeStateStatus": "BEHIND"}),
+            ("GitHub does not know yet", "unknown", {"mergeStateStatus": "UNKNOWN"}),
+        ]:
+            with self.subTest(name):
+                self.assertEqual(merge(**case), ({"error": None, "stop": stop}, False))
+        self.assertEqual(merge(first=need()), ({"error": None, "stop": "order", "repo": "api"}, False))
+        self.assertEqual(merge(run={"needs": [{"repo": "/web", "name": "web", "files": [], "met": None}]}), ({"error": None, "stop": "missing", "repo": "web"}, False))
+        refuses.write_text("gh: Head branch was modified. Review and try the merge again.")
+        self.assertEqual(merge()[0]["error"], "other")
+        refuses.unlink()
+        # Through the board: only its own page may ask, and the lists say the same.
+        port = "45921"
+        self.addCleanup(subprocess.run, [sys.executable, str(BOARD), "stop", "--port", port], env=self.env, capture_output=True)
+        subprocess.run([sys.executable, str(BOARD), "start", "--port", port], env=self.env, check=True, capture_output=True)
+
+        def ask(path, method="GET", **headers):
+            c = http.client.HTTPConnection("127.0.0.1", int(port), timeout=10)
+            c.request(method, path, headers=headers)
+            r = c.getresponse()
+            return r.status, json.loads(r.read())
+
+        ours = {"Origin": f"http://127.0.0.1:{port}"}
+        self.assertEqual((ask("/api/pending")[1][id]["merge"]["stop"], ask(f"/api/merge?run={id}", "POST")[0], ask("/api/merge?run=nope", "POST", **ours)[0]), (None, 403, 404))
+        self.assertEqual(ask(f"/api/merge?run={id}", "POST", **ours), (200, {"error": None, "stop": None}))
+        self.k("place", "--merge", "off")
+        self.assertEqual((ask("/api/pending")[1][id]["merge"], ask(f"/api/merge?run={id}", "POST", **ours)[0]), (None, 404))
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_answers_leave_the_browser_once_stored(self):
@@ -1525,6 +1606,32 @@ const { state } = await import('./model/state.js'), { commentsState } = await im
 const after = said => { state.pulls = { r: { state: 'OPEN', open: 1, last: { T1: said } } }; return commentsState(args[0]) }
 console.log(JSON.stringify([after('a'), after(null), after('new')].map(({ tone, text }) => [tone, text])))"""
         self.assertEqual(self.js(run, {**done, "comments": {"T1": {**note, "approved": True}}}), [["done", "Atendidos"], ["done", "Atendidos"], ["changes", "1 sin revisar"]])
+
+        # Merging: the reason while it cannot be, and a question before doing it. One Enter too many merges nothing.
+        run = page + """
+const { onChange } = await import('./model/state.js'), [run, offer] = args, posts = []
+onChange(draw)
+globalThis.setTimeout = () => {}
+let reply = { error: null, stop: null }
+globalThis.fetch = async (url, options) => (options && posts.push(url), { ok: true, json: async () => options ? reply : {} })
+const buttons = node => node.tagName === 'BUTTON' ? [node] : (node.childNodes || []).flatMap(buttons)
+const press = name => buttons(byId.main).find(button => button.text === name).onclick()
+const names = () => buttons(byId.main).filter(button => ['Unir el PR', 'Cancelar', 'Sí, unir'].includes(button.text)).map(button => button.text)
+const open = merge => show([run], { r: { state: 'OPEN', open: 0, last: {}, merge } })
+const out = [open(null), names(), open({ ...offer, stop: 'order', repo: 'api' }), names(), open(offer), names()]
+press('Unir el PR'); out.push(byId.main.text, names(), buttons(byId.main).find(button => button.html.includes('data-key="merge"')).text)
+press('Cancelar'); out.push(names(), posts.length)
+press('Unir el PR'); await press('Sí, unir'); out.push(posts, byId.main.text)
+console.log(JSON.stringify(out))"""
+        safe = {**done, "classification": "safe", "guide": [], "comments": {}, "repo_name": "x", "pr": "https://github.com/a/x/pull/9"}
+        off, no_button, waits, still_none, ready, one, question, two, focused, again, sent, posts, merged = self.js(run, safe, {"stop": None, "base": "main", "method": "SQUASH", "checks": None})
+        self.assertEqual((no_button, still_none, one, two, focused, again, sent, posts), ([], [], ["Unir el PR"], ["Cancelar", "Sí, unir"], "Cancelar", ["Unir el PR"], 0, ["/api/merge?run=r"]))
+        self.assertNotIn("Ya puedes unir", off)
+        self.assertIn("Une primero api", waits)
+        self.assertIn("Ya puedes unir el PR.", ready)
+        for text in ("¿Unir x#9 a main?", "un squash", "no tiene CI"):
+            self.assertIn(text, question)
+        self.assertIn("El PR ya está unido", merged)
 
         # Somebody else's pull request: the stages it never went through do not look done.
         adopted = {**done, "adopted": True, "classification": None, "stages": {**{k: {"status": "done", "skipped": True} for k in stages("done")}, "intake": {"status": "done"}}}

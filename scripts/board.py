@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """konstruct board: local web page over every run in ~/.konstruct.
-It only writes the person's answers to a review, and takes a pull request out of draft.
+It only writes the person's answers to a review, takes a pull request out of draft and, in the repos where the person
+turned it on, merges it.
 
 board.py start | always | stop | serve   [--port N]
 
@@ -96,10 +97,15 @@ def count_criteria(folder):
     return {"tested": manual.count(False), "manual": manual.count(True)} if manual else None
 
 
+def read_places():
+    """What the person said of each repo on this machine: its client, its project and whether the board may merge there."""
+    return read_json(home() / "projects.json", {})
+
+
 def board():
     """Every run, and every repo with its client and project (null when nobody placed it)."""
-    places = read_json(home() / "projects.json", {})
     nowhere = {"client": None, "project": None}
+    places = {repo: {**nowhere, **place} for repo, place in read_places().items()}
     found = runs()
     names = {repo: Path(repo).name for repo in places} | {run["repo"]: run["repo_name"] for run in found}
     return {"repos": [{"repo": repo, "name": name, **places.get(repo, nowhere)} for repo, name in names.items()],
@@ -151,6 +157,95 @@ def save_answer(id, tree, step, given):
     return True
 
 
+# --- the pull requests, and merging one from here
+
+def pull_requests():
+    """What GitHub says of the pull request of each run, by its id. `merge` is null where the board may not merge."""
+    found, places = runs(), read_places()
+    pulls = read_pulls(found)
+    out = {}
+    for run in found:
+        if pull := pulls.get(run.get("pr")):
+            may_merge = pull["state"] == "OPEN" and places.get(run["repo"], {}).get("merge")
+            merge = {**pull["merge"], **merge_stop(run, pull, found, pulls)} if may_merge else None
+            out[run["id"]] = {**pull, "merge": merge}
+    return out
+
+
+def read_pulls(found):
+    urls = [run["pr"] for run in found if run.get("pr")]
+    return github.pending(urls) if urls else {}
+
+
+def merge_stop(run, pull, found, pulls):
+    """{"stop": why it cannot be merged yet, or None}, with the `repo` that comes first when it is another one.
+    The page shows it, and the merge itself asks again with what GitHub says at that moment."""
+    if pull["state"] != "OPEN":
+        return {"stop": "closed"}
+    if not is_reviewed(run):
+        return {"stop": "review"}
+    if has_open_comments(run, pull):
+        return {"stop": "comments"}
+    if missing := missing_repo(run, found):
+        return {"stop": "missing", "repo": missing}
+    if first := repo_to_merge_first(run, found, pulls):
+        return {"stop": "order", "repo": first}
+    if not run["tree"] or pull["merge"]["tree"] != run["tree"]:  # somebody pushed after the review
+        return {"stop": "changed"}
+    return {"stop": pull["merge"]["stop"]}
+
+
+def is_reviewed(run):
+    """Its agents found nothing for a person, or the person answered every step without asking for changes."""
+    if run["status"] != "done" or run["classification"] == "safe":
+        return run["status"] == "done"
+    answers = [run["answers"].get(str(n), {}) for n in range(len(run.get("guide") or []))]
+    is_same_code = run.get("guide_tree") == run["tree"]
+    return is_same_code and bool(answers) and all(a.get("label") and not a.get("fix") for a in answers)
+
+
+def has_open_comments(run, pull):
+    """Messages that nobody sent to the judge, or verdicts that wait for the person."""
+    judged = run.get("comments") or {}
+    is_new = lambda thread, last: thread not in judged or (last and last not in judged[thread]["seen"])
+    return any(is_new(*x) for x in pull["last"].items()) or any(c.get("approved") is None for c in judged.values())
+
+
+def is_same_ticket(a, b):
+    return a["ticket"].lower() == b["ticket"].lower() and "abandoned" not in (a["status"], b["status"])
+
+
+def missing_repo(run, found):
+    """A repo that this change forces to change too, and that has no pull request yet."""
+    has_pull = lambda need: any(other["repo"] == need["repo"] and other.get("pr") and is_same_ticket(other, run) for other in found)
+    return next((need["name"] for need in run.get("needs") or [] if not need["met"] and not has_pull(need)), None)
+
+
+def repo_to_merge_first(run, found, pulls):
+    """The repo whose change forced this one, while it is not merged."""
+    def forced(need, other):
+        met = need["met"] or {}
+        return need["repo"] == run["repo"] and not met.get("waived") and (is_same_ticket(other, run) or met.get("pr") == run["pr"])
+    first = [other for other in found if other["status"] != "abandoned" and any(forced(need, other) for need in other.get("needs") or [])]
+    return next((other["repo_name"] for other in first if pulls.get(other.get("pr"), {}).get("state") != "MERGED"), None)
+
+
+def merge(id):
+    """Merge the pull request of a run. None: there is nothing the board may merge there."""
+    found = runs()
+    run = next((run for run in found if run["id"] == id), {})
+    if not run.get("pr") or not read_places().get(run["repo"], {}).get("merge"):
+        return None
+    try:
+        pull = github.look(run["pr"])
+        against = merge_stop(run, pull, found, read_pulls(found))
+        if not against["stop"]:
+            github.merge(run["pr"], pull["merge"])
+        return {"error": None, **against}
+    except github.Unavailable as e:
+        return {"error": e.kind, "detail": e.detail}
+
+
 # --- the server
 
 def find_web_file(path):
@@ -173,7 +268,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.is_from_the_page():
             return self.refuse(403)
-        self.answer({"/api/answer": self.post_answer, "/api/ready": self.post_ready}, self.refuse)
+        self.answer({
+            "/api/answer": self.post_answer,
+            "/api/ready": self.post_ready,
+            "/api/merge": self.post_merge,
+        }, self.refuse)
 
     def answer(self, routes, otherwise):
         if not self.is_local():
@@ -218,9 +317,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(github.pull(url)) if url else self.refuse()
 
     def get_pending(self):
-        urls = {run["id"]: run["pr"] for run in runs() if run.get("pr")}
-        pending = github.pending(list(urls.values())) if urls else {}
-        self.send_json({id: pending[url] for id, url in urls.items() if url in pending})
+        self.send_json(pull_requests())
 
     def post_answer(self):
         query = self.query
@@ -230,6 +327,10 @@ class Handler(BaseHTTPRequestHandler):
     def post_ready(self):
         url = find_run(self.query.get("run")).get("pr")
         self.send_json(github.ready(url)) if url else self.refuse()
+
+    def post_merge(self):
+        done = merge(self.query.get("run"))
+        self.send_json(done) if done else self.refuse()
 
     def read_body(self):
         """The JSON of the request, or None."""

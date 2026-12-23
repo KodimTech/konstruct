@@ -83,7 +83,7 @@ const deliverStep = run => crewStep(run.ask ? 'Subir al PR' : 'Entregar el PR', 
 function mergeStep(run) {
   const step = {
     name: 'Unir el PR',
-    does: 'Lo revisas y lo unes. konstruct nunca lo hace por ti.',
+    does: 'Lo revisas y lo unes tú: los agentes nunca lo hacen.',
     status: 'changes',
     ...mergeOutcome(run),
   }
