@@ -717,10 +717,10 @@ def browse(out, url, ids, timeout):
             old.unlink()
     named, results, again = "|".join(map(re.escape, ids)), {}, []
     for alone in (False, True):
-        tests = [f"({named}):", "--grep-invert", "@alone"]
-        if alone:  # the tagged ones, and what failed next to others: they may have changed its data
+        tests = [rf"({named}):[\s\S]*@together", "--grep-invert", "@alone"]
+        if alone:  # all but the ones that Playwright itself sees as @together, and what failed next to others: they may have changed its data
             again = [i for i, r in results.items() if not r["ok"]] if len(results) > 1 else []
-            tests = ["|".join([rf"({named}):[\s\S]*@alone", *(f"{re.escape(i)}:" for i in again)]), "--workers", "1"]
+            tests = ["|".join([rf"({named}):(?:[\s\S]*@alone|(?![\s\S]*@together))", *(f"{re.escape(i)}:" for i in again)]), "--workers", "1"]
             for i in again:
                 (out / f"{i}.md").unlink(missing_ok=True)
         report = out / "report.json"
@@ -787,7 +787,7 @@ def checks_of(out, ids):
     named = [i for i in ids if re.search(rf"""\btest\(\s*["'`]{re.escape(i)}:""", code)]
     if missing := [i for i in ids if i not in named and not manual.get(i)]:
         raise Refused(f"no test in checks.js nor reason in manual.json for {', '.join(missing)}")
-    # Only the declaration counts, as for Playwright: a tag in a comment or in the body would let the test run next to others.
+    # A reminder to decide it, over the text: what passes without a real tag, `browse` runs by itself.
     title, tag = r"""\btest\(\s*(["'`]){}:""", r"""(?:\\.|(?!\1).)*\1\s*,\s*\{{[^}}]*?\btag:\s*(?:\[[^\]]*?)?["'`]@(?:alone|together)\b"""
     if untagged := [i for i in named if len(re.findall(title.format(re.escape(i)), code)) != len(re.findall((title + tag).format(re.escape(i)), code))]:
         raise Refused(f"checks.js: tag {', '.join(untagged)}, as in test('AC1: …', {{ tag: '@together' }}, …), with '@alone' if it changes something that another test reads (the user's account or settings, a list that another one counts), or with '@together' if not")
@@ -839,16 +839,17 @@ def check_qa(a):
                 results.sort(key=lambda r: ids.index(r["id"]))
             except Down as e:
                 down = str(e)
-        after = tree(wt)
-        ok = not down and all(r["ok"] for r in results) and before == after
+        after, others_after = tree(wt), other_repos(s)
+        changed = [*(["this repo"] if before != after else []), *(repo for repo in others if others[repo] != others_after[repo])]
+        ok = not down and all(r["ok"] for r in results) and not changed
         write_json(run / "check-qa.json", {
-            "ok": ok, "at": now(), "round": s["round"], "tree": after, "others": others, "spec": sha(run / "spec.json"), "tree_changed": before != after,
+            "ok": ok, "at": now(), "round": s["round"], "tree": after, "others": others_after, "spec": sha(run / "spec.json"), "tree_changed": bool(changed),
             "down": down, "services": up, "results": results, "manual": [{"id": i, "why": w} for i, w in manual.items()]})
     passed = sum(r["ok"] for r in results)
     with state_of(run) as st:
         event(st, "qa", "check:qa", f"{passed}/{len(ids)} {'ok' if ok else 'FAILED'}")
     return {"ok": ok, "passed": passed, "total": len(ids), "down": down, "services": up, "manual": manual, "evidence": str(out),
-            "failed": [r for r in results if not r["ok"]], "only_alone": [r["id"] for r in results if r.get("only_alone")], **({"tree_changed": "the app wrote files that git does not ignore"} if before != after else {})}
+            "failed": [r for r in results if not r["ok"]], "only_alone": [r["id"] for r in results if r.get("only_alone")], **({"tree_changed": f"code changed during the checks in {', '.join(changed)}: the app wrote files that git does not ignore, or somebody edited it. Run it again without --only"} if changed else {})}
 
 
 def cmd_trial(a):

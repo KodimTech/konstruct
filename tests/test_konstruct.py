@@ -48,9 +48,12 @@ from pathlib import Path
 out, url, args = Path(os.environ["QA_OUT"]), os.environ["QA_URL"], sys.argv
 page, specs = urllib.request.urlopen(url).read().decode(), []
 for title, body in re.findall(r"test\\('(.+?)'(.*)", (out / "checks.js").read_text()):
+    body = re.sub(r"/\\*.*?\\*/", "", body)  # as Playwright, which sees no tag there
     if not re.search(args[args.index("--grep") + 1], title + body) or "--grep-invert" in args and "@alone" in body:
         continue
     open("{tmp}/browsed", "a").write(title.split(":")[0] + (" alone" if "--workers" in args else "") + "\\n")
+    if edited := re.search("edits (.+)", body):
+        Path(edited[1]).write_text("edited")
     status = "failed" if "fails" in body or "crowded" in body and "--workers" not in args else "skipped" if "skips" in body else "passed"
     video = out / "raw" / title.split(":")[0] / "video.webm"
     video.parent.mkdir(parents=True, exist_ok=True)
@@ -645,6 +648,11 @@ class Qa(Base):
         self.assertTrue(self.k("check", "qa", "--only", "AC2")["ok"])
         (api / "schema.graphql").write_text("type Query { a: String }\n")
         self.k("check", "qa", "--only", "AC2", refused="without --only")
+        self.assertTrue(self.k("check", "qa")["ok"])
+        self.checks(self.CHECK + f"test('AC2: b', {{ tag: '@together' }}, passes) // edits {api}/schema.graphql\n")
+        out = self.k("check", "qa", "--only", "AC2")
+        self.assertEqual((out["ok"], "../api" in out["tree_changed"]), (False, True))  # AC1 was proven with the code before that edit
+        self.k("check", "qa", "--only", "AC2", refused="without --only")
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_only_calling_expect_counts(self):
@@ -673,6 +681,10 @@ const proves = (body) => proof({ page }, body, { annotations: [], attachments: [
         self.k("check", "qa", refused="tag AC1, as in")
         self.checks("test('AC1: a', () => {\n  // tag: '@alone'\n  passes })\n" + "test('AC2: b', { tag: ['@slow', '@alone'] }, passes)\n")
         self.k("check", "qa", refused="tag AC1, as in")  # Playwright does not read it there
+        (self.tmp / "browsed").unlink(missing_ok=True)
+        self.checks("test('AC1: a', { /* tag: '@together' */ }, passes)\n" + "test('AC2: b', { tag: '@together' }, passes)\n")
+        self.k("check", "qa")
+        self.assertEqual((self.tmp / "browsed").read_text().split("\n"), ["AC2", "AC1 alone", ""])  # without a real tag, by itself
         self.checks(self.CHECK + "test('AC2: b', { tag: '@together' }, crowded)\n")
         out = self.k("check", "qa")
         self.assertEqual((out["ok"], out["only_alone"]), (True, ["AC2"]))
