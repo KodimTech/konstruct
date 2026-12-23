@@ -1045,8 +1045,12 @@ def finish(a, run, s, stage):
             raise Refused("--pr <url> is required")
         if s.get("adopted") and a.pr != s["pr"]:
             raise Refused(f"this run works on {s['pr']}: push to its branch, never open another")
-        if s.get("stacked") and not artifact.read_text().startswith("Depends on "):
-            raise Refused(f"pr.md, and the body of the PR, must start with `Depends on <PR URL>`: this run starts from `{s['base']}`")
+        if s.get("stacked"):
+            first = re.match(r"Depends on (\S+)[ \t]*(?:\n|\Z)", artifact.read_text())
+            url = first and github.canonical(first[1])
+            if not first or first[1] not in (url, f"`{s['base']}`"):
+                raise Refused(f"pr.md, and the body of the PR, must start with the line `Depends on <PR URL>`, and nothing else in it: this run starts from `{s['base']}`")
+            s["depends_on"] = url  # the board merges this one only after that one
         forced = risk(run, s)
         if a.classification == "safe" and forced:
             raise Refused("human review is mandatory: " + "; ".join(forced))

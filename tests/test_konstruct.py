@@ -330,9 +330,13 @@ case "$*" in *" fetch "*) {real} -C {self.repo} fetch -q origin other;; esac
         self.to_approve()  # resumes it without --base
         self.assertEqual(self.k("risk")["reasons"], [])  # pay.py is of the other pull request
         self.commit()
-        self.k("stage", "approve", "done", "--classification", "safe", refused="must start with `Depends on <PR URL>`")
+        self.k("stage", "approve", "done", "--classification", "safe", refused="must start with the line `Depends on <PR URL>`")
+        for wrong in ("[#6](https://github.com/acme/shop/pull/6)", "`main`", "https://github.com/acme/shop/pull/6 and more"):
+            self.artifact("pr.md", f"Depends on {wrong}\n\nx")
+            self.k("stage", "approve", "done", "--classification", "safe", refused="must start with the line `Depends on <PR URL>`")
         self.artifact("pr.md", "Depends on https://github.com/acme/shop/pull/6\n\nx")
         self.k("stage", "approve", "done", "--classification", "safe")
+        self.assertEqual(self.k("show")["depends_on"], "https://github.com/acme/shop/pull/6")
 
         self.k("clean")
         self.k(*start, "feat/nope", "--restart", refused="is not a branch of origin")
@@ -1257,6 +1261,11 @@ class Board(Base):
         self.artifact("spec.json", {"criteria": [{"id": "AC1", "run": "x"}, {"id": "AC2", "manual": "by hand"}, {"id": "AC3", "manual": "too"}]})
         run = json.loads(get("/api/runs")[1])["runs"][0]
         self.assertEqual((run["goal"], run["summary"], run["criteria"]), ("Charge a fee,\nonce.", "Orders pay a fee.", {"tested": 1, "manual": 2}))
+        # On another pull request, its first line is not what it delivered.
+        for text, summary in (("Depends on https://github.com/acme/shop/pull/6\n\nOrders pay.\n\n## Changes", "Orders pay."), ("Depends on `feat/pay`\nOrders pay.", "Orders pay."),
+                              ("Depends on `feat/pay`\n", None), ("Depends on the plan, orders pay.", "Depends on the plan, orders pay.")):
+            self.artifact("pr.md", text)
+            self.assertEqual(json.loads(get("/api/runs")[1])["runs"][0]["summary"], summary)
         self.artifact("spec.json", ["not what the script expects"])
         self.assertIsNone(json.loads(get("/api/runs")[1])["runs"][0]["criteria"])
         self.assertIn(b"AC1", get(f"/api/file?run={run['id']}&name=brief.md")[1])
@@ -1423,11 +1432,11 @@ case "$*" in *mutation*) if [ -f {refuses} ]; then cat {refuses} >&2; exit 1; fi
         api = {**state, "repo": "/api", "repo_name": "api", "pr": "https://github.com/acme/api/pull/3", "updated": "2020-01-01T00:00:00+00:00"}
         code = f"import sys, json; sys.path.insert(0, {str(BOARD.parent)!r}); sys.dont_write_bytecode = True; import board; print(json.dumps(board.merge({id!r})))"
 
-        def github_says(threads=(), checks="SUCCESS", merged="OPEN", **over):
+        def github_says(threads=(), checks="SUCCESS", merged="OPEN", into="main", **over):
             nodes = [{"id": i, "isResolved": False, "comments": {"nodes": [{"id": last, "body": "x"}]}} for i, last in threads]
             pr = {"id": "PR_7", "state": "OPEN", "isDraft": False, "baseRefName": "main", "mergeStateStatus": "CLEAN", "reviewDecision": None, "reviewThreads": {"nodes": nodes},
                   "commits": {"nodes": [{"commit": {"oid": "head7", "tree": {"oid": over.pop("tree", "t1")}, "statusCheckRollup": checks and {"state": checks}}}]}, **over}
-            says.write_text(json.dumps({"data": {f"p{n}": {"viewerDefaultMergeMethod": "SQUASH", "pullRequest": x} for n, x in enumerate((pr, {**pr, "state": merged}))}}))
+            says.write_text(json.dumps({"data": {f"p{n}": {"viewerDefaultMergeMethod": "SQUASH", "pullRequest": x} for n, x in enumerate((pr, {**pr, "state": merged, "baseRefName": into}))}}))
 
         def merge(run={}, answers=None, first=None, **pr):
             github_says(**pr)
@@ -1463,10 +1472,16 @@ case "$*" in *mutation*) if [ -f {refuses} ]; then cat {refuses} >&2; exit 1; fi
         ]:
             with self.subTest(name):
                 self.assertEqual(merge(**case), ({"error": None, "stop": stop}, False))
-        # On another pull request: not into its branch, only once it points to where that one was merged.
-        stacked = {"stacked": True, "base": "feat/pay"}
-        self.assertEqual(merge(run=stacked, baseRefName="feat/pay"), ({"error": None, "stop": "stacked"}, False))
-        self.assertEqual(merge(run=stacked), done)
+        # On another pull request: only once that one is merged, and into the same branch.
+        stacked = {"stacked": True, "base": "feat/pay", "depends_on": "https://github.com/acme/shop/pull/6"}
+        waits = ({"error": None, "stop": "stacked", "base": "feat/pay"}, False)
+        for name, case in {
+            "into its branch": {"baseRefName": "feat/pay"}, "still open": {}, "closed without merging": {"merged": "CLOSED"}, "merged, but this one still goes to its branch": {"merged": "MERGED", "baseRefName": "feat/pay"},
+            "merged somewhere else": {"merged": "MERGED", "into": "develop"}, "nobody knows which one": {"run": {**stacked, "depends_on": None}, "merged": "MERGED"},
+        }.items():
+            with self.subTest(name):
+                self.assertEqual(merge(**{"run": stacked, **case}), waits)
+        self.assertEqual(merge(run=stacked, merged="MERGED"), done)
         self.assertEqual(merge(first=need()), ({"error": None, "stop": "order", "repo": "api"}, False))
         self.assertEqual(merge(run={"needs": [{"repo": "/web", "name": "web", "files": [], "met": None}]}), ({"error": None, "stop": "missing", "repo": "web"}, False))
         refuses.write_text("gh: Head branch was modified. Review and try the merge again.")

@@ -85,7 +85,8 @@ def documents(folder):
 def purpose(folder):
     """What a run is for and what it delivered, as its agents wrote them, and how many of its criteria have a test."""
     goal = re.search(r"^## Goal\s*\n+(.+?)(?:\n\s*\n|\Z)", read_text(folder / "brief.md"), re.M | re.S)
-    summary = read_text(folder / "pr.md").strip().split("\n\n")[0]
+    delivered = re.sub(r"\ADepends on \S+[ \t]*(\n|\Z)", "", read_text(folder / "pr.md").strip())  # the header of a stacked run
+    summary = delivered.strip().split("\n\n")[0]
     return {"goal": goal and goal[1].strip(), "summary": summary or None, "criteria": count_criteria(folder)}
 
 
@@ -173,7 +174,7 @@ def pull_requests():
 
 
 def read_pulls(found):
-    urls = [run["pr"] for run in found if run.get("pr")]
+    urls = [url for run in found for url in (run.get("pr"), run.get("depends_on")) if url]
     return github.pending(urls) if urls else {}
 
 
@@ -190,8 +191,8 @@ def merge_stop(run, pull, found, pulls):
         return {"stop": "missing", "repo": missing}
     if first := repo_to_merge_first(run, found, pulls):
         return {"stop": "order", "repo": first}
-    if run.get("stacked") and pull["merge"]["base"] == run["base"]:  # it would go into the other pull request, not after it
-        return {"stop": "stacked"}
+    if run.get("stacked") and not is_after_its_base(run, pull, pulls):
+        return {"stop": "stacked", "base": run["base"]}
     if not run["tree"] or pull["merge"]["tree"] != run["tree"]:  # somebody pushed after the review
         return {"stop": "changed"}
     return {"stop": pull["merge"]["stop"]}
@@ -230,6 +231,12 @@ def repo_to_merge_first(run, found, pulls):
         return need["repo"] == run["repo"] and not met.get("waived") and (is_same_ticket(other, run) or met.get("pr") == run["pr"])
     first = [other for other in found if other["status"] != "abandoned" and any(forced(need, other) for need in other.get("needs") or [])]
     return next((other["repo_name"] for other in first if pulls.get(other.get("pr"), {}).get("state") != "MERGED"), None)
+
+
+def is_after_its_base(run, pull, pulls):
+    """The pull request it was built on is merged, and this one goes to the same branch: its reviews did not cover those changes."""
+    first = pulls.get(run.get("depends_on"))
+    return bool(first) and first["state"] == "MERGED" and first["merge"]["base"] == pull["merge"]["base"]
 
 
 def merge(id):
