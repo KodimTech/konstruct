@@ -1250,7 +1250,16 @@ case "$*" in *pulls*state=open*) cat {self.tmp}/open.json;; */files*) echo "[[]]
         self.assertEqual([c["id"] for c in self.k("comments")["pending"]], ["T3"])
         self.assertEqual(self.k("show")["base_sha"], self.git("rev-parse", "HEAD"))
         self.k("clean")
-        self.assertEqual(self.k("start", "--pr", self.URL, "--restart", "--fix")["state"]["ticket"], "PR-7")
+        out = self.k("start", "--pr", self.URL, "--restart", "--fix")
+        self.assertEqual(out["state"]["ticket"], "PR-7")
+
+        # What the user's own review asks for does not need a comment.
+        self.run_dir = Path(out["run"])
+        self.k("stage", "intake", "start")
+        self.artifact("brief.md", "# Fee\n\nWhat it does.")
+        self.k("stage", "intake", "done")
+        self.k("repair", "--pr-comments", "--to", "spec", "--reason", self.text("x"), "--user-decision", self.text("round down"))
+        self.assertEqual((self.k("show")["ask"], self.k("show")["stages"]["spec"]["status"]), (False, "pending"))
 
 
 class Board(Base):

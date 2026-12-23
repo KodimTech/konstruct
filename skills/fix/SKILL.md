@@ -27,7 +27,7 @@ The reference files are in `${CLAUDE_PLUGIN_ROOT}/skills/run/references/`.
 Then follow the section that applies:
 
 - A new run from a pull request URL, or an `adopted` one whose `intake` is not `done` → `Somebody else's PR`.
-- A correction left half way (`reopened` above 0, `status` not `done`) → continue at the first stage that is not `done`. `ask` true → then what the last paragraph of `Comments on a delivered PR` says. `ask` false → it is the user's own review, their words are in the `repair` events, after `user:`: finish the line.
+- A correction left half way (`reopened` above 0, `status` not `done`) → continue at the first stage that is not `done`. `ask` true → only up to the reviews; never start `approve` here: with them `done`, follow the last paragraph of `Comments on a delivered PR`. `ask` false → it is the user's own review, their words are in the `repair` events, after `user:`: finish the line, `approve` too.
 - The run is `done` and the user says what to fix after their own review, or it is `human`, not `adopted`, and has no `guide.json` → `The user's own review`.
 - Otherwise, the run is `done` or `ask` is true → `Comments on a delivered PR`.
 
@@ -37,7 +37,7 @@ A pull request that no run on this machine delivered: made by hand, or by a coll
 
 1. `K start --repo . --pr '<URL>'`, with `--ticket '<ID>' --url '<URL>'` when the user gave the ticket or the PR's title or branch names it. It creates a worktree at the PR's last commit, without a branch of its own. If a run here did deliver it, this resumes that run: go on with the section that applies to it. `refused` → it is closed, from a fork, of another repo or you cannot push to it: say so and stop. `setup` and the board, as in `Start`.
 2. `intake` with `konstruct:intake` in mode `adopt` and the PR's URL. No `branch`: `done` when it returns.
-3. `Comments on a delivered PR`, from its step 2, with the rest of the user's words. The first `repair` is always `--to spec`: this PR has no spec, and its tests cover only what is fixed. Give the reviewers the `base_sha` of the state, which is the PR as it was, so they look only at the fixes.
+3. The user said what to fix → `The user's own review`, with their exact words, also when a cleaned run brought you here: the worktree is already up to date. Otherwise `Comments on a delivered PR`, from its step 2, with the rest of what they wrote. The first `repair` is always `--to spec`: this PR has no spec, and its tests cover only what is fixed. Give the reviewers the `base_sha` of the state, which is the PR as it was, so they look only at the fixes.
 4. At the end, say that konstruct did not review the rest of the PR, and that whoever has the branch checked out must pull.
 
 Its worktree was cleaned and there are new comments → `K start` again with `--restart`.
@@ -73,7 +73,7 @@ A run left at this point says so on resume: `ask` true, the reviews `done` and `
 
 ## The user's own review
 
-Words after the ticket that are not just the path of a file or the language of the replies, on a run that is `done`: the user finished the review the board guides (`guide.json`) and says what to fix. They already decided, so there is no judge. Bring the worktree up to date as above, record what changes the ticket in `brief.md`, and `repair --pr-comments --to build|spec --reason @<file> --user-decision @<file>`, with their exact words in the second; `spec` when behaviour or tests change. Give those words to every agent, then the whole line. Something they ask is unclear → ask before `repair`.
+Words after the ticket that are not just the path of a file or the language of the replies, on a run that is `done`: the user finished the review the board guides (`guide.json`) and says what to fix. They already decided, so there is no judge. Bring the worktree up to date as in step 1 of `Comments on a delivered PR`; there is none → `Somebody else's PR`, adding `--restart` to its step 1, and come back here with their words after its `intake`. Then record what changes the ticket in `brief.md`, and `repair --pr-comments --to build|spec --reason @<file> --user-decision @<file>`, with their exact words in the second; `spec` when behaviour or tests change. Give those words to every agent, then the whole line. Something they ask is unclear → ask before `repair`.
 
 A delivered `human` run without `guide.json`, not `adopted` → offer to prepare it: `konstruct:approver` in mode `guide`. They asked for nothing of their own → then `Comments on a delivered PR`.
 

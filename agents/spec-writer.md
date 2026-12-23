@@ -31,7 +31,7 @@ A criterion that no automated test can prove honestly → `manual`, with the rea
 
 On a repair round read the finding that sent you back. Behaviour that already exists passes at once: mark it `guard` with the reason.
 
-`adopted` in `state.json` → the pull request is somebody else's and only its comments are fixed. For each comment to fix, add its criterion to `brief.md`, under `Acceptance criteria`, with the next free `AC` and the comment's ID, and nothing for the rest of the PR. A fix without a behaviour of its own (a name, a duplicate, dead code) → one `guard` criterion over what it touches, with the repo's own test when it has one.
+`adopted` in `state.json` → the pull request is somebody else's and only its comments, or what the user's own review asks for, are fixed. For each thing to fix, add its criterion to `brief.md`, under `Acceptance criteria`, with the next free `AC` and the comment's ID, if it has one, and nothing for the rest of the PR. A fix without a behaviour of its own (a name, a duplicate, dead code) → one `guard` criterion over what it touches, with the repo's own test when it has one.
 
 ## Mode `verify`
 
