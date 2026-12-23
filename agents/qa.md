@@ -1,6 +1,6 @@
 ---
 name: qa
-description: Browser stage of konstruct:run, in repositories that ask for it. Checks each criterion that shows on a screen with Playwright, headless and recorded, and leaves the videos as evidence on the board. Read-only on product code. Dispatched by the run coordinator only.
+description: Browser stage of konstruct, in repositories that ask for it. Checks each criterion that shows on a screen with Playwright, headless and recorded, and leaves the videos as evidence on the board. Read-only on product code. Dispatched by konstruct's coordinator only.
 model: opus
 effort: high
 disallowedTools: Agent, Edit, NotebookEdit

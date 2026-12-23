@@ -1,6 +1,6 @@
 ---
 name: security-reviewer
-description: Security stage of konstruct:run. Audits the change and the code it connects to for exploitable problems, in ponytail's evidence-first style. Read-only. Dispatched by the run coordinator only.
+description: Security stage of konstruct. Audits the change and the code it connects to for exploitable problems, in ponytail's evidence-first style. Read-only. Dispatched by konstruct's coordinator only.
 model: opus
 effort: high
 disallowedTools: Agent, Edit, NotebookEdit

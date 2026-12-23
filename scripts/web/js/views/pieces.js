@@ -8,7 +8,11 @@ import { unfolded } from '../model/state.js'
 
 export const statusTag = run => chip(statusText(run), statusTone(run))
 
-export const runCommand = run => `/konstruct:run ${run.ticket}`
+const buildCommand = run => `/konstruct:run ${run.ticket}`
+
+// The rule of `for_fix` in konstruct.py.
+export const runCommand = run =>
+  run.status === 'done' || run.adopted || run.reopened > 0 ? `/konstruct:fix ${run.ticket}` : buildCommand(run)
 
 // A button that opens a document or a view of the run over the page.
 export const opener = (run, file, props, ...children) =>
@@ -78,7 +82,7 @@ export function missingRepoText(run, need) {
     '. ',
     need.note && `${need.note}. `,
     'Ejecuta allí ',
-    el('code', runCommand(run)),
+    el('code', buildCommand(run)), // the other repo builds its part: nothing to fix there
   ]
 }
 

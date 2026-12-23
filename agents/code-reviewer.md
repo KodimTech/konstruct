@@ -1,6 +1,6 @@
 ---
 name: code-reviewer
-description: Code review stage of konstruct:run. Runs ponytail-review on the change and checks it against the repository's own conventions and patterns. Read-only. Dispatched by the run coordinator only.
+description: Code review stage of konstruct. Runs ponytail-review on the change and checks it against the repository's own conventions and patterns. Read-only. Dispatched by konstruct's coordinator only.
 model: opus
 effort: high
 disallowedTools: Agent, Edit, NotebookEdit

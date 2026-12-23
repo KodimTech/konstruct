@@ -1,6 +1,6 @@
 ---
 name: intake
-description: First stage of konstruct:run. Reads one ticket and the code it touches and writes the normalized brief. Never edits code. Dispatched by the run coordinator only.
+description: First stage of konstruct. Reads one ticket and the code it touches and writes the normalized brief. Never edits code. Dispatched by konstruct's coordinator only.
 model: opus
 effort: high
 disallowedTools: Agent, Edit, NotebookEdit

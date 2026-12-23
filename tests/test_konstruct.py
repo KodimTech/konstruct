@@ -202,6 +202,7 @@ class Flow(Base):
         self.k("clean")
         self.assertFalse(self.wt.exists())
         self.assertEqual(self.k("list")[0]["ticket"], "SHOP-1")
+        self.assertEqual(self.k("start", "--ticket", "SHOP-1", "--restart")["mode"], "new")  # delivered, done again
 
     def test_start_copies_only_ignored_files_and_resumes(self):
         self.assertEqual(self.start()["copied"], [".env"])
@@ -251,6 +252,25 @@ class Flow(Base):
         self.k("start", "--ticket", "SHOP-1", refused="--restart")
         self.k("start", "--ticket", "SHOP-1", "--restart")
         self.assertEqual(sorted(r["status"] for r in self.k("list")), ["abandoned", "running"])
+
+    def test_fix_only_resumes(self):
+        fix = ("start", "--ticket", "SHOP-1", "--fix")
+        self.k(*fix, refused="no run here")
+        self.k(*fix, "--restart", refused="only with --pr")
+        self.assertEqual((self.k("list"), len(self.git("worktree", "list").splitlines())), ([], 1))
+        self.to_approve()
+        self.k(*fix, refused="never delivered")
+        self.commit()
+        self.k("stage", "approve", "done", "--classification", "safe", "--pr", "https://example.com/pr/1")
+        plain = fix[:-1]
+        self.k(*plain, refused="was already delivered: `/konstruct:fix SHOP-1`")
+        self.assertEqual(self.k(*fix)["mode"], "resume")
+        self.k("repair", "--to", "build", "--pr-comments", "--reason", self.text("x"), "--user-decision", self.text("change it"))
+        out = self.k(*fix)  # a correction left half way
+        self.assertEqual((out["mode"], out["state"]["status"], out["state"]["ask"], out["state"]["reopened"]), ("resume", "running", False, 1))
+        self.k(*plain, refused="is being corrected: `/konstruct:fix SHOP-1`")
+        self.k("clean")
+        self.k(*fix, refused="use --pr 'https://example.com/pr/1' --restart")
 
     def test_order_is_enforced(self):
         self.start()
@@ -996,7 +1016,7 @@ case "$*" in */files*) echo "[[]]";; *resolveReviewThread*) echo "$6" >> {self.t
         out = self.k(*yes, "1", "2")
         self.assertEqual((out["push"], len(out["learned"]), out["answer_only"]), (True, 2, []))
         self.assertEqual(conventions.read_text(), "# Conventions\n\n## Money\n\n- Use whole cents.\n- Round down.\n\n## Git\n")
-        s = self.k("start", "--ticket", "SHOP-1")["state"]  # resumed here: the yes still holds
+        s = self.k("start", "--ticket", "SHOP-1", "--fix")["state"]  # resumed here: the yes still holds
         self.assertEqual((s["ask"], s["permit"]), (True, s["tree"]))
         (self.wt / "calc.py").write_text("late\n")
         self.k("stage", "approve", "start", refused="not the code they approved")
@@ -1149,6 +1169,7 @@ case "$*" in *pulls*state=open*) cat {self.tmp}/open.json;; */files*) echo "[[]]
     def test_what_cannot_be_adopted(self):
         self.k("start", refused="--ticket or --pr")
         self.k("start", "--ticket", self.URL, refused="use --pr")
+        self.k("start", "--ticket", self.URL, refused=f"/konstruct:fix {self.URL}")
         self.k("start", "--ticket", "x", "--url", f"{self.URL}/files", refused="use --pr")
         self.k("start", "--pr", "https://example.com/1", refused="is not a pull request")
         self.k("start", "--pr", "https://github.com/acme/web/pull/7", refused="not of this repo")
@@ -1170,6 +1191,8 @@ case "$*" in *pulls*state=open*) cat {self.tmp}/open.json;; */files*) echo "[[]]
         head = self.git("rev-parse", "HEAD")
         self.assertEqual((s["ticket"], s["title"], s["branch"], s["pr"], s["base_sha"]), ("PR-7", "Fee by hand", "feat/SHOP-1-fee", self.URL, head))
         self.assertIn("x // 10", (self.wt / "calc.py").read_text())
+        self.assertEqual(self.k("start", "--ticket", "PR-7", "--fix")["mode"], "resume")  # adopted, not yet read
+        self.k("start", "--ticket", "PR-7", refused="being corrected: `/konstruct:fix PR-7`")
         self.comments("T1", "T2")
         self.k("comments", refused="finish intake first")
         self.k("stage", "intake", "start")
@@ -1227,7 +1250,16 @@ case "$*" in *pulls*state=open*) cat {self.tmp}/open.json;; */files*) echo "[[]]
         self.assertEqual([c["id"] for c in self.k("comments")["pending"]], ["T3"])
         self.assertEqual(self.k("show")["base_sha"], self.git("rev-parse", "HEAD"))
         self.k("clean")
-        self.assertEqual(self.k("start", "--pr", self.URL, "--restart")["state"]["ticket"], "PR-7")
+        out = self.k("start", "--pr", self.URL, "--restart", "--fix")
+        self.assertEqual(out["state"]["ticket"], "PR-7")
+
+        # What the user's own review asks for does not need a comment.
+        self.run_dir = Path(out["run"])
+        self.k("stage", "intake", "start")
+        self.artifact("brief.md", "# Fee\n\nWhat it does.")
+        self.k("stage", "intake", "done")
+        self.k("repair", "--pr-comments", "--to", "spec", "--reason", self.text("x"), "--user-decision", self.text("round down"))
+        self.assertEqual((self.k("show")["ask"], self.k("show")["stages"]["spec"]["status"]), (False, "pending"))
 
 
 class Board(Base):
@@ -1653,7 +1685,7 @@ console.log(JSON.stringify(args[0].map(([run, pull]) => {
                   ("one more came", ready, live("T1", "T2"), "Juzgar comentarios:done Corregir el código:done Revisar el cambio:done >Dar tu permiso:changes Subir al PR:pending Unir el PR:pending", ["1 comentario llegó"], ["No hace falta mandar"]),
                   ("github is silent", ready, None, "Juzgar comentarios:done Corregir el código:done Revisar el cambio:done >Dar tu permiso:changes Subir al PR:pending Unir el PR:pending", ["ya tiene veredicto"], ["No hace falta mandar"]),
                   ("pushing", {**ready, "permit": "b"}, live("T1"), "Juzgar comentarios:done Corregir el código:done Revisar el cambio:done Dar tu permiso:done >Subir al PR:running Unir el PR:pending", ["Sigue Approver", "revisar el PR y unirlo"], []),
-                  ("new comments", done, live("T1", "T2"), "Entender el ticket:done Escribir el código:done Revisar el cambio:done Entregar el PR:done >Unir el PR:changes", ["Hay 2 comentarios sin revisar en el PR", "Mándalos a revisar", "/konstruct:run T-1"], []),
+                  ("new comments", done, live("T1", "T2"), "Entender el ticket:done Escribir el código:done Revisar el cambio:done Entregar el PR:done >Unir el PR:changes", ["Hay 2 comentarios sin revisar en el PR", "Mándalos a revisar", "/konstruct:fix T-1"], []),
                   ("being judged", {**done, "comments": {"T1": {**note, "verdict": None}}}, live("T1"), ">Juzgar comentarios:running Escribir el código:pending Revisar el cambio:pending Entregar el PR:pending Unir el PR:pending", ["Revisando los comentarios"], ["No hace falta mandar"]),
                   ("safe", {**done, "classification": "safe", "guide": []}, live(), "Entender el ticket:done Escribir el código:done Revisar el cambio:done Entregar el PR:done >Unir el PR:changes", ["Listo para unir"], []),
                   ("merged", done, live(state="MERGED"), "Entender el ticket:done Escribir el código:done Revisar el cambio:done Entregar el PR:done Unir el PR:done", ["ya está unido"], ["Te toca"])]
@@ -1664,6 +1696,17 @@ console.log(JSON.stringify(args[0].map(([run, pull]) => {
                     self.assertIn(text, shown)
                 for text in never:
                     self.assertNotIn(text, shown)
+
+        # Which command each run asks for; another repo always builds its part.
+        run = page + """
+const { runCommand, missingRepoText } = await import('./views/pieces.js')
+console.log(JSON.stringify(args[0].map(run => [runCommand(run), textOf(missingRepoText(run, { name: 'web', files: [], note: 'n' }))])))"""
+        new = {"ticket": "T-1", "status": "running", "reopened": 0}
+        states = [new, {**new, "status": "blocked"}, {**new, "status": "done"}, {**new, "adopted": True}, {**new, "reopened": 1}]
+        said = self.js(run, states)
+        self.assertEqual([command for command, _ in said], ["/konstruct:run T-1"] * 2 + ["/konstruct:fix T-1"] * 3)
+        for _, text in said:
+            self.assertIn("/konstruct:run T-1", text)
 
         # One row for all the comments on the page; what each came to and what it taught, in what it opens.
         taught = {**fixing, "comments": {"T1": {**note, "kind": "copilot", "path": "calc.py", "line": 2, "evidence": ["calc.py:2"], "fix": "check it"}, "T2": {"verdict": "nothing", "approved": None, "seen": [], "reason": "thanks"}}}
