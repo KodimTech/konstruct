@@ -101,7 +101,7 @@ const criterion = ({ id, manual, tests, guard, red_match: failure, run }) =>
 // --- what QA saw in the browser
 
 function qaCheck(run, data) {
-  const { results, manual, services, down, at, tree_changed: wroteFiles } = data
+  const { results, manual, services, down, at, tree_changed: codeChanged } = data
   const passed = results.filter(result => result.ok)
   const failed = results.filter(result => !result.ok)
   // The date is part of the address: another round must not show the old video.
@@ -110,7 +110,7 @@ function qaCheck(run, data) {
     el('h1', qaTitle(data, passed.length)),
     el('p', dateAndHour(at), ...services.flatMap(serviceText)),
     down && el('pre', down),
-    wroteFiles && el('p', { class: 'notice' }, 'La app escribió archivos que git no ignora.'),
+    codeChanged && el('p', { class: 'notice' }, 'El código cambió durante las pruebas: la app escribió archivos que git no ignora, o alguien lo editó.'),
     ...[...failed, ...passed].map(result => recording(result, mediaUrl)),
     ...manualList(manual),
   ].filter(Boolean)
@@ -143,7 +143,7 @@ const recording = ({ id, criterion, ok, seconds, why, video, screenshot }, media
     ),
     why && el('pre', why),
     el('video', {
-      src: mediaUrl(video),
+      src: video && mediaUrl(video),
       poster: screenshot && mediaUrl(screenshot),
       controls: '',
       preload: 'metadata',

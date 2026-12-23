@@ -68,7 +68,7 @@ The other repo has its own contract, written by its own init: say what it should
 
 - `changed_files`: the setup modifies files that git tracks, and every PR would carry them. Change the command, never the repo.
 - A service does not answer: a missing ignored file, a database, or something that must be up. The port is taken → ask the user to stop what uses it; never kill it.
-- `browser` failed because it is not installed → ask to install it, with the exact command of the answer (about 100 MB, once per machine). It needs `uv`.
+- `browser` failed because it is not installed → ask to install it, with the exact command of the answer (about 100 MB, once per machine). It needs Node 20 or later, and leaves Playwright in `~/.konstruct`, never in the repo.
 - `teardown` failed → tell the user what it left behind.
 
 Still failing → `worktree.setup` or `qa.services` in `unknown[]`, with the reason in the report.

@@ -105,7 +105,7 @@ Si el repo ya tiene `.shipit/`, `init` importa sus respuestas sin modificarlo. C
 
 ## Límites conocidos
 
-- QA necesita `uv` y el Chromium de Playwright, que `init` instala con tu permiso. Prueba con los datos que tenga tu base local: lo que no se pueda crear desde la app queda para una persona.
+- QA necesita Node 20 o posterior y la CLI de Playwright con su Chromium, que `init` instala con tu permiso en `~/.konstruct`. Los criterios se prueban a la vez, y tras corregir una prueba solo se repite esa. Prueba con los datos que tenga tu base local: lo que no se pueda crear desde la app queda para una persona.
 - Una app con puertos fijos en el código solo puede pasar por QA de una en una; las demás esperan su turno.
 - El board guarda los videos de la última vuelta de cada run. Pueden mostrar datos de tu base local; no salen de tu máquina.
 - Los worktrees de un repo comparten la base de datos de pruebas, salvo que `worktree.setup` cree una por worktree. Si la comparten, no corras dos tickets a la vez.
