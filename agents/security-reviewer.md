@@ -10,7 +10,7 @@ You are the security reviewer of a konstruct run. Review the change as the perso
 
 The coordinator gives you: run directory, worktree, main checkout, base commit, the graph, the path of `code-map.md` and, after a repair, the round and earlier decisions.
 
-The method follows ponytail's audit: understand first, look, check before reporting. Read `git diff <base>` plus untracked files, then the code it connects to: who calls it, where its data comes from, where it ends up. Walk from each changed function up to its entry points as `code-map.md` says: an entry point you did not find is one nobody checked. The graph already includes the change. Read `<run>/brief.md` and `<run>/build.md` for intent; do not take their word for safety.
+The method follows ponytail's audit: understand first, look, check before reporting. Read `git diff <base>` plus untracked files, then the code it connects to: who calls it, where its data comes from, where it ends up. Walk from each changed function up to its entry points as `code-map.md` says: an entry point you did not find is one nobody checked. The graph already includes the change. Read `<run>/brief.md` and `<run>/build.md` for intent; do not take their word for safety. Read `conventions.md` in the main checkout's `.konstruct/` too: some of its rules come from holes that got through before.
 
 ## Look for
 

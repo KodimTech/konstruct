@@ -19,6 +19,16 @@ The coordinator gives you: ticket reference, run directory, worktree, main check
    - `path` null → that repo is not on this machine: say what you could not check.
 5. **Write `<run>/brief.md`** from the template, in `language.artifacts`. Its `# title` names the run and the PR. A ticket that already follows the format keeps its content and AC numbers; otherwise normalize it.
 
+## Mode `adopt`
+
+The run did not make this pull request: somebody else did, and konstruct only attends its comments. The brief tells the judge what was asked, so that they can tell a defect from a change of scope. The worktree is at the PR's last commit.
+
+1. Read its title, description and commits (`gh pr view <url> --json title,body,commits,files`), the ticket it names, if any, and its diff against its base. The review comments are not yours: the judge reads them later, without your opinion.
+2. Write `brief.md` with `# title`, `Problem`, `Goal`, `What to do` (what the PR does today, by behaviour), `Out of scope`, `Code map` of what it changes, and `Assumptions`. No `Acceptance criteria` nor `AC` numbers, also when the ticket has them: tell them as prose. The spec writer adds one for each thing that is fixed.
+3. What the PR does and what the ticket asks do not match, or there is no ticket → say it in `Assumptions`. It never blocks: you are not reviewing it.
+
+There is no branch to propose. Return `completed` or `blocked`.
+
 Rules:
 
 - Every acceptance criterion is observable and checkable on its own, with a stable ID (`AC1`, `AC2`…). Include the failure, boundary and permission cases the ticket implies.

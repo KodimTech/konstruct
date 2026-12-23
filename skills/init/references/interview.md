@@ -7,7 +7,7 @@ Ask after detecting, so every question shows what was found and recommends an an
 Every permission in `allow` gets an explicit `true` or `false` from the user: what they do not choose is `false`. An imported `.shipit/` only preselects the recommendation, because Shipit writes its defaults without asking. On an update, ask only for the ones still `null` or missing.
 
 1. **Delivery** (one choice; sets `push`, `pr`, `pr_ready`): PR ready for review (recommended) · draft PR · only push the branch · nothing leaves the machine, only a local commit. No git remote → do not ask, all three are `false`, and say so.
-2. **Comments on the PR** (yes or no, `thread_replies`), when there will be one: when you run a delivered ticket again to address its PR comments, answer each thread with what was done. Without it, the answers are left in `pr.md` for you to post.
+2. **Comments on the PR** (one choice; sets `thread_replies` and `thread_resolve`), when there will be one: what happens in its threads when you run a delivered ticket again, always after you say yes to the push. Answer them and close the ones that are settled (recommended) · only answer · only close · neither, and the answers are left in `pr.md` for you to post.
 3. **In the tracker** (multiple choice), when there is one; otherwise all `false`:
    - `tracker_status`: move the ticket to in progress and to review.
    - `tracker_comment`: comment the PR link.
@@ -18,7 +18,7 @@ Every permission in `allow` gets an explicit `true` or `false` from the user: wh
 
 1. **New dependencies** (`rules.new_dependencies`): ask (recommended) · allowed when nothing else covers it · never.
 2. **Database migrations** (`rules.migrations`), only when the repo has them: ask (recommended) · allowed · never.
-3. **Language per action.** One question for the usual case: "everything in <detected or user's language>, with code and commits in English" (recommended), everything in English, or choose one by one. One by one → chat, artifacts (brief, spec, reports), PR, commits, code comments, tracker comments. Store tags (`es`, `en`, `pt-BR`). Identifiers always follow the repo.
+3. **Language per action.** One question for the usual case: "everything in <detected or user's language>, with code and commits in English" (recommended), everything in English, or choose one by one. One by one → chat, artifacts (brief, spec, reports), PR, answers to PR comments (`replies`; without it, the PR's), commits, code comments, tracker comments. Store tags (`es`, `en`, `pt-BR`). Identifiers always follow the repo.
 
 ## Round 3: how it runs
 

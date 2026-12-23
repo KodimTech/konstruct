@@ -41,13 +41,15 @@ STAGES = {  # stage: (stages that must be done first, artifact it must write)
     "approve": (["security", "review", "qa"], "pr.md"),
 }
 ALLOW = {  # permission: the one it depends on
-    "push": None, "pr": "push", "pr_ready": "pr", "thread_replies": "pr",
+    "push": None, "pr": "push", "pr_ready": "pr", "thread_replies": "pr", "thread_resolve": "pr",
     "tracker_status": None, "tracker_comment": None, "issue_create": None,
 }
 VERDICTS = {  # what the judge says of a PR comment: the fields it must bring
     "applies": ("evidence", "fix", "to"), "other_fix": ("evidence", "fix", "to", "reply"), "rejected": ("evidence", "reply"),
     "done": ("evidence", "reply"), "preference": ("evidence", "reply"), "scope": ("fix", "to", "reply"), "nothing": (),
 }
+FIXES = ("applies", "other_fix")  # verdicts that change the code without asking first: the user sees them before the push
+LESSON_FILES = ("conventions.md", "testing.md")  # what every agent reads before it writes or reviews
 MARK = "<!-- konstruct -->"  # ends every reply the approver posts, so it is not taken for a new comment
 LOCAL_ONLY = (".konstruct", ".kickoff")  # folders a team may not want in its repository
 READY_SECONDS = 300  # a cold boot: the first bundle of a big front takes minutes
@@ -114,7 +116,7 @@ def state_of(run):
         yield s
         stages = s["stages"].values()
         s["status"] = (
-            "done" if s["stages"]["approve"]["status"] == "done"
+            "done" if s["stages"]["approve"]["status"] == s["stages"]["intake"]["status"] == "done"
             else "blocked" if any(x["status"] == "blocked" for x in stages)
             else "running"
         )
@@ -236,9 +238,9 @@ def exclude(repo, file):
             f.write(f"\n/{file.split('/')[0]}/\n")
 
 
-def new_worktree(repo, config, name):
-    """A worktree at the latest base: (its path, the commit)."""
-    branch, remote = config["repo"]["default_branch"], config["repo"].get("remote")
+def new_worktree(repo, config, name, branch=None):
+    """A worktree at the latest base, or at the latest of another remote branch: (its path, the commit)."""
+    branch, remote = f"refs/heads/{branch}" if branch else config["repo"]["default_branch"], config["repo"].get("remote")
     if remote:
         git(repo, "fetch", remote, branch)
         base_sha = git(repo, "rev-parse", "FETCH_HEAD")
@@ -384,17 +386,69 @@ def abandon(run, s):
         write_json(run / "state.json", {**s, "status": "abandoned", "updated": now()})
 
 
-def stages_for(config):
-    return {n: {"status": "pending"} for n in STAGES if n != "qa" or (config.get("qa") or {}).get("enabled")}
+def stages_for(config, adopted=False):
+    """An adopted PR was delivered by others: only intake is left, and the rest waits for something to fix."""
+    return {n: {"status": "done", "skipped": True} if adopted and n != "intake" else {"status": "pending"}
+            for n in STAGES if n != "qa" or (config.get("qa") or {}).get("enabled")}
+
+
+def hosted(repo, config):
+    """(host, owner, repo) of the remote, or None."""
+    remote = config["repo"].get("remote")
+    return remote and (github.address(git(repo, "config", "--get", f"remote.{remote}.url")) or github.address(git(repo, "remote", "get-url", remote)))
+
+
+def adoptable(repo, config, url):
+    """The pull request somebody else opened, if a run can push to it."""
+    here = hosted(repo, config)
+    if not config["allow"]["push"]:
+        raise Refused("adopting a pull request needs `push`: its fixes go to its own branch")
+    try:
+        if not here or not github.belongs(url, here):
+            raise Refused(f"{url} is not of this repo")
+        pr = github.origin(url)
+    except github.Unavailable as e:
+        raise Refused(f"cannot read {url} ({e.kind}): {e.detail}")
+    if pr["state"] != "OPEN":
+        raise Refused(f"{url} is {pr['state'].lower()}")
+    if pr["fork"] or not pr["can_push"]:
+        raise Refused(f"{url} comes from a fork" if pr["fork"] else f"your GitHub account cannot push to {url}")
+    return pr
+
+
+def others_pr(repo, config, a):
+    """Stops a new run when the ticket has an open PR that no run here delivered. Returns why it could not look, or None."""
+    if a.another_pr or not (here := hosted(repo, config)):
+        return None
+    try:
+        found = github.about(here, a.ticket, a.url)
+    except github.Unavailable as e:
+        return f"{e.kind}: {e.detail}"
+    if found:
+        raise Refused(f"{a.ticket} already has an open pull request that this run did not deliver: " + "; ".join(f"{p['url']} ({p['title']})" for p in found)
+                      + ". Ask the user: --pr <url> attends its comments, --another-pr does the ticket again from the base in a new one")
 
 
 def cmd_start(a):
     repo = main_checkout(a.repo)
     config = load_config(repo)
     repo_id = f"{slug(repo.name)}-{hashlib.sha256(str(repo).encode()).hexdigest()[:6]}"
+    if a.pr:
+        url, a.pr = a.pr, github.canonical(a.pr)
+        if not a.pr:
+            raise Refused(f"{url} is not a pull request")
+        # The same PR again, whatever ticket it was filed under. Restarted runs have another folder name.
+        known = [s for p in (home() / "runs" / repo_id).glob("*/state.json") if ((s := read_json(p)).get("pr") or "").lower() == a.pr.lower() and p.parent.name == slug(s["ticket"])]
+        a.ticket = known[0]["ticket"] if known else a.ticket or f"PR-{a.pr.rsplit('/', 1)[1]}"
+    elif not a.ticket:
+        raise Refused("--ticket or --pr is required")
+    elif github.canonical(a.ticket) or github.canonical(a.url):
+        raise Refused("that is a pull request, not a ticket: use --pr")
     run = home() / "runs" / repo_id / slug(a.ticket)
     if (run / "state.json").exists():
         s = read_json(run / "state.json")
+        if a.pr and (s["pr"] or "").lower() != a.pr.lower():
+            raise Refused(f"{a.ticket} already has a run here, with {s['pr'] or 'no pull request yet'}: adopt this one without --ticket")
         if not a.restart:
             if s["status"] != "done" and not Path(s["worktree"]).is_dir():
                 raise Refused(f"worktree {s['worktree']} is gone; use --restart to begin again")
@@ -402,16 +456,18 @@ def cmd_start(a):
             if s["stages"]["intake"]["status"] == "pending" and Path(s["worktree"]).is_dir():
                 # Nothing began: the setup failed or never ran. The contract may have been fixed since.
                 with state_of(run) as s:
-                    s["config"], s["stages"], setup = config, stages_for(config), config["worktree"].get("setup")
+                    s["config"], s["stages"], setup = config, stages_for(config, s.get("adopted")), config["worktree"].get("setup")
                 copy_ignored(repo, Path(s["worktree"]), config["worktree"].get("copy", []))
             graph = run_graph(run, s) if Path(s["worktree"]).is_dir() else None  # delivered and cleaned
             return {"mode": "resume", "run": str(run), "graph": graph, "setup": setup, "companions": companions(repo, s["config"], a.ticket), "state": s}
         if Path(s["worktree"]).exists():
             raise Refused("the previous worktree still exists; `clean` it before --restart")
+    pr, not_checked = (adoptable(repo, config, a.pr), None) if a.pr else (None, others_pr(repo, config, a))
+    if (run / "state.json").exists():
         abandon(run, s)
         run.rename(run.with_name(f"{run.name}.{int(time.time())}"))
 
-    wt, base_sha = new_worktree(repo, config, slug(a.ticket))
+    wt, base_sha = new_worktree(repo, config, slug(a.ticket), pr and pr["branch"])
     try:
         copied = copy_ignored(repo, wt, config["worktree"].get("copy", []))
         run.mkdir(parents=True, exist_ok=True)
@@ -428,9 +484,11 @@ def cmd_start(a):
         "stages": stages_for(config), "events": [],
         "locked": {}, "spec": None, "tree": None, "accepted": [], "pr": None, "classification": None, "reasons": [],
     }
-    event(s, "intake", "created", f"from {s['base']} {base_sha[:9]}")
+    if pr:  # base_sha is its last commit: the line reviews what konstruct changes, not the rest
+        s.update(adopted=True, url=a.url or a.pr, pr=a.pr, title=pr["title"], branch=pr["branch"], base=pr["base"], stages=stages_for(config, True))
+    event(s, "intake", "created", f"from {s['branch'] or s['base']} {base_sha[:9]}")
     write_json(run / "state.json", s)
-    return {"mode": "new", "run": str(run), "graph": graph, "copied": copied, "setup": config["worktree"].get("setup"),
+    return {"mode": "new", "run": str(run), "graph": graph, "copied": copied, "setup": config["worktree"].get("setup"), "prs_not_checked": not_checked,
             "companions": companions(repo, config, a.ticket), "state": s}
 
 
@@ -882,6 +940,8 @@ def risk(run, s):
         reasons.append(f"QA could not open the app: {qa['down']}")
     if qa.get("manual"):
         reasons.append(f"criteria that the browser could not prove: {', '.join(qa['manual'])}")
+    if s.get("adopted"):
+        reasons.append("konstruct did not write or review the rest of this pull request")
     reasons += [f"finding accepted by the user: {x}" for x in s["accepted"]]
     return reasons
 
@@ -933,7 +993,10 @@ def finish(a, run, s, stage):
     if stage == "intake":
         if not s["branch"]:
             raise Refused("create the branch first")
-        if not re.search(r"\bAC\d+\b", artifact.read_text()):
+        if s.get("adopted"):
+            if re.search(r"\bAC\d+\b", artifact.read_text()):
+                raise Refused("the brief of an adopted PR has no AC yet: they are for what its comments make us fix")
+        elif not re.search(r"\bAC\d+\b", artifact.read_text()):
             raise Refused("brief.md has no acceptance criteria (AC1, AC2, …)")
     elif stage == "spec":
         need_check(run, s, "red")
@@ -964,11 +1027,13 @@ def finish(a, run, s, stage):
             raise Refused("the commit is not exactly what was reviewed")
         if s["config"]["allow"]["pr"] and not (a.pr or "").startswith("https://"):
             raise Refused("--pr <url> is required")
+        if s.get("adopted") and a.pr != s["pr"]:
+            raise Refused(f"this run works on {s['pr']}: push to its branch, never open another")
         forced = risk(run, s)
         if a.classification == "safe" and forced:
             raise Refused("human review is mandatory: " + "; ".join(forced))
         s["guide"] = []
-        if a.classification == "human":
+        if a.classification == "human" and not s.get("adopted"):  # its review belongs to who opened it
             need_guide(run, s)
         s.update(pr=a.pr, classification=a.classification, reasons=forced + (a.reason or "").splitlines())
     return "done"
@@ -983,6 +1048,8 @@ def cmd_stage(a):
         if a.action == "start":
             if waiting := [p for p in STAGES[a.stage][0] if p in s["stages"] and s["stages"][p]["status"] != "done"]:
                 raise Refused(f"{a.stage} needs {', '.join(waiting)} done first")
+            if a.stage == "approve" and s.get("ask") and s.get("permit") != s["tree"]:
+                raise Refused("the user has not seen this code: show them the verdicts, the diff and the lessons, then `decide`")
             if st["status"] == "done" or (st["status"] == "changes" and not a.user_decision):
                 raise Refused(f"{a.stage} already finished; use repair, or --user-decision to review it again as is")
             if a.user_decision:
@@ -1013,13 +1080,41 @@ def cmd_stage(a):
 
 # --- comments on a delivered PR ----------------------------------------------
 
+def from_file(file, pieces):
+    """Comments the user brings in a file. The agent splits it; every piece must be its literal text."""
+    flat = lambda x: " ".join(x.split())
+    rest, out, given = flat(Path(file).read_text()), [], read_json(pieces)
+    if not isinstance(given, list) or not given or not all(isinstance(x, dict) and isinstance(x.get("text"), str) and x["text"].strip() for x in given):
+        raise Refused("the pieces must be a list of objects with `text`, and `path` and `line` when the comment names them")
+    for x in sorted(given, key=lambda x: -len(x["text"])):  # a short one may also be part of a long one
+        words, path, line = flat(x["text"]), x.get("path"), x.get("line")
+        if not isinstance(path, (str, type(None))) or not isinstance(line, (int, type(None))):
+            raise Refused("in the pieces, `path` is text and `line` a number")
+        if words not in rest:
+            raise Refused(f"not the literal text of {file}, or used twice: {words[:120]}")
+        rest = rest.replace(words, "\n", 1)  # a mark no piece can contain: two leftovers never join into a new match
+        i = "md-" + hashlib.sha256(f"{path}:{line}:{words}".encode()).hexdigest()[:10]
+        out.append({"id": i, "path": path, "line": line, "text": x["text"],
+                    "messages": [{"id": i, "body": x["text"], "author": Path(file).name, "kind": "file", "team": True, "url": None}]})
+    if len({x["id"] for x in out}) != len(out):
+        raise Refused("the same comment is twice in the file, for the same place: pass it once")
+    return out, [x.strip() for x in rest.split("\n") if re.search(r"[^\W\d]", x)]
+
+
 def cmd_comments(a):
-    """Collect what is pending in the PR for the judge, without names: who says it proves nothing."""
+    """Collect what is pending in the PR, and in the user's file, for the judge. Without names: who says it proves nothing."""
     run = Path(a.run)
+    if bool(a.file) != bool(a.pieces):
+        raise Refused("--file and --pieces go together")
+    config = load_config(read_json(run / "state.json")["repo"])
     s = read_json(run / "state.json")
-    if s["stages"]["approve"]["status"] != "done" or not s["pr"]:
+    if s["stages"]["approve"]["status"] != "done" or not (s["pr"] or a.file):
         raise Refused("the run has no delivered PR")
-    pr = github.pull(s["pr"])
+    if s["stages"]["intake"]["status"] != "done":
+        raise Refused("the judge needs the brief of this pull request: finish intake first")
+    brought, unused = from_file(a.file, a.pieces) if a.file else ([], [])
+    # A delivery that is only a local commit has no PR to read, but the user can still bring comments.
+    pr = github.pull(s["pr"]) if s["pr"] else {"error": None, "state": "OPEN", "head": git(s["worktree"], "rev-parse", "HEAD"), "threads": [], "talk": []}
     if pr["error"]:
         raise Refused(f"cannot read {s['pr']} ({pr['error']}): {pr['detail']}")
     if pr["state"] != "OPEN":
@@ -1030,18 +1125,27 @@ def cmd_comments(a):
         raise Refused(f"the worktree is not at the PR's last commit, {pr['head']}: bring it up to date first")
     found = [{**t, "messages": t["comments"]} for t in pr["threads"] if not t["resolved"]]
     found += [{"id": c["id"], "messages": [c]} for c in pr["talk"] if c["body"].strip()]
+    found += brought
     with state_of(run) as s:
         known = {i: c for i, c in s.get("comments", {}).items() if c["approved"] is not None}
-        items, outsiders, answered, declined = [], [], 0, []
+        items, outsiders, answered, declined, unresolved = [], [], 0, [], []
+        for p, answer in config["allow"].items():  # a permission that did not exist when the run started
+            s["config"]["allow"].setdefault(p, answer)
+        s["reply_language"] = a.reply_language or config["language"].get("replies") or config["language"]["pr"]
         for f in found:
             said = [m for m in f["messages"] if not m["body"].rstrip().endswith(MARK)]
             before, first = known.get(f["id"]), f["messages"][0]
             if not said or (before and {m["id"] for m in said} <= set(before["seen"])):
                 answered += 1
+                if before and "resolved" in f:
+                    before["thread"] = True
+                    unresolved.append({"id": f["id"], **before})
                 if before and before["fix"] and not before["approved"]:
                     declined.append({"id": f["id"], **before})
                 continue
-            about = {"author": first["author"], "kind": first["kind"], "url": first["url"], "path": f.get("path"), "line": f.get("line")}
+            about = {"author": first["author"], "kind": first["kind"], "url": first["url"], "path": f.get("path"), "line": f.get("line"), "thread": "resolved" in f}  # the general conversation has no threads
+            if f.get("text"):  # GitHub does not have it: the board shows this copy
+                about["text"] = f["text"]
             if not any(m["team"] for m in said):
                 outsiders.append(about)
                 continue
@@ -1053,11 +1157,13 @@ def cmd_comments(a):
             })
             known[f["id"]] = {**about, "seen": [m["id"] for m in said], "verdict": None, "approved": None}
         s["comments"], s["comments_head"] = known, pr["head"]
+        if s.get("adopted"):
+            s["base_sha"] = pr["head"]  # others may have pushed: each round reviews only its own changes
         event(s, "approve", "comments", f"{len(items)} pending")
         write_json(run / "comments.json", items)
         graph = run_graph(run, s)
-    return {"state": "OPEN", "pending": [{"id": i["id"], **known[i["id"]]} for i in items], "answered": answered,
-            "declined": declined, "outsiders": outsiders, "file": str(run / "comments.json"), "graph": graph}
+    return {"state": "OPEN", "pending": [{"id": i["id"], **known[i["id"]]} for i in items], "answered": answered, "unresolved": unresolved, "reply_language": s["reply_language"],
+            "declined": declined, "outsiders": outsiders, "not_taken": unused, "file": str(run / "comments.json"), "graph": graph}
 
 
 def is_evidence(wt, ref):
@@ -1094,6 +1200,8 @@ def cmd_verdicts(a):
                 bad.append(f"{v['id']}: `to` must be spec or build")
             bad += [f"{v['id']}: evidence `{e}` is not a line of the worktree or a commit" for e in v.get("evidence") or [] if not is_evidence(wt, str(e))]
             bad += [f"{v['id']}: conflicts_with `{o}` is not a pending comment" for o in v.get("conflicts_with") or [] if o not in pending]
+        fixed = {v.get("id") for v in found if v.get("verdict") in FIXES}
+        bad += [f"{v['id']} and {o} ask for the opposite: only one can be fixed" for v in found if v.get("id") in fixed for o in v.get("conflicts_with") or [] if o in fixed]
         if bad:
             raise Refused("verdicts.json: " + "; ".join(bad))
         for v in found:
@@ -1102,19 +1210,167 @@ def cmd_verdicts(a):
         return {"verdicts": [{"id": i, **c} for i, c in pending.items()]}
 
 
+def cmd_lessons(a):
+    """Gate for the retro: why the line let each fixed comment through, and what would stop the next one."""
+    run = Path(a.run)
+    with state_of(run) as s:
+        fixed = this_round(s)
+        if not fixed or s["stages"]["approve"]["status"] == "done":
+            raise Refused("no comment was fixed in this round")
+        found, bad = read_json(run / "retro.json"), []
+        if not isinstance(found, list) or not all(isinstance(x, dict) and isinstance(x.get("comments"), list) for x in found):
+            raise Refused("retro.json must be a list of objects with `comments`")
+        told = [i for x in found for i in x["comments"]]
+        if sorted(map(str, told)) != sorted(fixed):
+            bad.append(f"each of these must be in exactly one lesson: {', '.join(fixed)}")
+        stages, texts = [n for n in s["stages"] if n != "approve"] + ["none"] + ["outside"] * bool(s.get("adopted")), {}
+        for n, x in enumerate(found, 1):
+            if x.get("stage") not in stages:
+                bad.append(f"lesson {n}: `stage` must be one of {', '.join(stages)}")
+            if not x.get("cause"):
+                bad.append(f"lesson {n}: needs `cause`")
+            if x.get("rule") and x.get("check"):
+                bad.append(f"lesson {n}: a `rule` or a `check`, not both")
+            if x.get("rule"):
+                try:
+                    add_rule(s, x["rule"], texts)
+                except Refused as e:
+                    bad.append(f"lesson {n}: {e}")
+        if sum(bool(x.get("rule") or x.get("check")) for x in found) > 3:
+            bad.append("three rules or checks at most: keep the ones that will prevent most")
+        if bad:
+            raise Refused("retro.json: " + "; ".join(bad))
+        kept = [x for x in s.get("lessons", []) if x["round"] < s["reopened"]]
+        new = [{**{k: x.get(k) for k in ("comments", "stage", "cause", "rule", "check")}, "round": s["round"], "approved": None} for x in found]
+        s["lessons"] = kept + new
+        event(s, "approve", "lessons", f"{len(new)} causes, {sum(bool(x['rule'] or x['check']) for x in new)} proposals")
+        return {"lessons": [{"n": n, **x} for n, x in enumerate(new, 1)]}
+
+
+def this_round(s):
+    """Comments fixed since the delivered run was reopened, still without a push."""
+    return [i for i, c in s.get("comments", {}).items() if c.get("round", -1) >= s["reopened"]] if s.get("ask") else []
+
+
+def add_rule(s, rule, texts):
+    """Put the rule in `texts`, {file: new text}. The file is the contract in the main checkout, which every later run reads."""
+    if not isinstance(rule, dict) or rule.get("file") not in LESSON_FILES:
+        raise Refused(f"`rule.file` must be {' or '.join(LESSON_FILES)}")
+    said, under, old = (rule.get(k) for k in ("text", "under", "replaces"))
+    if not isinstance(said, str) or not said.strip() or "\n" in said:
+        raise Refused("`rule.text` must be one line")
+    if bool(under) == bool(old):
+        raise Refused("a rule needs `under`, the heading it goes below, or `replaces`, the line it improves")
+    path = Path(s["repo"]) / ".konstruct" / rule["file"]
+    if not path.is_file():
+        raise Refused(f"there is no {path}")
+    lines = texts.get(path, path.read_text()).split("\n")
+    if lines.count(under or old) != 1:
+        raise Refused(f"`{under or old}` must be exactly one line of {rule['file']}")
+    at = lines.index(under or old)
+    if old:
+        lines[at] = said
+    elif not re.match(r"#+ ", under):
+        raise Refused("`rule.under` must be a heading")
+    else:
+        end = next((n for n in range(at + 1, len(lines)) if re.match(r"#+ ", lines[n])), len(lines))
+        while end > at + 1 and not lines[end - 1].strip():
+            end -= 1
+        lines[end:end] = [*([""] if end == at + 1 else []), said]
+    texts[path] = "\n".join(lines)
+
+
 def cmd_decide(a):
-    """The user's decision on the verdicts. Only what they approve reaches the code."""
+    """The user's only decision: on the verdicts, the code already fixed for them and the lessons. It opens the commit and the push."""
     with state_of(a.run) as s:
+        comments, delivered = s.get("comments", {}), s["stages"]["approve"]["status"] == "done"
+        fixed = this_round(s) if not delivered else []
         # What the user declined before can be approved now, by naming it.
-        pending = {i: c for i, c in s.get("comments", {}).items() if c["approved"] is None or (c["approved"] is False and i in a.fix)}
-        if not pending or not all(c["verdict"] for c in pending.values()):
+        current = {i: c for i, c in comments.items() if c["approved"] is None or i in fixed or (c["approved"] is False and i in a.fix)}
+        if (delivered and not current and not a.resolve) or not all(c["verdict"] for c in current.values()):  # every fix may have been undone
             raise Refused("there are no verdicts to decide on; run `comments`, the judge and `verdicts` first")
-        if unknown := sorted(set(a.fix) - set(pending)):
+        if unknown := sorted(set(a.fix) - set(current)):
             raise Refused(f"not waiting for a decision: {', '.join(unknown)}")
-        for i, c in pending.items():
-            c.update(approved=i in a.fix, decision=a.user_decision)
+        if a.resolve and not s["config"]["allow"].get("thread_resolve"):
+            raise Refused("`thread_resolve` is not allowed in this repo")
+        if wrong := [i for i in a.resolve if not comments.get(i, {}).get("thread") or not comments[i]["verdict"]]:
+            raise Refused(f"not a judged thread of the PR: {', '.join(wrong)}")
+        if not delivered:
+            if not s.get("ask"):
+                raise Refused("this round does not come from comments")
+            if unfinished := [n for n in STAGES["approve"][0] if n in s["stages"] and s["stages"][n]["status"] != "done"]:
+                raise Refused(f"the code is not ready to show: {', '.join(unfinished)} must be done first")
+            if tree(s["worktree"]) != s["tree"]:
+                raise Refused("files changed after the reviews: this is not the code they approved")
+        add = [i for i in a.fix if i not in fixed]
+        undo = [i for i in fixed if i not in a.fix]
+        lessons = [x for x in s.get("lessons", []) if x["approved"] is None and x["round"] == s["round"]]
+        if not delivered and not add and not undo:
+            if fixed and sorted(i for x in lessons for i in x["comments"]) != sorted(fixed):
+                raise Refused("the retro of this round is missing: run it and `lessons` first")
+            if wrong := [n for n in a.learn if not 1 <= n <= len(lessons) or not (lessons[n - 1]["rule"] or lessons[n - 1]["check"])]:
+                raise Refused(f"these lessons propose nothing: {', '.join(map(str, wrong))}")
+            texts = {}
+            for n, x in enumerate(lessons, 1):
+                x["approved"] = n in a.learn
+                if x["approved"] and x["rule"]:
+                    add_rule(s, x["rule"], texts)
+            for path, new in texts.items():
+                path.write_text(new)
+            s["permit"] = s["tree"]
+        else:
+            s["permit"] = None
+            if a.learn or (a.resolve and (add or undo)):
+                raise Refused("the code changes first: approve the lessons and the threads to close when you approve the result")
+        for i, c in current.items():
+            c.update(approved=i in a.fix, decision=a.user_decision, resolve=False)
+        for i in a.resolve:
+            comments[i]["resolve"] = True
+        if a.reply_language:
+            s["reply_language"] = a.reply_language
         event(s, "approve", "decision", a.user_decision)
-        return {"fix": a.fix, "answer_only": [i for i in pending if i not in a.fix]}
+        return {"push": not delivered and not add and not undo, "add": add, "undo": undo,
+                "learned": [x["rule"] or x["check"] for x in lessons if x["approved"]], "answer_only": [i for i in current if i not in a.fix]}
+
+
+def cmd_resolve(a):
+    """Close in GitHub the threads the user approved to close, once what they ask is delivered and answered."""
+    run = Path(a.run)
+    s = read_json(run / "state.json")
+    allow, wanted = s["config"]["allow"], {i: c for i, c in s.get("comments", {}).items() if c.get("resolve") and not c.get("resolved")}
+    if not allow.get("thread_resolve"):
+        raise Refused("`thread_resolve` is not allowed in this repo")
+    if s["stages"]["approve"]["status"] != "done":
+        raise Refused("the fixes are not delivered yet")
+    if not wanted:
+        return {"resolved": [], "skipped": {}}
+    pr = github.pull(s["pr"])
+    if pr["error"]:
+        raise Refused(f"cannot read {s['pr']} ({pr['error']}): {pr['detail']}")
+    if git(s["worktree"], "rev-parse", "HEAD") != pr["head"]:
+        raise Refused(f"the PR is at {pr['head']}, not at the delivered commit")
+    threads, closed, skipped = {t["id"]: t for t in pr["threads"]}, [], {}
+    for i, c in wanted.items():
+        ours = lambda m: m["body"].rstrip().endswith(MARK)
+        if i not in threads:
+            skipped[i] = "it is no longer in the PR"
+        elif threads[i]["resolved"]:
+            closed.append(i)
+        elif any(not ours(m) and m["id"] not in c["seen"] for m in threads[i]["comments"]):
+            skipped[i] = "somebody wrote in it after it was judged"
+        elif allow["thread_replies"] and c["verdict"] != "nothing" and not ours(threads[i]["comments"][-1]):
+            skipped[i] = "it has no answer yet"
+        else:
+            try:
+                github.resolve(s["pr"], i)
+                closed.append(i)
+            except github.Unavailable as e:
+                skipped[i] = f"GitHub refused ({e.kind}): {e.detail}"
+    with state_of(run) as s:
+        for i in closed:
+            s["comments"][i]["resolved"] = True
+        event(s, "approve", "resolved", f"{len(closed)} closed, {len(skipped)} left open")
+    return {"resolved": closed, "skipped": skipped}
 
 
 def cmd_repair(a):
@@ -1129,17 +1385,26 @@ def cmd_repair(a):
             raise Refused("a stage is still running; finish it first")
         if not delivered and s["round"] - s["reopened"] >= limit and not a.user_decision:
             raise Refused(f"{limit} repair rounds used; ask the user, then pass --user-decision")
+        comments = s.get("comments", {})
+        if any(c["approved"] is None and not c["verdict"] for c in comments.values()):
+            raise Refused("there are comments without a verdict; run the judge and `verdicts` first")
+        fixes = [c for c in comments.values() if "round" not in c and (c["approved"] or (c["approved"] is None and c["verdict"] in FIXES))]
+        undo = [comments[i] for i in this_round(s) if comments[i]["approved"] is False] if not delivered else []
+        if delivered and not fixes and not a.user_decision:
+            raise Refused("no comment has something to fix; see `comments`, `verdicts` and `decide`")
+        if a.to == "build" and any(c["to"] == "spec" for c in fixes + undo):
+            raise Refused("one of the comments changes behaviour or tests: --to spec")
+        if s["stages"]["intake"]["status"] != "done":
+            raise Refused("finish intake first")
+        if s.get("adopted") and not s["spec"] and a.to == "build":
+            raise Refused("nobody wrote a spec for this pull request: --to spec")
+        for c in fixes:
+            c["round"] = s["round"] + 1
+        for c in undo:
+            del c["round"]
         if delivered:
-            comments = s.get("comments", {}).values()
-            if any(c["approved"] is None for c in comments):
-                raise Refused("there are comments without the user's decision; use `decide` first")
-            fixes = [c for c in comments if c["approved"] and "round" not in c]
-            if not fixes and not a.user_decision:
-                raise Refused("the user approved no comment to fix; see `comments`, `verdicts` and `decide`")
-            if a.to == "build" and any(c["to"] == "spec" for c in fixes):
-                raise Refused("an approved comment changes behaviour or tests: --to spec")
-            for c in fixes:
-                c["round"] = s["round"] + 1
+            s["ask"] = bool(fixes) or any(c["approved"] is None for c in comments.values())
+        s["permit"] = None
         s["round"] += 1
         if delivered:  # people asked for this: the agents' repair budget starts again
             s.update(reopened=s["round"], classification=None, reasons=[])
@@ -1181,6 +1446,8 @@ def cmd_clean(a):
     if Path(s["worktree"]).exists():
         if git(s["worktree"], "status", "--porcelain"):
             raise Refused(f"there is uncommitted work in {s['worktree']}")
+        if s.get("adopted") and s["stages"]["approve"]["status"] != "done" and git(s["worktree"], "rev-parse", "HEAD") != s["base_sha"]:
+            raise Refused(f"there is a commit in {s['worktree']} that was not pushed, and no branch keeps it")
         current = Path(s["repo"]) / ".konstruct" / "config.json"  # not the snapshot: a broken teardown must be fixable
         teardown = (read_json(current) if current.is_file() else s["config"])["worktree"].get("teardown")
         if teardown:
@@ -1227,6 +1494,12 @@ def text(value):
     return content
 
 
+def language(value):
+    if not re.fullmatch(r"[a-z]{2,3}(-[A-Za-z0-9]{2,8})*", value):
+        raise Refused(f"`{value}` is not a language tag, like es, en or pt-BR")
+    return value
+
+
 def main():
     # Lets `finally` restore a mutated file when the caller times out or the session closes.
     for sig in (signal.SIGTERM, signal.SIGHUP):
@@ -1252,7 +1525,9 @@ def main():
     c.add_argument("--project")
     c = add("start", cmd_start, run=False)
     c.add_argument("--repo", default=".")
-    c.add_argument("--ticket", required=True)
+    c.add_argument("--ticket", help="optional with --pr")
+    c.add_argument("--pr", help="adopt this open pull request, which no run here delivered, to attend its comments")
+    c.add_argument("--another-pr", action="store_true", help="the user wants to do the ticket although it already has an open pull request")
     c.add_argument("--url")
     c.add_argument("--restart", action="store_true")
     c = add("branch", cmd_branch)
@@ -1269,16 +1544,24 @@ def main():
     c.add_argument("--classification", choices=["safe", "human"])
     c.add_argument("--pr")
     c.add_argument("--reason", type=text, help="@file: one reason per line")
-    add("comments", cmd_comments)
+    c = add("comments", cmd_comments)
+    c.add_argument("--file", help="text file with more comments, brought by the user")
+    c.add_argument("--pieces", help="JSON list that splits --file: text, literal, and path and line when it names them")
+    c.add_argument("--reply-language", type=language, metavar="TAG", help="for this round, instead of language.replies or language.pr")
     add("verdicts", cmd_verdicts)
+    add("resolve", cmd_resolve)
+    add("lessons", cmd_lessons)
     c = add("decide", cmd_decide)
-    c.add_argument("--fix", nargs="*", default=[], metavar="ID", help="comments the user approved to fix; the others only get an answer")
+    c.add_argument("--fix", nargs="*", default=[], metavar="ID", help="comments whose fix the user approves; the others only get an answer")
+    c.add_argument("--resolve", nargs="*", default=[], metavar="ID", help="threads the user approves to close in GitHub, once delivered")
+    c.add_argument("--reply-language", type=language, metavar="TAG", help="the user wants the answers in another language")
+    c.add_argument("--learn", nargs="*", type=int, default=[], metavar="N", help="lessons the user approves, by the number `lessons` gave them")
     c.add_argument("--user-decision", type=text, required=True, help="@file: the user's words")
     c = add("repair", cmd_repair)
     c.add_argument("--to", choices=["spec", "build"], required=True)
     c.add_argument("--reason", type=text, required=True, help="@file")
     c.add_argument("--user-decision", type=text, help="@file")
-    c.add_argument("--pr-comments", action="store_true", help="reopen a delivered run to fix the PR comments the user approved, or what their own review asked for (--user-decision)")
+    c.add_argument("--pr-comments", action="store_true", help="reopen a delivered run to fix the comments that hold, or what their own review asked for (--user-decision)")
     c = add("companion", cmd_companion)
     c.add_argument("--name", required=True, help="the other repo, as `needs` names it")
     c.add_argument("--pr", help="its pull request, when no run opened it")

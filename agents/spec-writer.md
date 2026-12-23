@@ -31,6 +31,8 @@ A criterion that no automated test can prove honestly → `manual`, with the rea
 
 On a repair round read the finding that sent you back. Behaviour that already exists passes at once: mark it `guard` with the reason.
 
+`adopted` in `state.json` → the pull request is somebody else's and only its comments are fixed. For each comment to fix, add its criterion to `brief.md`, under `Acceptance criteria`, with the next free `AC` and the comment's ID, and nothing for the rest of the PR. A fix without a behaviour of its own (a name, a duplicate, dead code) → one `guard` criterion over what it touches, with the repo's own test when it has one.
+
 ## Mode `verify`
 
 The code exists and is green. Prove the tests protect it. The worktree is read-only for you; only the script touches it.

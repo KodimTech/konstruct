@@ -131,6 +131,11 @@ class Base(unittest.TestCase):
 
     def to_approve(self):
         self.to_verify()
+        self.reviews()
+        self.k("stage", "approve", "start")
+        self.artifact("pr.md")
+
+    def reviews(self):
         self.assertTrue(self.mutate()["ok"])
         self.k("stage", "verify", "done", "--verdict", "approved")
         for name in ("security", "review"):
@@ -138,8 +143,14 @@ class Base(unittest.TestCase):
         for name in ("security", "review"):
             self.artifact(f"{name}.md")
             self.k("stage", name, "done", "--verdict", "approved")
-        self.k("stage", "approve", "start")
-        self.artifact("pr.md")
+
+    def rebuild(self, code):
+        """The line again after a repair, up to the reviews."""
+        self.assertTrue(self.build(code)["ok"])
+        self.k("stage", "build", "done")
+        self.k("stage", "verify", "start")
+        self.artifact("verify.md")
+        self.reviews()
 
     def other(self, name):
         """Another repo of the same product, next to this one."""
@@ -697,7 +708,7 @@ class Review(Base):
         self.commit()
         self.k("stage", "approve", "done", "--classification", "safe")
         self.k("repair", "--to", "build", "--reason", self.text("x"), refused="already delivered")
-        self.k("repair", "--to", "build", "--pr-comments", "--reason", self.text("x"), refused="approved no comment")
+        self.k("repair", "--to", "build", "--pr-comments", "--reason", self.text("x"), refused="no comment has something")
         self.k("comments", refused="no delivered PR")
         state = self.k("show")
         self.artifact("state.json", {**state, "pr": "https://github.com/acme/shop/pull/7"})
@@ -715,7 +726,9 @@ class Review(Base):
                 "title": "T", "state": state, "isDraft": False, "mergeable": "MERGEABLE", "reviewDecision": None, "headRefOid": head, "additions": 1, "deletions": 0, "commits": {"nodes": []},
                 "reviews": {"nodes": []}, "comments": {"nodes": [note("G", body="and the docs?")]}, "reviewThreads": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}}}}}))
 
-        (self.tmp / "tools/gh").write_text(f'#!/bin/sh\ncase "$*" in */files*) echo "[[]]";; *) cat {self.tmp}/pr.json;; esac\n')
+        (self.tmp / "tools/gh").write_text(f"""#!/bin/sh
+case "$*" in */files*) echo "[[]]";; *resolveReviewThread*) echo "$6" >> {self.tmp}/closed; echo '{{"data":{{"resolveReviewThread":{{}}}}}}';; *) cat {self.tmp}/pr.json;; esac
+""")
         (self.tmp / "tools/gh").chmod(0o755)
         pr(state="MERGED")
         self.assertEqual(self.k("comments"), {"state": "MERGED", "pending": []})
@@ -725,6 +738,7 @@ class Review(Base):
         out = self.k("comments")
         self.assertEqual([(c["id"], c["author"]) for c in out["pending"]], [("T1", "boss"), ("T2", "copilot-pull-request-reviewer"), ("G", "boss")])
         self.assertEqual([c["author"] for c in out["outsiders"]], ["copilot-fan"])
+        self.assertEqual(out["reply_language"], "es")  # the PR's, while nothing else is asked
         given = (self.run_dir / "comments.json").read_text()  # what the judge reads: no names
         self.assertEqual([n for n in ("boss", "stranger", "copilot", "OWNER", "github.com") if n in given], [])
         self.assertEqual([(m["speaker"], m["outsider"]) for m in json.loads(given)[0]["messages"]], [(1, False), (2, True)])
@@ -736,12 +750,14 @@ class Review(Base):
                             ({"evidence": ["../../etc/passwd:1"]}, "outside the worktree"), ({"id": "T9"}, "exactly one verdict"), ({"to": "main"}, "spec or build"), ({"conflicts_with": ["T9"]}, "conflicts_with")):
             self.artifact("verdicts.json", [{**good[0], **change}, *good[1:]])
             self.k("verdicts", refused=why)
+        self.artifact("verdicts.json", [{**good[0], "conflicts_with": ["T2"]}, {**good[0], "id": "T2"}, good[2]])
+        self.k("verdicts", refused="only one can be fixed")
+        self.k("repair", "--to", "build", "--pr-comments", "--reason", self.text("x"), refused="without a verdict")
         self.artifact("verdicts.json", good)
         (self.wt / "calc.py").write_text((self.wt / "calc.py").read_text() + "# judge\n")
         self.k("verdicts", refused="read-only")
         self.git("checkout", "-q", "calc.py", cwd=self.wt)
         self.assertEqual([v["author"] for v in self.k("verdicts")["verdicts"]], ["boss", "copilot-pull-request-reviewer", "boss"])
-        self.k("repair", "--to", "build", "--pr-comments", "--reason", self.text("x"), refused="without the user's decision")
         self.k("decide", "--user-decision", self.text("x"), "--fix", "T3", refused="T3")
         self.assertEqual(self.k("decide", "--user-decision", self.text("only the first"), "--fix", "T1")["answer_only"], ["T2", "G"])
         # Decided comments and our own replies do not come back; a new message does, with what was said before.
@@ -758,6 +774,25 @@ class Review(Base):
         self.assertEqual([c["id"] for c in self.k("comments")["declined"]], ["T2"])
         self.k("decide", "--user-decision", self.text("ok"), refused="no verdicts")
         self.k("decide", "--user-decision", self.text("now yes"), "--fix", "T2")
+        # Threads are closed only with permission, answered, and with nothing new in them.
+        close = lambda *ids: ("decide", "--user-decision", self.text("close"), "--fix", "--resolve", *ids)
+        self.k(*close("T1"), refused="not allowed")
+        self.k("resolve", refused="not allowed")
+        state = self.k("show")
+        state["config"]["allow"].update(thread_replies=True, thread_resolve=True)
+        self.artifact("state.json", state)
+        self.k(*close("G"), refused="not a judged thread")
+        self.k("decide", "--user-decision", self.text("x"), "--reply-language", "$(x)", "--resolve", "T1", refused="language tag")
+        before = self.k("show")["comments"]["T1"]["approved"]
+        self.k(*close("T1", "T2"), "--reply-language", "pt-BR")
+        self.assertEqual((self.k("show")["comments"]["T1"]["approved"], self.k("show")["reply_language"]), (before, "pt-BR"))
+        out = self.k("resolve")
+        self.assertEqual((out["resolved"], out["skipped"]), (["T1"], {"T2": "it has no answer yet"}))
+        threads["T2"] += [note("late", body="wait"), note("r2", body="Done.\n<!-- konstruct -->")]
+        pr()
+        self.assertEqual(self.k("resolve")["skipped"], {"T2": "somebody wrote in it after it was judged"})
+        self.assertEqual((self.tmp / "closed").read_text().split(), ["id=T1"])  # once, and nothing else
+        del threads["T2"][-2:]
         threads["T2"].append(note("h", body="and a test"))
         pr()
         self.k("comments")
@@ -771,6 +806,106 @@ class Review(Base):
         self.assertEqual((s["status"], s["classification"], s["stages"]["build"]["status"]), ("running", None, "pending"))
         self.k("repair", "--to", "build", "--reason", self.text("own round"))  # the limit of 1 counts from here
         self.k("repair", "--to", "build", "--reason", self.text("another"), refused="ask the user")
+
+    def judged(self, *verdicts):
+        """A run delivered without a PR, whose comments came in a file, one line each."""
+        self.config["limits"]["repair_rounds"] = 2
+        self.save_config()
+        (self.repo / ".konstruct/conventions.md").write_text("# Conventions\n\n## Money\n\n- Use cents.\n\n## Git\n")
+        self.to_approve()
+        self.commit()
+        self.k("stage", "approve", "done", "--classification", "safe")
+        lines = [f"comment number {n}" for n in range(len(verdicts))]
+        (self.tmp / "notes.md").write_text("Review by Ana\n\n" + "\n".join(f"- {x}" for x in lines))
+        self.artifact("pieces.json", [{"text": x} for x in lines])
+        ids = [c["id"] for c in self.k("comments", "--file", self.tmp / "notes.md", "--pieces", self.run_dir / "pieces.json")["pending"]]
+        about = {"reason": "r", "evidence": ["calc.py:2"], "fix": "f", "to": "build", "reply": "no"}
+        self.artifact("verdicts.json", [{"id": i, "verdict": v, **about} for i, v in zip(ids, verdicts)])
+        self.k("verdicts")
+        return ids
+
+    def test_comments_from_a_file(self):
+        self.to_approve()
+        self.commit()
+        self.k("stage", "approve", "done", "--classification", "safe")
+        notes = self.tmp / "notes.md"
+        notes.write_text("# From the call\n\n1. calc.py:2 the fee\n   is wrong\n2. the fee\n\nThanks!")
+        take = lambda *pieces: (self.artifact("pieces.json", list(pieces)), ("comments", "--file", notes, "--pieces", self.run_dir / "pieces.json"))[1]
+        self.k("comments", "--file", notes, refused="go together")
+        for piece, why in (({"text": "the fee is right"}, "not the literal text"), ({"text": " "}, "list of objects"), ({"text": "the fee", "line": "2"}, "a number")):
+            self.k(*take(piece), refused=why)
+        self.k(*take({"text": "Thanks!"}, {"text": "Thanks!"}), refused="used twice")
+        # The short one is also inside the long one, and comes first.
+        out = self.k(*take({"text": "the fee"}, {"text": "the fee\nis wrong", "path": "calc.py", "line": 2}))
+        self.assertEqual([(c["path"], c["line"], c["text"], c["kind"], c["author"]) for c in out["pending"]],
+                         [("calc.py", 2, "the fee\nis wrong", "file", "notes.md"), (None, None, "the fee", "file", "notes.md")])
+        self.assertEqual(out["not_taken"], ["# From the call 1. calc.py:2", "Thanks!"])
+        self.assertNotIn("notes.md", (self.run_dir / "comments.json").read_text())
+        ids = [c["id"] for c in out["pending"]]
+        self.artifact("verdicts.json", [{"id": i, "verdict": "nothing", "reason": "r"} for i in ids])
+        self.k("verdicts")
+        self.assertFalse(self.k("decide", "--user-decision", self.text("ok"))["push"])  # nothing was fixed: only answers
+        self.assertEqual(self.k(*take({"text": "the fee"}))["pending"], [])  # the same file again brings nothing new
+
+    def test_one_permission_before_the_push(self):
+        one, two, scope, no = self.judged("applies", "other_fix", "scope", "rejected")
+        self.k("repair", "--to", "build", "--pr-comments", "--reason", self.text("fix"))
+        s = self.k("show")["comments"]
+        self.assertEqual([s[i].get("round") for i in (one, two, scope, no)], [1, 1, None, None])  # nobody codes a scope alone
+        yes = ("decide", "--user-decision", self.text("yes"), "--fix", one, two)
+        self.k(*yes, refused="must be done first")
+        self.rebuild("def fee(x):\n    return x * 10 // 100  # both\n")
+        self.k("stage", "approve", "start", refused="has not seen this code")
+        self.k(*yes, refused="retro of this round is missing")
+
+        conventions = self.repo / ".konstruct/conventions.md"
+        rule = {"file": "conventions.md", "text": "- Round down.", "under": "## Money"}
+        good = {"comments": [one, two], "stage": "review", "cause": "c", "rule": rule}
+        for change, why in (({"comments": [one]}, "exactly one lesson"), ({"stage": "approve"}, "must be one of"), ({"cause": ""}, "needs `cause`"), ({"check": "lint"}, "not both"),
+                            ({"rule": {**rule, "file": "../../CLAUDE.md"}}, "rule.file"), ({"rule": {**rule, "text": "a\nb"}}, "one line"), ({"rule": {**rule, "under": "## Nope"}}, "exactly one line"),
+                            ({"rule": {**rule, "under": "- Use cents."}}, "a heading"), ({"rule": {**rule, "replaces": "- Use cents."}}, "needs `under`")):
+            self.artifact("retro.json", [{**good, **change}])
+            self.k("lessons", refused=why)
+        self.artifact("retro.json", [{**good, "comments": [one]}, {**good, "comments": [two], "rule": {**rule, "text": "- Use whole cents.", "under": None, "replaces": "- Use cents."}}])
+        before = conventions.read_text()
+        self.k("lessons")
+        self.assertEqual(conventions.read_text(), before)  # proposed, not written
+
+        # They reject one and ask for another: the code goes back, and that needs their yes again.
+        self.k("decide", "--user-decision", self.text("x"), "--fix", one, "--learn", "1", refused="the code changes first")
+        out = self.k("decide", "--user-decision", self.text("not the second; do the third"), "--fix", one, scope)
+        self.assertEqual((out["push"], out["add"], out["undo"]), (False, [scope], [two]))
+        self.k("stage", "approve", "start", refused="has not seen this code")
+        self.k("repair", "--to", "build", "--reason", self.text("undo one, add one"), "--user-decision", self.text("not the second; do the third"))
+        self.rebuild("def fee(x):\n    return x * 10 // 100  # first and third\n")
+        self.artifact("retro.json", [{**good, "comments": [one]}, {**good, "comments": [scope], "rule": {**rule, "text": "- Use whole cents.", "under": None, "replaces": "- Use cents."}}])
+        self.k("lessons")
+        yes = ("decide", "--user-decision", self.text("yes"), "--fix", one, scope, "--learn")
+        self.k(*yes, "3", refused="propose nothing")
+        (self.wt / "calc.py").write_text("late\n")
+        self.k(*yes, "1", refused="not the code they approved")
+        (self.wt / "calc.py").write_text("def fee(x):\n    return x * 10 // 100  # first and third\n")
+        out = self.k(*yes, "1", "2")
+        self.assertEqual((out["push"], len(out["learned"]), out["answer_only"]), (True, 2, []))
+        self.assertEqual(conventions.read_text(), "# Conventions\n\n## Money\n\n- Use whole cents.\n- Round down.\n\n## Git\n")
+        self.k("stage", "approve", "start")
+        self.artifact("pr.md")
+        self.commit()
+        self.k("stage", "approve", "done", "--classification", "safe")
+        s = self.k("show")
+        self.assertEqual({i: c["approved"] for i, c in s["comments"].items()}, {one: True, two: False, scope: True, no: False})
+        self.assertEqual([x["approved"] for x in s["lessons"]], [True, True])
+        self.k("lessons", refused="no comment was fixed")
+
+    def test_every_fix_can_be_undone(self):
+        [one] = self.judged("applies")
+        self.k("repair", "--to", "build", "--pr-comments", "--reason", self.text("fix"))
+        self.rebuild("def fee(x):\n    return x * 10 // 100  # fixed\n")
+        self.assertEqual(self.k("decide", "--user-decision", self.text("no"))["undo"], [one])
+        self.k("repair", "--to", "build", "--reason", self.text("undo"), "--user-decision", self.text("no"))
+        self.rebuild("def fee(x):\n    return x * 10 // 100\n")
+        self.assertTrue(self.k("decide", "--user-decision", self.text("now yes"))["push"])
+        self.k("stage", "approve", "start")
 
     def test_reopening_a_review_needs_the_user(self):
         self.to_verify()
@@ -803,7 +938,7 @@ class Review(Base):
         self.assertEqual(list(code), [".gitignore", "calc.py"])
         self.assertIn("-    return 0\n+", code["calc.py"])
         self.assertTrue(code[".gitignore"].startswith("@@ -1 +1 @@\n __pycache__/\n .env\n"))
-        self.k("repair", "--to", "build", "--pr-comments", "--reason", self.text("x"), refused="approved no comment")
+        self.k("repair", "--to", "build", "--pr-comments", "--reason", self.text("x"), refused="no comment has something")
         self.k("repair", "--to", "build", "--pr-comments", "--reason", self.text("x"), "--user-decision", self.text("change the label"))
 
     def test_default_sensitive_paths(self):
@@ -823,6 +958,154 @@ class Review(Base):
         self.config["human_review"]["paths"] = []
         self.save_config()
         self.assertTrue(self.k("risk")["must_be_human"])
+
+
+class Adopt(Base):
+    """A pull request that no run here delivered: made by hand on a branch of a GitHub repository."""
+    URL = "https://github.com/acme/shop/pull/7"
+
+    def setUp(self):
+        super().setUp()
+        self.git("init", "-q", "--bare", "-b", "main", str(self.tmp / "hub.git"))
+        self.git("remote", "add", "origin", "https://github.com/acme/shop.git")
+        self.git("config", f"url.{self.tmp}/hub.git.insteadOf", "https://github.com/acme/shop.git")
+        self.git("push", "-q", "origin", "main")
+        self.git("switch", "-qc", "feat/SHOP-1-fee")  # the author still has it checked out
+        (self.repo / "calc.py").write_text("def fee(x):\n    return x // 10\n")
+        self.git("commit", "-qam", "by hand")
+        self.git("push", "-q", "origin", "feat/SHOP-1-fee")
+        self.config["repo"]["remote"] = "origin"
+        self.config["allow"].update(push=True, pr=True)
+        self.save_config()
+        (self.tmp / "tools/gh").write_text(f"""#!/bin/sh
+[ -f {self.tmp}/down ] && echo 'error connecting to api.github.com' >&2 && exit 1
+case "$*" in *pulls*state=open*) cat {self.tmp}/open.json;; */files*) echo "[[]]";; *"repos/acme/shop") echo '{{"full_name": "kodim/shop"}}';; *viewerPermission*) cat {self.tmp}/origin.json;; *) cat {self.tmp}/pr.json;; esac
+""")
+        (self.tmp / "tools/gh").chmod(0o755)
+        self.open()
+        self.origin()
+
+    def open(self, title="Fee", ref="feat/SHOP-1-fee", body=None):
+        (self.tmp / "open.json").write_text(json.dumps([[], [{"html_url": self.URL, "title": title, "body": body, "head": {"ref": ref}}]]))
+
+    def origin(self, state="OPEN", fork=False, permission="WRITE"):
+        pr = {"title": "Fee by hand", "state": state, "isCrossRepository": fork, "headRefName": "feat/SHOP-1-fee", "baseRefName": "main"}
+        (self.tmp / "origin.json").write_text(json.dumps({"data": {"repository": {"viewerPermission": permission, "pullRequest": pr}}}))
+
+    def comments(self, *ids):
+        nodes = [{"id": i, "isResolved": False, "isOutdated": False, "path": "calc.py", "line": 2, "startLine": None, "diffSide": "RIGHT", "comments": {"nodes": [
+            {"id": f"c-{i}", "url": self.URL, "body": "wrong", "createdAt": "2026-01-01T00:00:00Z", "diffHunk": "@@", "authorAssociation": "OWNER", "author": {"login": "boss", "__typename": "User"}}]}} for i in ids]
+        (self.tmp / "pr.json").write_text(json.dumps({"data": {"repository": {"pullRequest": {
+            "title": "T", "state": "OPEN", "isDraft": False, "mergeable": "MERGEABLE", "reviewDecision": None, "headRefOid": self.git("ls-remote", "origin", "refs/heads/feat/SHOP-1-fee").split()[0],
+            "additions": 1, "deletions": 0, "commits": {"nodes": []}, "reviews": {"nodes": []}, "comments": {"nodes": []}, "reviewThreads": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}}}}}))
+
+    def test_a_ticket_with_an_open_pr_stops_before_anything_exists(self):
+        ticket = ("start", "--ticket", "SHOP-1", "--url", "https://tracker.example/SHOP-1")
+        for seen in ({}, {"ref": "x", "title": "[shop-1] Fee"}, {"ref": "x", "body": "Closes SHOP-1"}, {"ref": "x", "body": "See https://tracker.example/SHOP-1."}):
+            self.open(**seen)
+            self.assertIn(self.URL, self.k(*ticket, refused="already has an open pull request")["refused"])
+        self.assertEqual((self.k("list"), len(self.git("worktree", "list").splitlines())), ([], 1))
+        for other in ({"ref": "feat/SHOP-12"}, {"ref": "x", "title": "XSHOP-1"}, {"ref": "x", "body": "Unlike SHOP-1, this one"}):
+            self.open(**other)
+            out = self.k(*ticket)
+            self.run_dir = Path(out["run"])
+            self.assertEqual((out["mode"], out["prs_not_checked"]), ("new", None))
+            self.k("clean")
+            shutil.rmtree(self.run_dir)
+        self.open()
+        (self.tmp / "down").touch()
+        out = self.k(*ticket)  # without GitHub it cannot know, and says so
+        self.assertIn("network", out["prs_not_checked"])
+        (self.tmp / "down").unlink()
+        self.assertEqual(self.k(*ticket)["mode"], "resume")  # its own run is never stopped
+        self.run_dir = Path(out["run"])
+        self.k("clean")
+        self.k(*ticket, "--restart", refused="already has an open pull request")
+        self.assertTrue((self.run_dir / "state.json").exists())
+        self.assertEqual(self.k(*ticket, "--restart", "--another-pr")["mode"], "new")
+
+    def test_what_cannot_be_adopted(self):
+        self.k("start", refused="--ticket or --pr")
+        self.k("start", "--ticket", self.URL, refused="use --pr")
+        self.k("start", "--ticket", "x", "--url", f"{self.URL}/files", refused="use --pr")
+        self.k("start", "--pr", "https://example.com/1", refused="is not a pull request")
+        self.k("start", "--pr", "https://github.com/acme/web/pull/7", refused="not of this repo")
+        for case, why in (({"state": "MERGED"}, "is merged"), ({"fork": True}, "from a fork"), ({"permission": "READ"}, "cannot push")):
+            self.origin(**case)
+            self.k("start", "--pr", self.URL, refused=why)
+        self.origin()
+        self.config["allow"].update(push=False, pr=False)
+        self.save_config()
+        self.k("start", "--pr", self.URL, refused="needs `push`")
+        self.assertEqual(self.k("list"), [])
+        self.config["allow"].update(push=True)
+        self.save_config()
+        self.k("start", "--pr", self.URL.replace("acme", "kodim"))  # the repo moved and the remote keeps its old name
+
+    def test_comments_of_somebody_elses_pr(self):
+        out = self.k("start", "--pr", f"{self.URL}/files")
+        self.run_dir, self.wt, s = Path(out["run"]), Path(out["state"]["worktree"]), out["state"]
+        head = self.git("rev-parse", "HEAD")
+        self.assertEqual((s["ticket"], s["title"], s["branch"], s["pr"], s["base_sha"]), ("PR-7", "Fee by hand", "feat/SHOP-1-fee", self.URL, head))
+        self.assertIn("x // 10", (self.wt / "calc.py").read_text())
+        self.comments("T1", "T2")
+        self.k("comments", refused="finish intake first")
+        self.k("stage", "intake", "start")
+        self.assertEqual(self.k("show")["status"], "running")
+        self.artifact("brief.md", "# Fee\n\n- [ ] AC1: from the ticket")
+        self.k("stage", "intake", "done", refused="has no AC yet")
+        self.artifact("brief.md", "# Fee\n\nWhat it does.")
+        self.k("stage", "intake", "done")
+        self.assertEqual((self.k("show")["status"], self.k("start", "--ticket", "SHOP-1", "--pr", self.URL)["mode"]), ("done", "resume"))  # found by its PR
+
+        self.assertEqual([c["id"] for c in self.k("comments")["pending"]], ["T1", "T2"])
+        about = {"reason": "r", "evidence": ["calc.py:2"], "fix": "f", "to": "build", "reply": "no"}
+        self.artifact("verdicts.json", [{"id": "T1", "verdict": "applies", **about}, {"id": "T2", "verdict": "rejected", **about}])
+        self.k("verdicts")
+        self.k("repair", "--pr-comments", "--to", "build", "--reason", self.text("x"), refused="--to spec")
+        self.k("repair", "--pr-comments", "--to", "spec", "--reason", self.text("x"))
+        self.artifact("brief.md", "# Fee\n\n- [ ] AC1: zero is free (T1)")
+        self.k("stage", "spec", "start")
+        (self.wt / "test_fee.py").write_text(TEST.format(expected=11).replace("fee(100)", "fee(105)"))
+        self.artifact("spec.md")
+        self.artifact("spec.json", {"criteria": [{"id": "AC1", "tests": ["test_fee.py"], "run": RUN, "red_match": "10 != 11"}]})
+        self.assertTrue(self.k("check", "red")["ok"])
+        self.k("stage", "spec", "done")
+        self.assertTrue(self.build("def fee(x):\n    return (x + 9) // 10\n")["ok"])
+        self.k("stage", "build", "done")
+        self.k("stage", "verify", "start")
+        self.artifact("verify.md")
+        self.artifact("mutations.json", [{"ac": "AC1", "file": "calc.py", "old": "+ 9", "new": "+ 0"}])
+        self.assertTrue(self.k("check", "mutate")["ok"])
+        self.k("stage", "verify", "done", "--verdict", "approved")
+        for name in ("security", "review"):
+            self.k("stage", name, "start")
+            self.artifact(f"{name}.md")
+            self.k("stage", name, "done", "--verdict", "approved")
+        self.artifact("retro.json", [{"comments": ["T1"], "stage": "outside", "cause": "c"}])
+        self.k("lessons")
+        self.assertTrue(self.k("decide", "--user-decision", self.text("yes"), "--fix", "T1")["push"])
+        self.k("stage", "approve", "start")
+        self.artifact("pr.md")
+        self.commit()
+        self.k("clean", refused="was not pushed")
+        self.git("push", "-q", "origin", "HEAD:refs/heads/feat/SHOP-1-fee", cwd=self.wt)
+        done = ("stage", "approve", "done", "--classification")
+        self.k(*done, "human", "--pr", "https://github.com/acme/shop/pull/8", refused="never open another")
+        self.k(*done, "safe", "--pr", self.URL, refused="did not write or review the rest")
+        self.k(*done, "human", "--pr", self.URL)  # no guide: its review is of who opened it
+        self.assertEqual(self.git("rev-parse", "HEAD"), head)  # the author's checkout was not touched
+
+        # Later, the author pushes: the next round reviews only what comes after.
+        self.git("pull", "-q", "--ff-only", "origin", "feat/SHOP-1-fee")
+        self.git("commit", "-q", "--allow-empty", "-m", "more by hand")
+        self.git("push", "-q", "origin", "feat/SHOP-1-fee")
+        self.git("pull", "-q", "--ff-only", "origin", "feat/SHOP-1-fee", cwd=self.wt)
+        self.comments("T1", "T3")
+        self.assertEqual([c["id"] for c in self.k("comments")["pending"]], ["T3"])
+        self.assertEqual(self.k("show")["base_sha"], self.git("rev-parse", "HEAD"))
+        self.k("clean")
+        self.assertEqual(self.k("start", "--pr", self.URL, "--restart")["state"]["ticket"], "PR-7")
 
 
 class Board(Base):
@@ -893,7 +1176,7 @@ case "$*" in *pulls/7/files*) cat {answers}/files;; *p0:repository*) cat {answer
         (answers / "page1").write_text(page([1, 2], after="next"))
         (answers / "page2").write_text(page([3]))
         (answers / "files").write_text(json.dumps([[{"filename": "calc.py", "status": "modified", "additions": 1, "deletions": 0, "patch": "@@ -1 +1 @@\n+x"}], [{"filename": "logo.png", "status": "added", "additions": 0, "deletions": 0}]]))
-        (answers / "counts").write_text(json.dumps({"data": {"p0": {"pullRequest": {"state": "OPEN", "isDraft": True, "reviewThreads": {"nodes": [{"isResolved": True}, {"isResolved": False}]}}}}}))
+        (answers / "counts").write_text(json.dumps({"data": {"p0": {"pullRequest": {"state": "OPEN", "isDraft": True, "reviewThreads": {"nodes": [{"id": "t2", "isResolved": True}, {"id": "t1", "isResolved": False}]}}}}}))
 
         code = f"import sys, json; sys.path.insert(0, {str(ROOT / 'scripts')!r}); sys.dont_write_bytecode = True; import github; u = {url!r}; show = lambda x: print(json.dumps(x));"
 
@@ -921,7 +1204,7 @@ case "$*" in *pulls/7/files*) cat {answers}/files;; *p0:repository*) cat {answer
         (self.tmp / "gh-away").rename(self.tmp / "tools/gh")
         (answers / "error").unlink()
         calls.write_text("")
-        self.assertEqual(ask("show(github.pending([u])); show(github.pending([u]))"), [{url: {"state": "OPEN", "draft": True, "open": 1}}] * 2)
+        self.assertEqual(ask("show(github.pending([u])); show(github.pending([u]))"), [{url: {"state": "OPEN", "draft": True, "open": 1, "ids": ["t1"]}}] * 2)
         self.assertEqual(calls.read_text().count("graphql"), 1)
         # Through the board: only a run's own pull request can be read.
         port = "45919"
@@ -936,7 +1219,7 @@ case "$*" in *pulls/7/files*) cat {answers}/files;; *p0:repository*) cat {answer
 
         run = get("/api/runs")[1]["runs"][0]["run"]
         self.assertEqual(get(f"/api/pr?run={run}")[1]["name"], "acme/shop#7")
-        self.assertEqual(get("/api/pending")[1], {run: {"state": "OPEN", "draft": True, "open": 1}})
+        self.assertEqual(get("/api/pending")[1], {run: {"state": "OPEN", "draft": True, "open": 1, "ids": ["t1"]}})
         self.assertEqual(get("/api/pr?run=" + url)[0], 404)
         # Approving takes it out of draft, once, and only when the board's own page asks.
         draft = lambda is_draft: (answers / "draft").write_text(json.dumps({"data": {"repository": {"pullRequest": {"id": "PR_7", "isDraft": is_draft}}}}))
@@ -950,7 +1233,7 @@ case "$*" in *pulls/7/files*) cat {answers}/files;; *p0:repository*) cat {answer
         self.assertEqual(calls.read_text(), "")
         self.assertEqual(get(press, "POST", **ours), (200, {"error": None}))
         self.assertIn("id=PR_7", calls.read_text())
-        self.assertEqual(get("/api/pending")[1], {run: {"state": "OPEN", "draft": False, "open": 1}})
+        self.assertEqual(get("/api/pending")[1], {run: {"state": "OPEN", "draft": False, "open": 1, "ids": ["t1"]}})
         draft(False)
         self.assertEqual(get(press, "POST", **ours), (200, {"error": None}))
         self.assertEqual(calls.read_text().count("mutation"), 1)
@@ -1024,6 +1307,29 @@ const document = { createElement: t => new N(t), getElementById: id => page_[id]
                 if case["guide"]:
                     self.assertIn("Te falta 1 de 2" if case["events"] else "2 pasos", shown)
                 self.assertEqual("Ver por qué" in shown, case["round"] == 1 and case["status"] in ("running", "blocked"))
+
+        # The comments as a stop of the line, from what gh reads to the permission.
+        done, note = {**cases[-2], "tree": "b", "round": 1, "reopened": 1}, {"verdict": "applies", "approved": None, "round": 1, "seen": ["a"], "reason": "r"}
+        fixing = {**done, "status": "running", "ask": True, "permit": None, "classification": None, "stages": {**stages("done"), "approve": {"status": "pending"}}, "comments": {"T1": note}}
+        lesson = [{"round": 1, "comments": ["T1"], "stage": "review", "cause": "c", "approved": None}]
+        run = """
+const pull = { r: { state: 'OPEN', open: 1, ids: ['T1'] } }
+console.log(JSON.stringify(JSON.parse(process.argv[1]).map(([r, live]) => { pulls = live ? pull : {}; runs = [r]; draw(); return [talks(r), page_.main.text.includes('Espera tu permiso para el push') || where(r).includes('permiso')] })))"""
+        states = [[done, False], [done, True], [{**done, "comments": {"T1": {**note, "verdict": None}}}, True], [{**done, "comments": {"T1": {**note, "round": None}}}, True],
+                  [{**fixing, "stages": stages("pending")}, True], [fixing, True], [{**fixing, "lessons": lesson}, True], [{**fixing, "lessons": lesson, "permit": "b"}, True],
+                  [{**done, "comments": {"T1": {**note, "approved": True}}}, True], [{**done, "pr": None}, False]]
+        r = subprocess.run(["node", "-e", dom + code + run, "--", json.dumps(states)], capture_output=True, text=True, timeout=20)
+        self.assertEqual(r.stderr, "")
+        self.assertEqual(json.loads(r.stdout), [[["pending", "En vivo"], False], [["changes", "1 sin juzgar"], False], [["running", "Juzgando"], False], [["changes", "Espera tu respuesta"], False],
+            [["running", "Corrigiendo"], False], [["running", "Corrigiendo"], False], [["changes", "Espera tu permiso"], True], [["running", "Respondiendo"], False], [["done", "Atendidos"], False], [None, False]])
+
+        # Somebody else's pull request: the stages it never went through do not look done.
+        adopted = {**done, "adopted": True, "classification": None, "stages": {**{k: {"status": "done", "skipped": True} for k in stages("done")}, "intake": {"status": "done"}}}
+        r = subprocess.run(["node", "-e", dom + code + "\nruns = [JSON.parse(process.argv[1])]; draw(); console.log(JSON.stringify([page_.main.text, where(runs[0])]))", "--", json.dumps(adopted)], capture_output=True, text=True, timeout=20)
+        self.assertEqual(r.stderr, "")
+        shown, state = json.loads(r.stdout)
+        self.assertEqual((shown.count("Fuera de konstruct"), shown.count("Listo"), state), (6, 1, "PR de otros"))
+        self.assertIn("PR adoptado", shown)
 
         # One ticket in two repos: a card that says what is missing, until its pull request exists.
         api = {**cases[-2], "run": "api", "repo": "/api", "repo_name": "api", "needs": [{"repo": "/web", "name": "web", "branch": "feat/x", "files": ["schema.graphql"], "met": None}]}
@@ -1119,6 +1425,24 @@ console.log(JSON.stringify([diff(file, [at('new', 6, 'RIGHT'), at('old', 6, 'LEF
         self.assertEqual(table.split("\n"), ["<far>", "<gone>", "@@ -5,3 +5,3 @@ f", "5|5| a", "6||-b", "<old>", "|6|+c", "<new>", "7|7| d"])
         self.assertIn("binario", binary)
         self.assertEqual(texts, list(cases.values()))
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_comments_by_verdict(self):
+        html = (ROOT / "scripts/board.html").read_text()
+        code = html[html.index("const ours ="):html.index("function drawTalks(")]
+        said = lambda i, team=True, body="x": {"id": i, "team": team, "body": body}
+        live = {"threads": [{"id": "new", "resolved": False, "comments": [said("a")]}, {"id": "fixed", "resolved": False, "comments": [said("b"), said("c", body="Done.\n\n<!-- konstruct -->")]},
+                            {"id": "again", "resolved": False, "comments": [said("d"), said("e")]}, {"id": "stranger", "resolved": False, "comments": [said("f", team=False)]},
+                            {"id": "closed", "resolved": True, "comments": [said("g")]}],
+                "talk": [said("general"), said("empty", body=" "), said("mine", body="Done.\n<!-- konstruct -->")]}
+        known = {"fixed": {"verdict": "applies", "seen": ["b"]}, "again": {"verdict": "rejected", "seen": ["d"]}, "md-1": {"kind": "file", "author": "n.md", "text": "t", "verdict": "scope", "seen": ["md-1"]}}
+        run = "const [d, k] = JSON.parse(process.argv[1]); console.log(JSON.stringify([heardIn(d, k), heardIn({ error: 'network' }, k)].map(x => x.map(([n, l]) => [n, l.map(t => t.id)]))))"
+        r = subprocess.run(["node", "-e", code + run, "--", json.dumps([live, known])], capture_output=True, text=True, timeout=20)
+        self.assertEqual(r.stderr, "")
+        full, offline = json.loads(r.stdout)
+        self.assertEqual(full, [["Por juzgar", ["new", "again", "general"]], ["Proceden", ["fixed"]], ["Necesitan tu decisión", ["md-1"]],
+                                ["De personas sin acceso de escritura: nadie actúa sobre ellos", ["stranger"]], ["Resueltos en GitHub", ["closed"]]])
+        self.assertEqual(offline, [["Necesitan tu decisión", ["md-1"]]])
 
     @unittest.skipUnless(sys.platform == "darwin", "launchd")
     def test_always_survives_plugin_updates(self):

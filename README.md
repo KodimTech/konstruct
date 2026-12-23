@@ -38,12 +38,20 @@ Ponytail se instala como dependencia. Para probar sin instalar: `claude --plugin
 ```
 /konstruct:init            detecta el repo, te entrevista y escribe .konstruct/
 /konstruct:run KATHY-142   ejecuta un ticket (ID, URL o archivo markdown) o retoma el que quedó a medias
+/konstruct:run <URL del PR>  atiende los comentarios de un PR abierto, también si no lo hizo konstruct
 /konstruct:board           abre la web local, desde cualquier carpeta; `always` la deja siempre encendida, `stop` la apaga
 ```
 
 - **Un ticket por run**, cada uno en su worktree. Para varios, abre una sesión por ticket: el board los muestra todos.
 - **Los comentarios del PR, en vivo:** cada tarea con PR en GitHub tiene "Cambios y comentarios" en el board, con el diff, cada hilo bajo su línea y si es de Copilot, de otro bot o de una persona. Lee con tu sesión de `gh` cada 15 s mientras lo miras; no responde ni resuelve nada.
-- **Para atender los comentarios de un PR ya entregado**, repite `/konstruct:run` con el mismo ticket. Un juez que no escribió el código examina cada comentario, sin saber quién lo hizo, y dice con evidencia si procede, si procede con otro arreglo o si no procede. **Tú decides** antes de que cambie una línea, y los veredictos quedan en el board junto a cada hilo.
+- **Para atender los comentarios de un PR ya entregado**, repite `/konstruct:run` con el mismo ticket. Un juez que no escribió el código examina cada comentario, sin saber quién lo hizo, y dice con evidencia si procede, si procede con otro arreglo o si no procede. Lo que procede se corrige y pasa otra vez por toda la línea. **Te pregunta una sola vez, antes del push**, con los veredictos, el cambio, las respuestas y el retro. Lo que cambia el alcance del ticket no se programa sin tu decisión.
+- **Los hilos quedan resueltos:** con ese mismo permiso, konstruct responde y resuelve en GitHub los hilos corregidos, los que ya estaban bien y los de bots. El de una persona cuyo comentario no procede queda abierto para que pueda contestar, salvo que pidas cerrarlo. Si alguien escribió después de juzgarlo, no se cierra.
+- **El idioma de las respuestas** es `language.replies`, o el del PR si no lo defines. Para una sola vez, dilo en el comando: `/konstruct:run KATHY-142 responde en inglés`.
+- **En un PR que no hizo konstruct**, o que entregó en otra máquina: `/konstruct:run <URL del PR>`. Lo adopta sobre su propia rama y atiende solo sus comentarios: escribe tests para lo que corrige, no revisa el resto ni toca su descripción, y nunca abre otro. Necesita `push` y que la rama no venga de un fork.
+- **Sin PR duplicados:** si pides un ticket que ya tiene un PR abierto que konstruct no entregó aquí, se detiene antes de crear nada y te pregunta si quieres atender ese PR o hacer otro. Lo reconoce por la rama, el título o un "Closes" en la descripción.
+- **También en un archivo:** `/konstruct:run KATHY-142 comentarios.md`, con formato libre. Pasan por el mismo juez que los del PR; como no tienen hilo en GitHub, sus respuestas quedan en `pr.md`, que también se abre desde el board.
+- **El retro** dice qué etapa debió ver cada comentario que procedía y por qué no lo vio, y propone como máximo tres reglas o checks por ronda. Las reglas que apruebes se escriben en `conventions.md` o `testing.md` de `.konstruct/`, que los agentes leen en cada run. No van en el PR: si git sigue esa carpeta, el commit es tuyo.
+- **La tarjeta "Comentarios"** de cada tarea los reúne en el board, leídos con `gh`: en qué van, cuáles proceden y por qué, en qué corrección se arreglaron y qué se aprendió.
 - **La evidencia de QA** se ve en el board: en la etapa QA de cada tarea están los videos por criterio, primero los que fallan, con la rama de cada servicio que se usó.
 - **Un ticket en varios repos** (API y front) es un run por repo. El board los junta en una tarjeta y dice qué falta: si un cambio de la API obliga a tocar el front, la tarea espera su PR y te da el comando. Al revés, intake compara lo que pide el ticket con lo que la API ya ofrece, y solo te manda allí si falta algo.
 - **Se detiene solo** si falta una regla de negocio, hay una dependencia sin cumplir o las correcciones no convergen.
@@ -60,7 +68,7 @@ Ponytail se instala como dependencia. Para probar sin instalar: `claude --plugin
 | Clave | Decide |
 | --- | --- |
 | `allow` | Permisos externos, cada uno con sí o no (ver abajo) |
-| `language` | Idioma de chat, artefactos, PR, commits, comentarios de código y tracker |
+| `language` | Idioma de chat, artefactos, PR, respuestas a comentarios, commits, comentarios de código y tracker |
 | `rules` | Dependencias nuevas y migraciones: `ask`, `allowed` o `never` |
 | `commands.gate` | Comandos que deben pasar antes de revisar |
 | `human_review` | Rutas sensibles y tamaño máximo que obligan a revisión humana |
@@ -77,7 +85,8 @@ Permisos de `allow`. `init` los pregunta todos y un run no empieza si falta algu
 | `push` | Subir la rama. Sin él, la entrega es un commit local |
 | `pr` | Crear y actualizar el PR |
 | `pr_ready` | Crearlo listo para revisar; sin él, queda en borrador |
-| `thread_replies` | Responder los comentarios del PR, con tu visto bueno, después de atenderlos |
+| `thread_replies` | Responder los comentarios del PR, con el mismo permiso que das para el push |
+| `thread_resolve` | Marcar como resueltos en GitHub los hilos que apruebes, después de la entrega |
 | `tracker_status` | Mover el ticket a en curso y a revisión |
 | `tracker_comment` | Comentar en el ticket el enlace del PR |
 | `issue_create` | Crear tickets para problemas encontrados fuera del cambio |
