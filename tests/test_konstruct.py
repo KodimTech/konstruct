@@ -272,6 +272,48 @@ case "$*" in *" fetch "*) {real} -C {self.repo} fetch -q origin other;; esac
         self.assertEqual(self.start()["state"]["base_sha"], main)
         self.assertEqual(self.git("for-each-ref", "refs/konstruct"), "")
 
+    def test_a_run_stacked_on_another_branch(self):
+        start = ("start", "--ticket", "SHOP-1", "--base")
+        self.k(*start, "feat/pay", refused="needs `repo.remote`")
+        bare, other = self.tmp / "origin.git", self.tmp / "other"
+        self.git("clone", "-q", "--bare", str(self.repo), str(bare))
+        self.git("clone", "-q", str(bare), str(other))  # the blocking ticket is only on the remote
+        self.git("checkout", "-qb", "feat/pay", cwd=other)
+        (other / "pay.py").write_text("x = 1\n")
+        self.git("add", "-A", cwd=other)
+        self.git("commit", "-qm", "pay", cwd=other)
+        self.git("push", "-q", "origin", "feat/pay", cwd=other)
+        self.git("remote", "add", "origin", str(bare))
+        self.config["repo"]["remote"] = "origin"
+        self.config["human_review"]["paths"] = ["**/pay.py"]
+        self.save_config()
+        for missing in ("feat/nope", "feat/*", "pay", ""):
+            self.k(*start, missing, refused=f"`{missing}` is not a branch of origin")
+        self.k("start", "--pr", "https://github.com/acme/shop/pull/7", "--base", "feat/pay", refused="--base is for a ticket")
+        self.assertEqual((self.k("list"), self.git("worktree", "list").count("\n"), self.git("for-each-ref", "refs/konstruct")), ([], 0, ""))
+
+        out = self.k(*start, "feat/pay")
+        s, self.run_dir = out["state"], Path(out["run"])
+        self.assertEqual((s["base"], s["base_sha"], s["stacked"]), ("feat/pay", self.git("rev-parse", "HEAD", cwd=other), True))
+        self.assertTrue((Path(s["worktree"]) / "pay.py").exists())
+        self.assertEqual(self.k(*start, "feat/pay")["mode"], "resume")
+        self.k(*start, "main", refused="starts from `feat/pay`, not from `main`")
+        self.artifact("brief.md", "# T\nAC1")
+        self.k("branch", "--name", "feat/pay", refused="is the base of this run")
+
+        self.to_approve()  # resumes it without --base
+        self.assertEqual(self.k("risk")["reasons"], [])  # pay.py is of the other pull request
+        self.commit()
+        self.k("stage", "approve", "done", "--classification", "safe", refused="must start with `Depends on <PR URL>`")
+        self.artifact("pr.md", "Depends on https://github.com/acme/shop/pull/6\n\nx")
+        self.k("stage", "approve", "done", "--classification", "safe")
+
+        self.k("clean")
+        self.k(*start, "feat/nope", "--restart", refused="is not a branch of origin")
+        self.assertEqual(self.k("show")["status"], "done")  # the old run is still in its place
+        s = self.k("start", "--ticket", "SHOP-1", "--restart")["state"]
+        self.assertEqual((s["base"], s["base_sha"], s.get("stacked")), ("main", self.git("rev-parse", "main"), None))
+
     def test_failed_start_leaves_nothing_behind(self):
         self.config["worktree"]["copy"] = ["/etc/hosts"]
         self.save_config()

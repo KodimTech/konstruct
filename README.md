@@ -38,6 +38,7 @@ Ponytail se instala como dependencia. Para probar sin instalar: `claude --plugin
 ```
 /konstruct:init            detecta el repo, te entrevista y escribe .konstruct/
 /konstruct:run KATHY-142   ejecuta un ticket (ID, URL o archivo markdown) o retoma el que quedó a medias
+/konstruct:run KATHY-143 --base feat/kathy-142   parte de la rama de otro PR abierto, el que lo bloquea
 /konstruct:run <URL del PR>  atiende los comentarios de un PR abierto, también si no lo hizo konstruct
 /konstruct:board           abre la web local, desde cualquier carpeta; `always` la deja siempre encendida, `stop` la apaga
 ```
@@ -49,6 +50,8 @@ Ponytail se instala como dependencia. Para probar sin instalar: `claude --plugin
 - **El idioma de las respuestas** es `language.replies`, o el del PR si no lo defines. Para una sola vez, dilo en el comando: `/konstruct:run KATHY-142 responde en inglés`.
 - **En un PR que no hizo konstruct**, o que entregó en otra máquina: `/konstruct:run <URL del PR>`. Lo adopta sobre su propia rama y atiende solo sus comentarios: escribe tests para lo que corrige, no revisa el resto ni toca su descripción, y nunca abre otro. Necesita `push` y que la rama no venga de un fork.
 - **Sin PR duplicados:** si pides un ticket que ya tiene un PR abierto que konstruct no entregó aquí, se detiene antes de crear nada y te pregunta si quieres atender ese PR o hacer otro. Lo reconoce por la rama, el título o un "Closes" en la descripción.
+- **PR apilados:** con `--base <rama>`, el run parte del último commit de esa rama en el remoto y abre su PR contra ella, así que el diff y las revisiones cubren solo este ticket. La descripción empieza con `Depends on <URL del PR>` y nunca se sube nada a la rama base. Si la rama no existe en el remoto, no se crea nada. La base de un run no cambia: para otra, `clean` y `--restart --base <rama>`.
+- **Cuando se une el PR de la base:** une primero ese y después el apilado. Si se une antes de que el run abra el suyo, lo abre contra la rama donde se unió; con el apilado ya abierto, konstruct no hace nada. Si borras la rama unida, GitHub apunta el apilado a la rama donde se unió; si no la borras, cambia tú la base, o el cambio no llegará a la principal. Si se unió con squash, el apilado mostrará también los cambios del otro hasta que actualices su rama. Hazlo con un merge, igual que para traer commits nuevos de la base: tras un rebase, konstruct solo puede seguir con ese PR como adoptado.
 - **También en un archivo:** `/konstruct:run KATHY-142 comentarios.md`, con formato libre. Pasan por el mismo juez que los del PR; como no tienen hilo en GitHub, sus respuestas quedan en `pr.md`, que también se abre desde el board.
 - **El retro** dice qué etapa debió ver cada comentario que procedía y por qué no lo vio, y propone como máximo tres reglas o checks por ronda. Las reglas que apruebes se escriben en `conventions.md` o `testing.md` de `.konstruct/`, que los agentes leen en cada run. No van en el PR: si git sigue esa carpeta, el commit es tuyo.
 - **La tarjeta "Comentarios"** de cada tarea los reúne en el board, leídos con `gh`: en qué van, cuáles proceden y por qué, en qué corrección se arreglaron y qué se aprendió.

@@ -686,7 +686,7 @@ function standing(r, guide, answers) {
     : left ? [`Te ${left === 1 ? 'falta' : 'faltan'} ${left} de ${all}`, 'Tus respuestas están guardadas en este navegador.']
     : fixes ? [`Terminaste. Falta pedir ${fixes === 1 ? '1 corrección' : `${fixes} correcciones`}`, 'Pega el pedido en Claude Code, en el repositorio. Los agentes lo corrigen y actualizan el PR.']
     : ['Terminaste. No pediste cambios', isDraft(r) ? `${waiting(r) ? `El PR tiene ${waiting(r)}. ` : ''}Al aprobar, deja de ser borrador y queda listo para revisión en GitHub.`
-      : waiting(r) ? `Antes de unir el PR, míralo: tiene ${waiting(r)}.` : 'Ya puedes unir el PR en GitHub.']
+      : waiting(r) ? `Antes de unir el PR, míralo: tiene ${waiting(r)}.` : r.stacked ? `Une este PR en GitHub después del de ${r.base}.` : 'Ya puedes unir el PR en GitHub.']
   return { left, fixes, title, about, merged: pulls[r.run]?.state === 'MERGED' }
 }
 // The steps by what comes out of them, each answer under its question.
@@ -791,7 +791,7 @@ function draw() {
       .filter(Boolean).flatMap(([text, to], n) => [n ? '/' : '', el('button', { onclick: () => go(to) }, text)])),
     el('h1', {}, r.title),
     el('div', { class: 'meta' }, el('span', {}, link(r.url, r.ticket)), el('span', {}, day(r.created || r.updated)),
-      r.branch && el('code', {}, r.branch), r.round ? el('span', {}, `Corregido ${r.round} ${r.round === 1 ? 'vez' : 'veces'}`) : null, r.adopted && el('span', {}, 'PR adoptado'), r.pr && el('span', {}, link(r.pr, 'Ver PR')),
+      r.branch && el('code', {}, r.branch), r.round ? el('span', {}, `Corregido ${r.round} ${r.round === 1 ? 'vez' : 'veces'}`) : null, r.adopted && el('span', {}, 'PR adoptado'), r.stacked && el('span', {}, 'Se une después de ', el('code', {}, r.base)), r.pr && el('span', {}, link(r.pr, 'Ver PR')),
       ...mates(r).map(x => el('span', { class: 'crumbs', style: 'margin: 0' }, 'También en ', el('button', { 'data-key': x.run, onclick: () => go({ run: x.run }) }, x.repo_name)))),
     ...unmet(r).map(n => el('p', { class: 'notice', style: 'margin-top: 14px' }, ...asks(r, n), 'Ejecuta allí ', el('code', {}, `/konstruct:run ${r.ticket}`))),
     r.classification && ruling(r),
