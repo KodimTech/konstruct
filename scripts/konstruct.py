@@ -787,20 +787,29 @@ def checks_of(out, ids):
     named = [i for i in ids if re.search(rf"""\btest\(\s*["'`]{re.escape(i)}:""", code)]
     if missing := [i for i in ids if i not in named and not manual.get(i)]:
         raise Refused(f"no test in checks.js nor reason in manual.json for {', '.join(missing)}")
-    if untagged := [i for i in named if not re.search(r"@(alone|together)\b", re.split(r"\btest\(", re.split(rf"""\btest\(\s*["'`]{re.escape(i)}:""", code)[1])[0])]:
-        raise Refused(f"checks.js: tag {', '.join(untagged)} with '@alone' if it changes something that another test reads (the user's account or settings, a list that another one counts), or with '@together' if not")
+    # Only the declaration counts, as for Playwright: a tag in a comment or in the body would let the test run next to others.
+    title, tag = r"""\btest\(\s*(["'`]){}:""", r"""(?:\\.|(?!\1).)*\1\s*,\s*\{{[^}}]*?\btag:\s*(?:\[[^\]]*?)?["'`]@(?:alone|together)\b"""
+    if untagged := [i for i in named if len(re.findall(title.format(re.escape(i)), code)) != len(re.findall((title + tag).format(re.escape(i)), code))]:
+        raise Refused(f"checks.js: tag {', '.join(untagged)}, as in test('AC1: …', {{ tag: '@together' }}, …), with '@alone' if it changes something that another test reads (the user's account or settings, a list that another one counts), or with '@together' if not")
     if extra := [i for i in manual if i not in ids or i in named]:
         raise Refused(f"manual.json has criteria that are not of the browser, or that also have a test: {', '.join(extra)}")
     return named, manual
 
 
-def results_kept(run, s, ids, only):
+def other_repos(s):
+    """The code of the app's services that live in another repo."""
+    paths = {x["repo"]: sibling(s["repo"], x["repo"], s["ticket"])["path"] for x in s["config"]["qa"]["services"] if x.get("repo")}
+    return {repo: path and tree(path) for repo, path in paths.items()}
+
+
+def results_kept(run, s, ids, only, others):
     """The last results of the criteria outside `only`: they hold while the code and the criteria are the same."""
     if extra := [i for i in only if i not in ids]:
         raise Refused(f"--only: no test for {', '.join(extra)}")
     last = read_json(run / "check-qa.json") if (run / "check-qa.json").is_file() else {}
     kept = [r for r in last.get("results", []) if r["id"] in ids and r["id"] not in only]
-    if ((last.get("tree"), last.get("spec"), last.get("round")) != (tree(s["worktree"]), sha(run / "spec.json"), s["round"])
+    if ((last.get("tree"), last.get("others"), last.get("spec"), last.get("round")) != (tree(s["worktree"]), others, sha(run / "spec.json"), s["round"])
+            or last["tree_changed"]  # proven before the app changed the code
             or {*only, *(r["id"] for r in kept)} != set(ids)):
         raise Refused("--only needs a check of all the criteria over this same code: run it without --only")
     return kept
@@ -820,7 +829,8 @@ def check_qa(a):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise Refused("the browser checks of this run are still running; wait for them")
-        kept = results_kept(run, s, ids, a.only) if a.only else []
+        others = other_repos(s)
+        kept = results_kept(run, s, ids, a.only, others) if a.only else []
         before, up, results, down = tree(wt), [], [], None
         if ids:
             try:
@@ -832,7 +842,7 @@ def check_qa(a):
         after = tree(wt)
         ok = not down and all(r["ok"] for r in results) and before == after
         write_json(run / "check-qa.json", {
-            "ok": ok, "at": now(), "round": s["round"], "tree": after, "spec": sha(run / "spec.json"), "tree_changed": before != after,
+            "ok": ok, "at": now(), "round": s["round"], "tree": after, "others": others, "spec": sha(run / "spec.json"), "tree_changed": before != after,
             "down": down, "services": up, "results": results, "manual": [{"id": i, "why": w} for i, w in manual.items()]})
     passed = sum(r["ok"] for r in results)
     with state_of(run) as st:

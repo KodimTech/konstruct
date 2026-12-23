@@ -604,7 +604,7 @@ class Qa(Base):
         for body, why in (("skips", "ended as skipped"), ("stranger", "import test and expect from 'qa'")):
             self.checks(self.CHECK.replace("passes", body))
             self.assertIn(why, self.k("check", "qa")["failed"][0]["why"])
-        self.checks("// " + self.CHECK.replace("passes", "x").replace("test('AC1: ", "test(\"AC1: "))
+        self.checks("// " + self.CHECK.replace("'AC1: the fee shows'", '"AC1: the fee shows"'))
         self.assertIn("did not run", self.k("check", "qa")["failed"][0]["why"])
         self.checks(self.CHECK * 2)
         self.k("check", "qa", refused="more than one test")
@@ -629,13 +629,50 @@ class Qa(Base):
         (self.wt / "calc.py").write_text("def fee(x):\n    return x * 11\n")
         self.k("check", "qa", "--only", "AC11", refused="without --only")  # the others were proven with other code
 
+    def test_results_of_other_code_are_not_kept(self):
+        api = self.other("api")
+        self.config["qa"]["services"].insert(0, {"name": "api", "repo": "../api", "run": f"{sys.executable} -m http.server --bind 127.0.0.1 {{api}}", "url": "http://localhost:{api}"})
+        self.config["qa"]["services"][1]["run"] = "echo > made_by_the_app; " + self.config["qa"]["services"][1]["run"]
+        self.save_config()
+        self.to_qa()
+        spec = json.loads((self.run_dir / "spec.json").read_text())
+        spec["criteria"].append({**spec["criteria"][0], "id": "AC2"})
+        self.artifact("spec.json", spec)
+        self.checks(self.CHECK + "test('AC2: b', { tag: '@together' }, passes)\n")
+        self.assertIn("tree_changed", self.k("check", "qa"))
+        self.k("check", "qa", "--only", "AC2", refused="without --only")  # AC1 was proven before the app wrote its file
+        self.assertTrue(self.k("check", "qa")["ok"])
+        self.assertTrue(self.k("check", "qa", "--only", "AC2")["ok"])
+        (api / "schema.graphql").write_text("type Query { a: String }\n")
+        self.k("check", "qa", "--only", "AC2", refused="without --only")
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_only_calling_expect_counts(self):
+        fake = self.tmp / "node_modules/@playwright/test"
+        fake.mkdir(parents=True)
+        (fake / "index.js").write_text("""const make = () => Object.assign(() => {}, { soft() {}, poll() {}, configure: make, extend: make })
+module.exports = { expect: make(), test: { extend: (fixtures) => fixtures.proof[0] } }""")
+        (self.tmp / "count.js").write_text("""const { test: proof, expect } = require(process.argv[2])
+const { soft, poll } = expect, slow = expect.configure({})
+const page = { url: () => '', waitForTimeout() {}, screenshot() {} }
+const proves = (body) => proof({ page }, body, { annotations: [], attachments: [], outputPath: () => '', status: 'passed' }).then(() => true, () => false)
+;(async () => {
+  const out = []
+  for (const body of [() => expect(1), () => soft(1), () => poll(1), () => slow(1), () => slow.soft(1), () => expect.soft, () => expect.poll, () => {}]) out.push(await proves(async () => { body() }))
+  console.log(JSON.stringify(out))
+})()""")
+        r = subprocess.run(["node", self.tmp / "count.js", ROOT / "scripts/qa.js"], env={**self.env, "NODE_PATH": str(self.tmp / "node_modules")}, capture_output=True, text=True)
+        self.assertEqual((r.stderr, json.loads(r.stdout or "[]")), ("", [True] * 5 + [False] * 3))
+
     def test_a_forgotten_or_wrong_tag_never_fails_a_criterion(self):
         self.to_qa()
         spec = json.loads((self.run_dir / "spec.json").read_text())
         spec["criteria"].append({**spec["criteria"][0], "id": "AC2"})
         self.artifact("spec.json", spec)
         self.checks("test('AC1: a', passes)\n" + "test('AC2: b', { tag: '@alone' }, passes)\n")
-        self.k("check", "qa", refused="tag AC1 with")
+        self.k("check", "qa", refused="tag AC1, as in")
+        self.checks("test('AC1: a', () => {\n  // tag: '@alone'\n  passes })\n" + "test('AC2: b', { tag: ['@slow', '@alone'] }, passes)\n")
+        self.k("check", "qa", refused="tag AC1, as in")  # Playwright does not read it there
         self.checks(self.CHECK + "test('AC2: b', { tag: '@together' }, crowded)\n")
         out = self.k("check", "qa")
         self.assertEqual((out["ok"], out["only_alone"]), (True, ["AC2"]))

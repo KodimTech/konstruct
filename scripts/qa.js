@@ -4,16 +4,19 @@ const { test: base, expect: playwrightExpect } = require('@playwright/test')
 const HOLD = 1000 // ms the video rests on the proof, so a person can read it
 let asserted = 0
 
-const expect = new Proxy(playwrightExpect, {
-  apply(target, self, args) {
-    asserted++
-    return Reflect.apply(target, self, args)
-  },
-  get(target, name) {
-    if (name === 'soft' || name === 'poll') asserted++
-    return target[name]
-  },
-})
+const counted = (expect) =>
+  new Proxy(expect, {
+    apply(target, self, args) {
+      asserted++
+      return Reflect.apply(target, self, args)
+    },
+    get(target, name) {
+      if (name === 'soft' || name === 'poll') return counted(target[name])
+      if (name === 'configure' || name === 'extend') return (...args) => counted(target[name](...args)) // they give another expect
+      return target[name]
+    },
+  })
+const expect = counted(playwrightExpect)
 
 // Bring the element to the middle of the video, outline it, and rest there.
 async function show(locator) {
