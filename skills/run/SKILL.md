@@ -102,13 +102,13 @@ The run is already `done` → its PR may have comments, and the user may bring m
    - what a yes does: commit, push, replies in the threads (`thread_replies`) or in `pr.md`, threads closed (`thread_resolve`), and the rules written in `.konstruct/`. Only what `allow` permits.
 7. **Wait for the answer.** Silence, a comment or an earlier run approve nothing. Then `K decide --user-decision @<file> --fix <IDs> --resolve <IDs> --learn <numbers>`, with their words, and `--reply-language '<tag>'` if they asked for another. `--fix` holds every fix they accept, also the ones already done; `--resolve`, the threads to close; `--learn`, the lessons they accept. A yes to everything → all you proposed, and a `scope` only if they said so.
    - `push: true` → start `approve` and dispatch `konstruct:approver`. It answers all of them.
-   - `add` or `undo` not empty → they want other code, so leave `--learn` and `--resolve` for the next answer: `K repair --to build|spec --reason @<file> --user-decision @<file>`, naming what to undo and what to add, the line again, and back to step 5. A fix they want done in another way → that same `repair`, without `decide`.
-   - Nothing was fixed, and they want nothing → `konstruct:approver` in mode `answers` for the replies. No stage starts. Something in `add` → step 4.
+   - `add` or `undo` not empty → they want other code, so leave `--learn` and `--resolve` for the next answer: `K repair --to build|spec --reason @<file> --user-decision @<file>`, naming what to undo and what to add, the line again, and back to step 5. Nothing had been fixed in this round, so the run is still delivered → the same command with `--pr-comments`. A fix they want done in another way → that same `repair`, without `decide`.
+   - Nothing was fixed, and they want nothing → `konstruct:approver` in mode `answers` for the replies. No stage starts.
    - A `scope` they approve, or any that changes what the ticket must do → before `repair`, record it in `brief.md` under `Decisions`, quoting the user, and in its criteria.
 8. Threads to close → once `approve` is `done`, or the answers are posted, `K resolve`. It closes them and says in `skipped` which ones stay open and why: tell the user. A network failure → run it again.
 9. `learned` not empty → the rules are in the main checkout's `.konstruct/`, outside the PR. git tracks that folder → tell the user that the change waits there for their commit. A `check` without `issue_create` → give it to them as the text of a ticket.
 
-A run left at this point says so on resume: `ask` true, the reviews `done` and `approve` pending → step 5 if this round has no `lessons`, otherwise step 6.
+A run left at this point says so on resume: `ask` true, the reviews `done` and `approve` pending → `permit` equal to `tree`: they already said yes, so do not ask again, go on from `push: true` in step 7. Otherwise, step 5 if this round has no `lessons`, or step 6 if it has.
 
 ## The user's own review
 
