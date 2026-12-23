@@ -1,12 +1,40 @@
-# Working on an open pull request
+---
+name: fix
+description: Attends the review comments of an open pull request, konstruct's or somebody else's, or makes what the user's own review of a delivered one asks for, with konstruct's subagents - each comment is judged, and what holds is fixed and reviewed. Use when the user asks to attend, answer or fix the comments of a pull request with konstruct, or to correct a delivered ticket after their review. Not for building a ticket - that is konstruct:run.
+argument-hint: "<ticket ID or pull request URL> [comments.md] [language of the replies] [or what to fix after your review]"
+allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/konstruct.py" *), Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/board.py" *)
+---
 
-For the coordinator. `K` and `<run>` are those of `SKILL.md`; the line and how to pass free text are those of `line.md`. The other sections of both still apply.
+# konstruct fix
+
+Ticket or pull request, and maybe a file of comments, the language of the replies or what the user's own review asks for: $ARGUMENTS
+
+**Before anything else, read `${CLAUDE_PLUGIN_ROOT}/skills/run/references/line.md`**: your role, the line of agents and when to stop. Read it again if it is no longer in your context.
+
+Below, `K <command>` stands for `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/konstruct.py" <command>`. Write it in full every time: shell variables do not survive between calls.
+
+The reference files are in `${CLAUDE_PLUGIN_ROOT}/skills/run/references/`.
+
+## Start
+
+1. `K config --repo .` It also brings graphify to its latest version; `graphify.not_upgraded` not null → tell the user in one line and continue. No contract → `/konstruct:init` first. `ponytail:ponytail-review` must be among the available skills, and the tracker reachable; there is a pull request → `gh auth status`. Something missing → stop, with the exact fix.
+2. A ticket → `K start --repo . --ticket '<ID>' --fix`. A pull request URL → step 1 of `Somebody else's PR`. It returns `run` (the run directory), `graph`, `setup`, `companions` (the other repos of the product: where their code for this ticket is, their contract and their run) and the state. `refused` → say it and stop: never start the ticket from here.
+   - `setup` not null → run it inside the worktree, also with `mode: resume`: it had not finished. It fails → stop with its output; once `.konstruct/config.json` is fixed, the same command picks it up.
+   - A stage left `running` may belong to another live session: ask the user before taking it over, then `stage <x> blocked --note @<file>` and start it again.
+3. `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/board.py" start` and give the user the URL it prints.
+
+Then follow the section that applies:
+
+- A new run from a pull request URL, or an `adopted` one whose `intake` is not `done` → `Somebody else's PR`.
+- A correction left half way (`reopened` above 0, `status` not `done`) → continue at the first stage that is not `done`. `ask` true → then what the last paragraph of `Comments on a delivered PR` says. `ask` false → it is the user's own review, their words are in the last `repair` event: finish the line.
+- The run is `done` and the user says what to fix after their own review, or it is `human`, not `adopted`, and has no `guide.json` → `The user's own review`.
+- Otherwise, the run is `done` or `ask` is true → `Comments on a delivered PR`.
 
 ## Somebody else's PR
 
 A pull request that no run on this machine delivered: made by hand, or by a colleague's konstruct. konstruct adopts it to attend its comments, and never reviews or rewrites the rest.
 
-1. `K start --repo . --pr '<URL>'`, with `--ticket '<ID>' --url '<URL>'` when the user gave the ticket or the PR's title or branch names it. It creates a worktree at the PR's last commit, without a branch of its own. If a run here did deliver it, this resumes that run: go on as with any other. `refused` → it is closed, from a fork, of another repo or you cannot push to it: say so and stop. `setup` and the board, as in `Start` of `SKILL.md`.
+1. `K start --repo . --pr '<URL>'`, with `--ticket '<ID>' --url '<URL>'` when the user gave the ticket or the PR's title or branch names it. It creates a worktree at the PR's last commit, without a branch of its own. If a run here did deliver it, this resumes that run: go on with the section that applies to it. `refused` → it is closed, from a fork, of another repo or you cannot push to it: say so and stop. `setup` and the board, as in `Start`.
 2. `intake` with `konstruct:intake` in mode `adopt` and the PR's URL. No `branch`: `done` when it returns.
 3. `Comments on a delivered PR`, from its step 2, with the rest of the user's words. The first `repair` is always `--to spec`: this PR has no spec, and its tests cover only what is fixed. Give the reviewers the `base_sha` of the state, which is the PR as it was, so they look only at the fixes.
 4. At the end, say that konstruct did not review the rest of the PR, and that whoever has the branch checked out must pull.
@@ -15,7 +43,7 @@ Its worktree was cleaned and there are new comments → `K start` again with `--
 
 ## Comments on a delivered PR
 
-The run is already `done` → its PR may have comments, and the user may bring more in a file: `/konstruct:run <ticket> <file>.md`. Nobody is right because of who they are: the judge examines each comment, what holds is fixed and reviewed, and **the user is asked once, before anything leaves the machine**.
+The run is already `done` → its PR may have comments, and the user may bring more in a file: `/konstruct:fix <ticket> <file>.md`. Nobody is right because of who they are: the judge examines each comment, what holds is fixed and reviewed, and **the user is asked once, before anything leaves the machine**.
 
 1. `git -C '<worktree>' pull --ff-only <remote> <branch>`. It fails → stop and show why. The branch was rebased, as happens in a `stacked` run when its base is merged → offer to go on as `Somebody else's PR`: `clean`, and `K start --repo . --pr '<URL>' --restart`. No worktree → go to step 2, which says if the PR is already closed. A local delivery without PR → nothing to pull.
 2. `K comments`. It reads the PR with `gh` and writes what is pending to `<run>/comments.json`, without names.
@@ -47,3 +75,7 @@ A run left at this point says so on resume: `ask` true, the reviews `done` and `
 Words after the ticket that are not just the path of a file, `--base <branch>` or the language of the replies, on a run that is `done`: the user finished the review the board guides (`guide.json`) and says what to fix. They already decided, so there is no judge. Bring the worktree up to date as above, record what changes the ticket in `brief.md`, and `repair --pr-comments --to build|spec --reason @<file> --user-decision @<file>`, with their exact words in the second; `spec` when behaviour or tests change. Give those words to every agent, then the whole line. Something they ask is unclear → ask before `repair`.
 
 A delivered `human` run without `guide.json`, not `adopted` → offer to prepare it: `konstruct:approver` in mode `guide`.
+
+## Finish
+
+As `Finish` of `line.md` says.

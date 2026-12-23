@@ -32,7 +32,7 @@ Exactly one ticket per run; for several, tell the user to open one session per t
 
 ## When the pull request is already open
 
-In these cases, before anything else, read `${CLAUDE_PLUGIN_ROOT}/skills/run/references/comments.md` and follow the section that applies. Read it again if it is no longer in your context:
+In these cases, before anything else, read `${CLAUDE_PLUGIN_ROOT}/skills/fix/SKILL.md` and follow its section that applies, not its `Start`. Read it again if it is no longer in your context:
 
 - A pull request URL, the user chose to attend one that no run here delivered, or a resumed run is `adopted` and its `intake` is not `done` → `Somebody else's PR`.
 - The run is `done`, or `ask` is true in its state → `Comments on a delivered PR`.
@@ -40,4 +40,4 @@ In these cases, before anything else, read `${CLAUDE_PLUGIN_ROOT}/skills/run/ref
 
 ## Finish
 
-In `language.chat`, briefly: classification, PR link and CI state, what QA proved and that its videos are on the board, for `human` the titles of the steps in `guide.json` and that the board guides them one by one, repair rounds, problems found outside the change, anything the permissions skipped, and the board URL. `stacked` → also that the PR of `base` is merged first, and that this one must then point to the branch that one was merged into: GitHub changes it by itself only if the merged branch is deleted. Do not merge. `allow` only covers what leaves the machine: the local commit is always made, even when it is empty. The worktree stays until the PR is merged; then `clean --run <run>` runs the teardown, removes it and keeps the history.
+As `Finish` of `line.md` says.

@@ -444,6 +444,11 @@ def others_pr(repo, config, a):
                       + ". Ask the user: --pr <url> attends its comments, --another-pr does the ticket again from the base in a new one")
 
 
+def for_fix(s):
+    """Whether the run is in the hands of `fix`: delivered, somebody else's PR, or a correction, which is not `done` until it is delivered."""
+    return s["status"] == "done" or bool(s.get("adopted")) or s["reopened"] > 0
+
+
 def cmd_start(a):
     repo = main_checkout(a.repo)
     config = load_config(repo)
@@ -462,6 +467,13 @@ def cmd_start(a):
     if a.pr and a.base is not None:
         raise Refused("--base is for a ticket: a pull request already has its own")
     run = home() / "runs" / repo_id / slug(a.ticket)
+    if a.fix and not a.pr:
+        if a.restart:
+            raise Refused("--restart would start the ticket over: with --fix it goes only with --pr")
+        if not (run / "state.json").exists():
+            raise Refused(f"no run here for {a.ticket}: a pull request delivered elsewhere is attended by its URL, with --pr")
+        if not for_fix(read_json(run / "state.json")):
+            raise Refused(f"{a.ticket} was never delivered: `/konstruct:run {a.ticket}` goes on with it")
     if (run / "state.json").exists():
         s = read_json(run / "state.json")
         if a.pr and (s["pr"] or "").lower() != a.pr.lower():
@@ -1572,6 +1584,7 @@ def main():
     c.add_argument("--repo", default=".")
     c.add_argument("--ticket", help="optional with --pr")
     c.add_argument("--pr", help="adopt this open pull request, which no run here delivered, to attend its comments")
+    c.add_argument("--fix", action="store_true", help="only resume the run, to attend its delivered pull request; never starts a ticket")
     c.add_argument("--another-pr", action="store_true", help="the user wants to do the ticket although it already has an open pull request")
     c.add_argument("--url")
     c.add_argument("--base", metavar="BRANCH", help="start from this branch of the remote, and open the PR against it, instead of repo.default_branch")

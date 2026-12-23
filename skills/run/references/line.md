@@ -51,7 +51,7 @@ A run changes one repo. `companions` says how it relates to the others:
 
 ## When to stop and ask
 
-Besides the questions that `SKILL.md`, the sections above and `comments.md` name, only for these; otherwise continue to the PR without asking for confirmation:
+Besides the questions that `SKILL.md` and the sections above name, only for these; otherwise continue to the PR without asking for confirmation:
 
 - a missing business rule, permission, or data or money decision;
 - a dependency of the ticket that is not met. An open PR of this repo has it → recommend starting from its branch: `clean`, and `start` with `--restart --base '<branch>'`;
@@ -59,3 +59,7 @@ Besides the questions that `SKILL.md`, the sections above and `comments.md` name
 - a missing tool or access, or a port that QA needs and another process uses: never kill it.
 
 Record it as `blocked`, ask with a recommendation, and after the answer append it to `brief.md` under `Decisions`, quoting the user, and start the same stage again. If the answer changes the criteria and the spec already exists, use `repair --to spec`.
+
+## Finish
+
+In `language.chat`, briefly: classification, PR link and CI state, what QA proved and that its videos are on the board, for `human` the titles of the steps in `guide.json` and that the board guides them one by one, repair rounds, problems found outside the change, anything the permissions skipped, and the board URL. `stacked` → also that the PR of `base` is merged first, and that this one must then point to the branch that one was merged into: GitHub changes it by itself only if the merged branch is deleted. Do not merge. `allow` only covers what leaves the machine: the local commit is always made, even when it is empty. The worktree stays until the PR is merged; then `clean --run <run>` runs the teardown, removes it and keeps the history.

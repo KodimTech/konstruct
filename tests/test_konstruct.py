@@ -252,6 +252,20 @@ class Flow(Base):
         self.k("start", "--ticket", "SHOP-1", "--restart")
         self.assertEqual(sorted(r["status"] for r in self.k("list")), ["abandoned", "running"])
 
+    def test_fix_only_resumes(self):
+        fix = ("start", "--ticket", "SHOP-1", "--fix")
+        self.k(*fix, refused="no run here")
+        self.k(*fix, "--restart", refused="only with --pr")
+        self.assertEqual((self.k("list"), len(self.git("worktree", "list").splitlines())), ([], 1))
+        self.to_approve()
+        self.k(*fix, refused="never delivered")
+        self.commit()
+        self.k("stage", "approve", "done", "--classification", "safe")
+        self.assertEqual(self.k(*fix)["mode"], "resume")
+        self.k("repair", "--to", "build", "--pr-comments", "--reason", self.text("x"), "--user-decision", self.text("change it"))
+        out = self.k(*fix)  # a correction left half way
+        self.assertEqual((out["mode"], out["state"]["status"], out["state"]["ask"], out["state"]["reopened"]), ("resume", "running", False, 1))
+
     def test_order_is_enforced(self):
         self.start()
         self.k("stage", "build", "start", refused="needs spec")
@@ -1170,6 +1184,7 @@ case "$*" in *pulls*state=open*) cat {self.tmp}/open.json;; */files*) echo "[[]]
         head = self.git("rev-parse", "HEAD")
         self.assertEqual((s["ticket"], s["title"], s["branch"], s["pr"], s["base_sha"]), ("PR-7", "Fee by hand", "feat/SHOP-1-fee", self.URL, head))
         self.assertIn("x // 10", (self.wt / "calc.py").read_text())
+        self.assertEqual(self.k("start", "--ticket", "PR-7", "--fix")["mode"], "resume")  # adopted, not yet read
         self.comments("T1", "T2")
         self.k("comments", refused="finish intake first")
         self.k("stage", "intake", "start")
@@ -1227,7 +1242,7 @@ case "$*" in *pulls*state=open*) cat {self.tmp}/open.json;; */files*) echo "[[]]
         self.assertEqual([c["id"] for c in self.k("comments")["pending"]], ["T3"])
         self.assertEqual(self.k("show")["base_sha"], self.git("rev-parse", "HEAD"))
         self.k("clean")
-        self.assertEqual(self.k("start", "--pr", self.URL, "--restart")["state"]["ticket"], "PR-7")
+        self.assertEqual(self.k("start", "--pr", self.URL, "--restart", "--fix")["state"]["ticket"], "PR-7")
 
 
 class Board(Base):
