@@ -1,4 +1,4 @@
-"""Reads pull requests for the board through the user's own `gh`. Its only write is `ready`."""
+"""Reads pull requests for the board through the user's own `gh`. It only writes in `ready` and `resolve`."""
 import json
 import os
 import re
@@ -137,7 +137,7 @@ def pull(url, fresh_for=10):
 
 
 def pending(urls, fresh_for=60):
-    """{url: {state, draft, open}} with the unresolved threads of each pull request, in one request per 40."""
+    """{url: {state, draft, open, ids}} with the unresolved threads of each pull request, in one request per 40."""
     with count_lock:
         if time.monotonic() - counts["at"] < fresh_for and all(u in counts["data"] for u in urls):
             return counts["data"]
@@ -150,7 +150,7 @@ def pending(urls, fresh_for=60):
             for i in range(0, len(prs), 40):
                 some = prs[i:i + 40]
                 heads = ",".join(f"$o{n}:String!,$r{n}:String!,$n{n}:Int!" for n in range(len(some)))
-                body = " ".join(f"p{n}:repository(owner:$o{n},name:$r{n}){{pullRequest(number:$n{n}){{state isDraft reviewThreads(first:100){{nodes{{isResolved}}}}}}}}"
+                body = " ".join(f"p{n}:repository(owner:$o{n},name:$r{n}){{pullRequest(number:$n{n}){{state isDraft reviewThreads(first:100){{nodes{{id isResolved}}}}}}}}"
                                 for n in range(len(some)))
                 args = [x for n, (_, o, r, k) in enumerate(some) for x in ("-f", f"o{n}={o}", "-f", f"r{n}={r}", "-F", f"n{n}={k}")]
                 try:
@@ -159,11 +159,61 @@ def pending(urls, fresh_for=60):
                     continue  # the numbers are an extra: keep the last ones
                 for n, (u, *_) in enumerate(some):
                     if pr := (got.get(f"p{n}") or {}).get("pullRequest"):
-                        data[u] = {"state": pr["state"], "draft": pr["isDraft"], "open": sum(not t["isResolved"] for t in pr["reviewThreads"]["nodes"])}
+                        ids = [t["id"] for t in pr["reviewThreads"]["nodes"] if not t["isResolved"]]
+                        data[u] = {"state": pr["state"], "draft": pr["isDraft"], "open": len(ids), "ids": ids}
                         if pr["state"] != "OPEN":
                             closed[u] = data[u]
         counts.update(at=time.monotonic(), data=data)
         return data
+
+
+def address(remote):
+    """(host, owner, repo) of a git remote, or None for one that is not a hosted repository."""
+    m = re.fullmatch(r"(?:(?:https?|ssh)://(?:[^@/]+@)?|[^@/:]+@)([\w.-]+)(?::\d+)?[/:]([\w.-]+)/([\w.-]+?)(?:\.git)?/?", remote or "")
+    return m and (re.sub(r"^github\.com-.*", "github.com", m[1]), m[2], m[3])  # people name their SSH hosts github.com-work
+
+
+def canonical(url):
+    """The address of a pull request without what follows it, like /files. None if it is not one."""
+    m = re.match(URL.pattern.removesuffix("/?") + r"(?=$|[/?#])", url or "")
+    return m and m[0]
+
+
+def belongs(url, repo):
+    """If a pull request is of a repository, (host, owner, repo), also when the remote keeps a name from before it moved. Raises Unavailable."""
+    host, owner, name, _ = URL.fullmatch(url).groups()
+    wanted = f"{owner}/{name}".lower()
+    return host.lower() == repo[0].lower() and (wanted == f"{repo[1]}/{repo[2]}".lower() or wanted == gh(host, f"repos/{repo[1]}/{repo[2]}")["full_name"].lower())
+
+
+def about(url, ticket, link):
+    """Open pull requests of a repository, (host, owner, repo), that say they are for a ticket. Raises Unavailable."""
+    host, owner, repo = url
+    name = re.escape(ticket.lstrip("#"))
+    word = re.compile(rf"(?<![A-Za-z0-9]){name}(?![A-Za-z0-9])", re.I)
+    closes = re.compile(rf"\b(?:clos|fix|resolv|ref)\w*:?\s+\[?#?{name}(?![A-Za-z0-9])" + (rf"|{re.escape(link)}(?![A-Za-z0-9])" if link else ""), re.I)
+    pages = gh(host, f"repos/{owner}/{repo}/pulls?state=open&per_page=100", "--paginate", "--slurp")
+    return [{"url": p["html_url"], "title": p["title"]} for page in pages for p in page
+            if word.search(p["head"]["ref"]) or word.search(p["title"]) or closes.search(p.get("body") or "")]
+
+
+def origin(url):
+    """What it takes to work on somebody's pull request. Raises Unavailable."""
+    host, owner, repo, number = URL.fullmatch(url).groups()
+    got = gh(host, "graphql", "-f", f"owner={owner}", "-f", f"repo={repo}", "-F", f"number={number}",
+             "-f", "query=query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){viewerPermission pullRequest(number:$number){title state isCrossRepository headRefName baseRefName}}}")
+    found = got["data"]["repository"]
+    pr = found["pullRequest"]
+    if not pr:
+        raise Unavailable("access")
+    return {"title": pr["title"], "state": pr["state"], "fork": pr["isCrossRepository"], "branch": pr["headRefName"], "base": pr["baseRefName"],
+            "can_push": found["viewerPermission"] in ("ADMIN", "MAINTAIN", "WRITE")}
+
+
+def resolve(url, thread):
+    """Closes one review thread. Raises Unavailable."""
+    host = URL.fullmatch(url)[1]
+    gh(host, "graphql", "-f", f"id={thread}", "-f", "query=mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}")
 
 
 def ready(url):

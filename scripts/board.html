@@ -111,8 +111,10 @@ h1 { margin: 0 0 6px; font: 600 clamp(24px, 3vw, 34px)/1.15 var(--narrow); text-
 .back::before { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 17px; border: 2px dashed var(--warn); border-bottom: 0; border-radius: 9px 9px 0 0; }
 .back::after { content: ""; position: absolute; left: -4px; bottom: -1px; border: 5px solid transparent; border-top: 8px solid var(--warn); border-bottom: 0; }
 .stop.approve { grid-column: 6; }
+.line:has(.talks) { grid-template-columns: repeat(7, minmax(104px, 1fr)); }
+.stop.talks { grid-column: 7; }
 .stop::before { content: ""; position: absolute; top: 12px; left: 0; right: 0; height: 4px; background: var(--line, var(--track)); }
-.stop.approve::before { right: auto; width: 12px; }
+.stop.talks::before, .stop.approve:last-child::before { right: auto; width: 12px; }
 /* The siding: leaves the main track before Security, passes Code Review and joins again. */
 .stop.review::before, .stop.qa::before { display: none; }
 .stop.security::after, .line:has(.qa) .review::after { content: ""; position: absolute; top: 12px; bottom: -16px; left: -20px; right: 16px; border: 4px solid var(--track); border-top: 0; border-radius: 0 0 8px 8px; }
@@ -292,11 +294,11 @@ dialog.live { width: min(1560px, 97vw); }
   aside { border: 0; border-bottom: 1px solid var(--rule); padding-bottom: 8px; max-height: 36vh; overflow-y: auto; }
   .run { grid-template-columns: 10px minmax(0, 1fr); }
   .run > span:not(.dot) { grid-column: 2; padding: 0; }
-  .line { grid-template-columns: minmax(0, 1fr); }
-  .stop, .stop.security, .stop.review, .stop.qa, .stop.approve { grid-column: 1; grid-row: auto; padding: 2px 0 20px 34px; }
+  .line, .line:has(.talks) { grid-template-columns: minmax(0, 1fr); }
+  .stop, .stop.security, .stop.review, .stop.qa, .stop.approve, .stop.talks { grid-column: 1; grid-row: auto; padding: 2px 0 20px 34px; }
   .stop::before { top: 8px; bottom: -8px; left: 8px; right: auto; width: 4px; height: auto; }
   .stop.review::before, .stop.qa::before { display: block; }
-  .stop.approve::before, .stop.security::after, .line:has(.qa) .review::after { display: none; }
+  .stop.talks::before, .stop.approve:last-child::before, .stop.security::after, .line:has(.qa) .review::after { display: none; }
   .stop i { top: 2px; }
   .back { grid-column: 1 !important; grid-row: auto; margin: 0; padding: 0 0 16px; white-space: normal; }
   .back::before, .back::after { display: none; }
@@ -338,13 +340,14 @@ const STAGES = { intake: ['Intake', 'brief.md', 'Entiende el ticket'], spec: ['S
   verify: ['Cobertura', 'verify.md', 'Pone a prueba los tests'], security: ['Security Review', 'security.md', 'Busca fallos de seguridad'], review: ['Code Review', 'review.md', 'Revisa el código'],
   qa: ['QA', 'check-qa.json', 'Lo prueba en el navegador'], approve: ['Approver', 'pr.md', 'Entrega el PR'] }
 const STATUS = { pending: 'Pendiente', running: 'En curso', done: 'Listo', changes: 'Pide cambios', blocked: 'Bloqueado' }
-const KIND = { decision: 'Tu decisión', comments: 'Comentarios del PR', verdicts: 'Veredictos' }
+const KIND = { decision: 'Tu decisión', comments: 'Comentarios del PR', verdicts: 'Veredictos', lessons: 'Retro', resolved: 'Hilos resueltos' }
 const CHECK = { red: 'como se esperaba', green: 'en verde', mutate: 'detectadas', qa: 'comprobados' }
 // What else each stage leaves, besides its document.
-const EXTRA = { spec: ['spec.json', 'check-red.json'], build: ['check-green.json'], verify: ['check-mutate.json', 'mutations.json'], qa: ['qa.md'], approve: ['comments.json', 'verdicts.json'] }
+const EXTRA = { spec: ['spec.json', 'check-red.json'], build: ['check-green.json'], verify: ['check-mutate.json', 'mutations.json'], qa: ['qa.md'] }
+const HEARD = ['comments.json', 'verdicts.json', 'retro.json']  // what the comments of a delivered PR leave
 const FILES = { 'brief.md': 'Brief', 'spec.md': 'Especificación', 'spec.json': 'Tests por criterio', 'check-red.json': 'Tests antes del build',
   'build.md': 'Qué cambió', 'check-green.json': 'Tests después del build', 'verify.md': 'Informe de cobertura', 'mutations.json': 'Mutaciones planeadas',
-  'check-mutate.json': 'Mutaciones', 'security.md': 'Revisión de seguridad', 'review.md': 'Revisión de código', 'check-qa.json': 'Evidencia en video', 'qa.md': 'Informe de QA', 'comments.json': 'Comentarios que leyó el juez', 'verdicts.json': 'Veredictos sobre los comentarios', 'pr.md': 'Pull request', 'guide.json': 'Tu revisión' }
+  'check-mutate.json': 'Mutaciones', 'security.md': 'Revisión de seguridad', 'review.md': 'Revisión de código', 'check-qa.json': 'Evidencia en video', 'qa.md': 'Informe de QA', 'comments.json': 'Comentarios que leyó el juez', 'verdicts.json': 'Veredictos sobre los comentarios', 'retro.json': 'Retro', 'pr.md': 'Pull request', 'guide.json': 'Tu revisión' }
 let runs = [], repos = [], last = '', page = null, reading = null, pulls = {}, only = 'open'
 
 // Everything shown comes from tickets and agents: text nodes only, never innerHTML.
@@ -435,12 +438,14 @@ const active = r => {
 }
 const where = r => {
   if (r.status === 'abandoned') return 'Abandonada'
+  if (r.status === 'done' && r.adopted && !r.classification) return 'PR de otros'
   if (r.status === 'done' && unmet(r).length) return `Espera a ${and(unmet(r).map(n => n.name))}`
   if (r.status === 'done') return r.classification === 'safe' ? 'Seguro para merge' : 'Revisión humana'
+  if (asksPush(r)) return 'Espera tu permiso para el push'
   const a = active(r); return `${STAGES[a][0]}: ${STATUS[r.stages[a].status].toLowerCase()}`
 }
 const tag = r => el('span', { class: `tag ${tone(r)}` }, where(r))
-const tone = r => r.status === 'done' ? (r.classification === 'safe' && !unmet(r).length ? 'done' : 'changes') : r.status
+const tone = r => r.status === 'done' ? (r.classification === 'safe' && !unmet(r).length ? 'done' : 'changes') : asksPush(r) ? 'changes' : r.status
 
 // --- one ticket in several repos
 const same = (a, b) => a.repo !== b.repo && a.ticket.toLowerCase() === b.ticket.toLowerCase() && a.status !== 'abandoned' && b.status !== 'abandoned'
@@ -496,6 +501,22 @@ function drawNav(at) {
 
 const waiting = r => pulls[r.run]?.state === 'OPEN' && pulls[r.run].open ? `${pulls[r.run].open} ${pulls[r.run].open === 1 ? 'comentario pendiente' : 'comentarios pendientes'}` : null
 
+// The reviews approved what was fixed for the comments, and only the user can let it out.
+const asksPush = r => !!r.ask && r.status === 'running' && r.permit !== r.tree && r.stages.approve.status === 'pending'
+  && ['security', 'review', 'qa'].every(k => !r.stages[k] || r.stages[k].status === 'done') && !owesRetro(r)
+const owesRetro = r => Object.values(r.comments || {}).some(c => c.round >= r.reopened) && !r.lessons?.some(x => x.round === r.round)
+// The comments, as the last stop of the line: [tone, what happens with them]. Null while there is nothing to comment on.
+function talks(r) {
+  const all = Object.values(r.comments || {}), pull = pulls[r.run], fresh = pull?.state === 'OPEN' ? (pull.ids || []).filter(id => !r.comments?.[id]).length : 0
+  if (r.ask && r.status === 'blocked') return ['blocked', 'Detenido']
+  if (r.ask && r.status === 'running') return asksPush(r) ? ['changes', 'Espera tu permiso'] : r.permit === r.tree ? ['running', 'Respondiendo'] : ['running', 'Corrigiendo']
+  if (all.some(c => !c.verdict)) return ['running', 'Juzgando']
+  if (all.some(c => c.approved == null)) return ['changes', 'Espera tu respuesta']
+  if (fresh) return ['changes', `${fresh} sin juzgar`]
+  if (all.length) return ['done', 'Atendidos']
+  return r.pr ? ['pending', pull ? 'Sin hilos pendientes' : 'En vivo'] : null
+}
+
 function drawRuns(at) {
   const mine = runs.filter(r => within(r, at)), repo = repos.find(x => x.repo === at.repo)
   const row = (r, name, ...about) => el('button', { class: `run ${tone(r)}`, onclick: () => go({ run: r.run }) }, el('span', { class: 'dot' }),
@@ -529,7 +550,7 @@ function papers(r) {
     const kind = f.match(/^check-(\w+)\.json$/)?.[1], check = kind && r.events.findLast(e => e.kind === `check:${kind}`)
     return el('button', { class: main && 'main', 'data-file': f, 'data-key': f, 'aria-haspopup': 'dialog', title: f, onclick: () => go({ run: r.run, file: f }) }, el('span', {}, FILES[f] || f), check && outcome(kind, check.text))
   }
-  const known = ['guide.json', 'guide-code.json', ...Object.keys(STAGES).flatMap(k => [STAGES[k][1], ...(EXTRA[k] || [])])], rest = r.files.filter(f => !known.includes(f))
+  const known = ['guide.json', 'guide-code.json', ...Object.keys(STAGES).flatMap(k => [STAGES[k][1], ...(EXTRA[k] || [])]), ...HEARD], rest = r.files.filter(f => !known.includes(f))
   const groups = lineOf(r).map(k => {
     const [name, doc] = STAGES[k]
     const has = [doc, ...(EXTRA[k] || [])].filter(f => r.files.includes(f)), s = r.stages[k].status
@@ -538,6 +559,10 @@ function papers(r) {
   }).filter(Boolean)
   if (r.pr) groups.unshift(el('div', { class: waiting(r) ? 'changes' : 'done' }, el('h3', {}, el('span', { class: 'dot' }), 'Pull request'),
     el('div', {}, el('button', { class: 'main', 'data-file': 'pr', 'data-key': 'pr', 'aria-haspopup': 'dialog', onclick: () => go({ run: r.run, file: 'pr' }) }, el('span', {}, 'Cambios y comentarios'), el('span', { class: 'result' }, waiting(r) || 'en vivo')))))
+  const heard = talks(r)
+  if (heard) groups.push(el('div', { class: heard[0] }, el('h3', {}, el('span', { class: 'dot' }), 'Comentarios'),
+    el('div', {}, el('button', { class: 'main', 'data-file': 'comments', 'data-key': 'comments', 'aria-haspopup': 'dialog', onclick: () => go({ run: r.run, file: 'comments' }) }, el('span', {}, 'Comentarios y veredictos'), el('span', { class: 'result' }, heard[1])),
+      ...HEARD.filter(f => r.files.includes(f)).map(f => paper(f)))))
   if (rest.length) groups.push(el('div', {}, el('h3', {}, 'Otros'), el('div', {}, ...rest.map(f => paper(f)))))
   return groups.length ? el('div', { class: 'files' }, ...groups) : el('p', { class: 'meta' }, 'Los agentes todavía no han escrito nada.')
 }
@@ -568,15 +593,17 @@ const shown = { opened: new Map() }  // what the user unfolded, for as long as t
 const hour = iso => new Date(iso).toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' })
 
 const and = list => list.join(' y ')
-const sender = x => x.from.some(p => p.stage === 'approve') ? 'Los comentarios del PR' : and(x.from.map(p => STAGES[p.stage][0])) || 'Una revisión'
+// Nobody asked for changes and the last stage had finished: the user did, when asked for the push.
+const byUser = x => x.from[0]?.kind === 'done' && x.from[0].stage !== 'approve' && x.text.includes(' — user: ')
+const sender = x => byUser(x) ? 'Tu decisión' : x.from.some(p => p.stage === 'approve') ? 'Los comentarios del PR' : and(x.from.map(p => STAGES[p.stage][0])) || 'Una revisión'
 const sentBack = x => `${sender(x)} ${x.from.length > 1 || x.from[0]?.stage === 'approve' ? 'lo devolvieron' : 'lo devolvió'} a ${STAGES[x.stage][0]}`
 
 // The last way back, over the line, while the work it asked for is under way.
 function wayBack(r) {
   const round = open(r) && rounds(r.events).at(-1), x = round && round.rows.find(x => x.kind === 'repair')
   if (!x || !x.from.length) return null
-  const column = k => ({ review: 5, qa: 5, approve: 6 })[k] || Object.keys(STAGES).indexOf(k) + 1, check = x.from.map(p => p.check).find(Boolean), id = `${r.run}/${round.n}`
-  return el('button', { class: 'back', style: `grid-column: ${column(x.stage)} / ${Math.max(...x.from.map(p => column(p.stage)))}`, 'data-key': 'back', onclick: () => {
+  const column = k => ({ review: 5, qa: 5, approve: talks(r) ? 7 : 6 })[k] || Object.keys(STAGES).indexOf(k) + 1, check = x.from.map(p => p.check).find(Boolean), id = `${r.run}/${round.n}`
+  return el('button', { class: 'back', style: `grid-column: ${column(x.stage)} / ${Math.max(...x.from.map(p => column(byUser(x) ? 'approve' : p.stage)))}`, 'data-key': 'back', onclick: () => {
     shown.opened.set(id, true).set(`${id}/${round.rows.indexOf(x)}`, true)
     draw()
     document.querySelector('.round').scrollIntoView({ block: 'nearest' })
@@ -620,6 +647,7 @@ function because(reasons) {
     else if (m = x.match(/^finding accepted by the user: (.+)$/s)) out.push(`hallazgo que aceptaste: ${m[1]}`)
     else if (m = x.match(/^criteria that the browser could not prove: (.+)$/)) out.push(`QA no pudo probar en el navegador: ${m[1]}`)
     else if (m = x.match(/^QA could not open the app: (.+)$/s)) out.push(`QA no pudo abrir la app: ${m[1]}`)
+    else if (x === 'konstruct did not write or review the rest of this pull request') out.push('konstruct no escribió ni revisó el resto de este PR, solo lo que corrigió')
     else out.push(x)
   }
   if (paths.length) out.push(`archivos delicados: ${paths.join(', ')}`)
@@ -757,22 +785,23 @@ function draw() {
   drawNav(place)
   read(r, at.file)
   if (!r) return drawRuns(place)
-  const focus = document.activeElement?.closest?.('main [data-key]')?.dataset.key
+  const focus = document.activeElement?.closest?.('main [data-key]')?.dataset.key, heard = talks(r)
   main.replaceChildren(...[
     el('div', { class: 'crumbs' }, ...[[r.client || 'Sin clasificar', { client: place.client }], r.project && [r.project, { client: place.client, project: place.project }], [r.repo_name, place]]
       .filter(Boolean).flatMap(([text, to], n) => [n ? '/' : '', el('button', { onclick: () => go(to) }, text)])),
     el('h1', {}, r.title),
     el('div', { class: 'meta' }, el('span', {}, link(r.url, r.ticket)), el('span', {}, day(r.created || r.updated)),
-      r.branch && el('code', {}, r.branch), r.round ? el('span', {}, `Corregido ${r.round} ${r.round === 1 ? 'vez' : 'veces'}`) : null, r.pr && el('span', {}, link(r.pr, 'Ver PR')),
+      r.branch && el('code', {}, r.branch), r.round ? el('span', {}, `Corregido ${r.round} ${r.round === 1 ? 'vez' : 'veces'}`) : null, r.adopted && el('span', {}, 'PR adoptado'), r.pr && el('span', {}, link(r.pr, 'Ver PR')),
       ...mates(r).map(x => el('span', { class: 'crumbs', style: 'margin: 0' }, 'También en ', el('button', { 'data-key': x.run, onclick: () => go({ run: x.run }) }, x.repo_name)))),
     ...unmet(r).map(n => el('p', { class: 'notice', style: 'margin-top: 14px' }, ...asks(r, n), 'Ejecuta allí ', el('code', {}, `/konstruct:run ${r.ticket}`))),
     r.classification && ruling(r),
     el('h2', { class: 'way' }, 'Recorrido'),
     el('div', { class: 'line' }, wayBack(r), ...lineOf(r).map(k => {
       const s = r.stages[k], [name, , does] = STAGES[k]
-      return el('button', { class: `stop ${k} ${s.status}`, 'data-file': STAGES[k][1], disabled: r.files.includes(STAGES[k][1]) ? null : '', title: s.note, onclick: () => go({ run: r.run, file: STAGES[k][1] }) },
-        el('i'), el('b', {}, name), el('span', { class: 'does' }, does), el('span', {}, STATUS[s.status], s.started && ' · ', el('time', { 'data-since': s.status === 'running' ? s.started : null }, spent(s))))
-    })),
+      return el('button', { class: `stop ${k} ${s.skipped ? 'pending' : s.status}`, 'data-file': STAGES[k][1], disabled: r.files.includes(STAGES[k][1]) ? null : '', title: s.note, onclick: () => go({ run: r.run, file: STAGES[k][1] }) },
+        el('i'), el('b', {}, name), el('span', { class: 'does' }, does), el('span', {}, s.skipped ? 'Fuera de konstruct' : STATUS[s.status], s.started && ' · ', el('time', { 'data-since': s.status === 'running' ? s.started : null }, spent(s))))
+    }), heard && el('button', { class: `stop talks ${heard[0]}`, 'data-file': 'comments', 'data-key': 'talks', onclick: () => go({ run: r.run, file: 'comments' }) },
+      el('i'), el('b', {}, 'Comentarios'), el('span', { class: 'does' }, 'Lo que dicen del PR'), el('span', {}, heard[1]))),
     el('div', { class: 'detail' },
       el('section', {}, el('h2', {}, 'Artefactos'), papers(r)),
       el('section', {}, el('h2', {}, 'Actividad'), ...activity(r)))].filter(Boolean))
@@ -809,6 +838,7 @@ function report(file, data, r) {
   }
   if (file === 'spec.json') return data.criteria.map(c => item(c.manual ? 'changes' : 'done', c.id, c.manual ? 'Se comprueba a mano' : c.tests.join(', '),
     c.manual && el('p', {}, c.manual), c.guard && el('p', {}, el('b', {}, 'Ya pasaba: '), c.guard), !c.guard && c.red_match && el('p', {}, el('b', {}, 'Debe fallar con: '), el('code', {}, c.red_match)), c.run && el('p', {}, el('code', {}, c.run))))
+  if (file === 'retro.json') return data.map(lesson)
   if (file === 'mutations.json') return data.map(m => item('', m.ac, m.why || m.file, el('p', {}, el('code', {}, m.file)), ...change(m)))
 }
 function show(file, text, r) {
@@ -819,15 +849,15 @@ function show(file, text, r) {
 // The artifact on screen is part of the address, so it survives a reload and Back closes it.
 const reader = document.getElementById('reader'), part = name => document.getElementById(`reader-${name}`)
 async function read(r, file) {
-  const live = file === 'pr' && r?.pr
+  const heard = file === 'comments' && r && talks(r), live = (file === 'pr' && r?.pr) || heard
   if (!live && !r?.files.includes(file)) { reading = null; return reader.close() }
   const view = `${r.run}/${file}`
   if (reading?.view !== view) {
-    reading = { view }
+    reading = { view, heard }
     reader.classList.toggle('live', !!live || file === 'guide.json')
     reader.classList.toggle('guide', file === 'guide.json')
-    part('title').textContent = live ? 'Cambios y comentarios' : FILES[file] || file
-    part('file').textContent = live ? r.pr.replace(/^https:\/\/[^/]+\/(.+)\/pull\//, '$1#') : `${r.ticket} · ${file}`
+    part('title').textContent = heard ? 'Comentarios' : live ? 'Cambios y comentarios' : FILES[file] || file
+    part('file').textContent = live && r.pr ? r.pr.replace(/^https:\/\/[^/]+\/(.+)\/pull\//, '$1#') : `${r.ticket} · ${file}`
     part('toc').replaceChildren()
     part('doc').replaceChildren('Cargando…')
   }
@@ -835,7 +865,7 @@ async function read(r, file) {
   const now = reading
   if (live) {
     now.run = r
-    if (now.data && JSON.stringify(r.comments) !== now.judged) drawPull(r, now)
+    if (now.data && judgedOf(r) !== now.judged) drawPull(r, now)
     return now.watching || watch(r, now)
   }
   let text = null
@@ -911,7 +941,7 @@ const VERDICT = { applies: ['Procede', 'changes'], other_fix: ['Procede con otro
 const chip = (text, tone) => el('span', { class: `tag ${tone}` }, text)
 const said = (c, now) => el('div', { class: 'said' },
   el('div', {}, el('b', {}, c.kind === 'copilot' ? 'Copilot' : c.author), c.kind === 'bot' && chip('Bot', 'bot'), REVIEW[c.review] && chip(...REVIEW[c.review]),
-    now.fresh.has(c.id) && chip('Nuevo', 'new'), link(c.url, when(c.at))),
+    now.fresh.has(c.id) && chip('Nuevo', 'new'), c.at && link(c.url, when(c.at))),
   el('div', {}, ...markdown(plain(c.body))))
 
 // What the judge said of a comment, and what the user decided.
@@ -922,13 +952,21 @@ const verdict = v => v && el('div', { class: 'ruling' },
   v.evidence?.length ? el('p', {}, el('b', {}, 'Evidencia: '), ...v.evidence.flatMap((e, i) => [i ? ', ' : '', el('code', {}, e)])) : null,
   v.fix && el('p', {}, el('b', {}, 'Arreglo propuesto: '), ...inline(v.fix)),
   v.conflicts_with?.length ? el('p', {}, 'Se contradice con otro comentario.') : null,
-  v.verdict === 'nothing' ? null : el('p', {}, el('b', {}, 'Tu decisión: '), v.approved == null ? 'pendiente, en la sesión de Claude Code' : v.approved ? 'corregir' : 'no cambiar el código'))
+  v.verdict === 'nothing' ? null : el('p', {}, el('b', {}, 'En qué quedó: '), fate(v)))
+const fate = v => v.round != null ? v.approved === false ? 'se deshace, como pediste' : `corregido en la corrección ${v.round}${v.approved ? '' : '; falta tu permiso para subirlo'}`
+  : v.approved ? 'lo aprobaste, falta corregirlo' : v.approved === false ? 'no se cambia el código' : v.verdict === 'scope' ? 'falta tu decisión, en la sesión de Claude Code'
+  : ['applies', 'other_fix'].includes(v.verdict) ? 'por corregir' : 'no cambia el código'
+// Why the line let a comment through, and what would stop the next one.
+const lesson = x => el('div', { class: 'ruling' }, el('p', {}, el('b', {}, x.stage === 'outside' ? 'No pasó por konstruct: ' : x.stage === 'none' ? 'Ninguna etapa podía verlo: ' : `Debió verlo ${STAGES[x.stage]?.[0] || x.stage}: `), ...inline(x.cause)),
+  x.rule ? el('p', {}, el('b', {}, x.rule.replaces ? 'Regla más clara: ' : 'Regla nueva: '), ...inline(x.rule.text.replace(/^\s*- /, '')), ' ', el('code', {}, x.rule.file)) : x.check ? el('p', {}, el('b', {}, 'Check automático: '), ...inline(x.check)) : null,
+  (x.rule || x.check) && x.approved != null ? el('p', {}, x.approved ? 'La aprobaste.' : 'No la aprobaste.') : null)
 
+// `loose`: out of its place in the diff; 'path' also names its file.
 function thread(t, now, loose) {
   const v = verdictOf(t.id, now), first = t.comments[0], lines = t.line && (t.start && t.start !== t.line ? `Líneas ${t.start}–${t.line}` : `Línea ${t.line}`)
-  return keep(now, t.id, !t.resolved || t.comments.some(c => now.fresh.has(c.id)), el('details', { class: `thread ${t.resolved ? 'done' : 'changes'}` },
-    el('summary', {}, chip(t.resolved ? 'Resuelto' : 'Pendiente', t.resolved ? 'done' : 'changes'), t.outdated && chip('Desactualizado', 'bot'), verdictChip(v),
-      el('span', {}, [first.kind === 'copilot' ? 'Copilot' : first.author, lines, t.comments.length > 1 && `${t.comments.length} mensajes`].filter(Boolean).join(' · '))),
+  return keep(now, t.id, !t.resolved || t.comments.some(c => now.fresh.has(c.id)), el('details', { class: `thread ${t.resolved == null ? '' : t.resolved ? 'done' : 'changes'}` },
+    el('summary', {}, t.resolved != null && chip(t.resolved ? 'Resuelto' : 'Pendiente', t.resolved ? 'done' : 'changes'), t.outdated && chip('Desactualizado', 'bot'), verdictChip(v),
+      el('span', {}, [first.kind === 'copilot' ? 'Copilot' : first.author, loose === 'path' && t.path, lines, t.comments.length > 1 && `${t.comments.length} mensajes`].filter(Boolean).join(' · '))),
     loose && t.hunk ? el('pre', {}, t.hunk.split('\n').slice(-5).join('\n')) : null, ...t.comments.map(c => said(c, now)), verdict(v)))
 }
 // What the user opened or closed stays that way when new data arrives.
@@ -957,10 +995,40 @@ function diff(file, threads, now) {
       : el('p', {}, file.status === 'renamed' ? 'Solo cambió de nombre.' : 'GitHub no entrega el diff de este archivo: es binario o demasiado grande.')].filter(Boolean)
 }
 
+const judgedOf = r => JSON.stringify([r.comments, r.lessons, r.status, r.round, r.tree, r.permit])
+const ours = c => /<!-- konstruct -->\s*$/.test(c.body)  // the replies that konstruct posted
+
+// Every comment with what the judge said: the pull request as gh reads it now, and what the user brought in a file.
+function heardIn(d, known) {
+  const groups = { 'Por juzgar': [], Proceden: [], 'Necesitan tu decisión': [], 'No proceden': [], 'No piden cambios': [], 'De personas sin acceso de escritura: nadie actúa sobre ellos': [], 'Resueltos en GitHub': [] }
+  const names = Object.keys(groups), at = { applies: 1, other_fix: 1, scope: 2, rejected: 3, done: 3, preference: 3, nothing: 4 }
+  const all = [...(d.threads || []), ...(d.talk || []).filter(c => c.body.trim() && !ours(c)).map(c => ({ id: c.id, comments: [c] })),
+    ...Object.entries(known).filter(([, c]) => c.kind === 'file').map(([id, c]) => ({ id, path: c.path, line: c.line, comments: [{ id, author: c.author, kind: 'file', team: true, body: c.text }] }))]
+  for (const t of all) {
+    const v = known[t.id], words = t.comments.filter(c => !ours(c)), judged = v?.verdict && words.every(c => v.seen.includes(c.id))
+    groups[names[judged ? at[v.verdict] : t.resolved ? 6 : words.some(c => c.team) ? 0 : 5]].push(t)
+  }
+  return Object.entries(groups).filter(([, list]) => list.length)
+}
+function drawTalks(r, now, trouble) {
+  const doc = part('doc'), top = doc.scrollTop, groups = heardIn(now.data, r.comments || {}), state = talks(r), learned = (r.lessons || []).toReversed()
+  const section = (title, list) => { const box = el('section', {}, el('h2', {}, `${title} (${list.length})`), ...list); return { title, n: list.length, box } }
+  const parts = groups.map(([title, list]) => section(title, list.map(t => thread(t, now, 'path'))))
+  if (learned.length) parts.push(section('Lo que se aprendió', learned.map(lesson)))
+  doc.replaceChildren(...[el('h1', {}, 'Comentarios'), trouble,
+    el('div', { class: 'chips' }, state && chip(state[1], state[0]), r.pr && el('span', {}, link(r.pr, 'Abrir en GitHub')), el('span', { id: 'read-at' }, now.data.at ? `Leído a las ${clock(now.data.at)}` : '')),
+    asksPush(r) ? el('p', { class: 'notice' }, 'Las correcciones están hechas y revisadas. Responde en la sesión de Claude Code para subirlas; si la cerraste: ', el('code', {}, `/konstruct:run ${r.ticket}`))
+      : r.status === 'done' ? el('p', { class: 'notice' }, 'Para juzgar y corregir los pendientes: ', el('code', {}, `/konstruct:run ${r.ticket}`), '. Si tienes más en un archivo, añade su ruta al final.') : null,
+    groups.length ? null : !trouble && el('p', {}, 'Nadie ha comentado todavía.'), ...parts.map(x => x.box)].filter(Boolean))
+  part('toc').replaceChildren(...parts.map(x => el('button', { onclick: () => x.box.scrollIntoView() }, el('span', {}, x.title), el('b', {}, x.n))))
+  doc.scrollTop = top
+}
+
 function drawPull(r, now) {
   const d = now.data, doc = part('doc'), top = doc.scrollTop
-  now.judged = JSON.stringify(r.comments)
+  now.judged = judgedOf(r)
   const trouble = d.error && el('p', { class: 'notice blocked', role: 'status' }, `${TROUBLE[d.error] || TROUBLE.other}${d.at ? ` Ves los datos de las ${clock(d.at)}.` : ''}${d.error === 'other' && d.detail ? ` ${d.detail}` : ''}`)
+  if (now.heard) return drawTalks(r, now, trouble)
   if (!d.threads) { part('toc').replaceChildren(); return doc.replaceChildren(trouble) }
   const open = d.threads.filter(t => !t.resolved), list = d.threads.filter(ONLY[only][1])
   const talk = d.talk.filter(c => only === 'copilot' ? c.kind === 'copilot' : only === 'person' ? c.kind === 'person' : true)
