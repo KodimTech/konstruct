@@ -61,7 +61,7 @@ The reason starts with one plain sentence, in the user's language: what was foun
 
 Then run the line again from that stage; everything after it is redone, because it was approved for other code. Give the agent the full findings; on re-review, give the round number and the findings the builder disputed, with its reasons.
 
-`repair` refused by the limit → the work is not converging. Stop, show what keeps failing and what each round tried, and let the user decide: another round (`--user-decision @<file>`, with their words), a different scope, or accepting the finding (`K stage <review> start --user-decision @<file>`, pass the decision to the reviewer, and close it with `--accepted @<file>`, one finding per line; it forces human review).
+`repair` refused by the limit → the work is not converging. Stop, show what keeps failing and what each round tried, and let the user decide: another round (`--user-decision @<file>`, with their words), a different scope, or accepting the finding (`K stage <review> start --user-decision @<file>`, pass the decision to the reviewer, and close it with `--accepted @<file>`, one finding per line; it forces human review). A surviving mutation cannot be accepted: `verify` only closes as approved when `check mutate` passes, so offer only the other two.
 
 ## When another repo must change too
 
@@ -120,7 +120,7 @@ A delivered `human` run without `guide.json`, not `adopted` → offer to prepare
 
 ## When to stop and ask
 
-Only for these; otherwise continue to the PR without asking for confirmation:
+Besides the questions that the steps above name, only for these; otherwise continue to the PR without asking for confirmation:
 
 - a missing business rule, permission, or data or money decision;
 - a dependency of the ticket that is not met;

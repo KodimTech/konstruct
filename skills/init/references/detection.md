@@ -39,7 +39,7 @@ Each service is `{"name", "run", "url", "repo"}`, in starting order:
 
 - `run`: a foreground command, from the root of the worktree (`cd web && npm run dev` for a subfolder). One that goes to the background does not work.
 - `url`: `http://localhost:<port>` and a page that answers without a login. 5xx counts as down.
-- `repo`: only for a service of another repo, as a path from the main checkout (`../boost-api`). It runs in that repo's main checkout, and if it already answers it is used as it is.
+- `repo`: only for a service of another repo, as a path from the main checkout (`../boost-api`). A run uses that repo's worktree for the same ticket when one exists there; otherwise its main checkout, where a service that already answers is used as it is.
 - `{<name>}` in any `run` or `url` is a free port, the same in all of them: `bin/rails server -p {api}`, `VITE_API_URL=http://localhost:{api} npx vite --port {web} --strictPort`. Use it whenever the project lets you, so several tickets can run at once. Look for how the port and the address of the API are read (`vite.config`, settings, CORS): one written in the code → the fixed port, and write in `running.md` with its `path:line` that only one can run at a time.
 
 The browser opens the last service of the list.
