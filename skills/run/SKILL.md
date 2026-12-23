@@ -9,13 +9,11 @@ allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/konstruct.py" *), Bas
 
 Ticket, and maybe the branch to start from, a file of comments or what the user's own review asks for: $ARGUMENTS
 
-You are the coordinator. You dispatch one subagent per stage, record the result and decide the next step. **You never do a stage's work yourself**: no specs, code, reviews or PR from the main thread.
+**Before anything else, read `${CLAUDE_PLUGIN_ROOT}/skills/run/references/line.md`**: your role, the line of agents and when to stop. Read it again if it is no longer in your context.
 
 Below, `K <command>` stands for `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/konstruct.py" <command>`. Write it in full every time: shell variables do not survive between calls.
 
-`K` holds the state and the gates. A `refused` answer is a fact about the work, not an obstacle: fix the cause or stop. Never edit the files in the run directory to get past it. 
-
-**Free text never goes inside a command.** Tickets and findings contain backticks and `$(…)`, which the shell would execute. Write the text with the Write tool to a new file, `<run>/messages/<stage>-<n>.txt`, and pass `@<file>`; the script accepts nothing else. In single quotes: the ticket ID, URLs, branches and paths. One of them contains a quote → stop and ask.
+The reference files are in `${CLAUDE_PLUGIN_ROOT}/skills/run/references/`.
 
 Exactly one ticket per run; for several, tell the user to open one session per ticket.
 
@@ -32,47 +30,6 @@ Exactly one ticket per run; for several, tell the user to open one session per t
 3. `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/board.py" start` and give the user the URL it prints.
 4. New run, not `adopted`, and `tracker_status` allowed → move the ticket to `tracker.in_progress_state`. Null state → skip it and say so.
 
-## The line
-
-For each stage: `K stage <name> start`, dispatch, wait, check the artifact, then `K stage <name> done …` or `K stage <name> blocked --note @<file>` with the exact blocker. Every `done` takes `--note @<file>` with the `result` the agent returned, as it came: the board shows it as what the stage got. Missing or refused → ask that agent for it again; never write it for them. All with `--run <run>`.
-
-| Stage | Subagent | Then |
-| --- | --- | --- |
-| `intake` | `konstruct:intake` | `branch --name <branch>`, then `done`. The title comes from the brief. The branch already exists → add `-2`; never delete or reset the old one. A companion with `same_branch` already uses that name → ask instead |
-| `spec` | `konstruct:spec-writer`, mode `spec` | `done` |
-| `build` | `konstruct:builder` | `done` |
-| `verify` | `konstruct:spec-writer`, mode `verify` (a new agent) | `done --verdict approved\|changes` |
-| `security`, `review` and `qa` | `konstruct:security-reviewer`, `konstruct:code-reviewer` and `konstruct:qa`, **all in one message**, in parallel | `done --verdict approved\|changes` for each |
-| `approve` | `konstruct:approver` | `done --classification safe\|human --pr <url> --reason @<file>`. `--reason` only if it returned any. This puts the tag on the board, its only place |
-
-`qa` only exists when it is in `state.json` → `stages`. Its `start` may answer `done` at once: no criterion shows on a screen, so there is nothing to dispatch. Close each of the three as it returns; QA is the slowest.
-
-Give every subagent: the `companions`, the ticket reference, `<run>`, the worktree, the main checkout, the base commit, the absolute path of `konstruct.py`, and what its definition asks for. The reference files are in `${CLAUDE_PLUGIN_ROOT}/skills/run/references/`: `brief-template.md` for intake, `spec-format.md` for the spec writer, `pr-template.md` for the approver. Give all of them `code-map.md` too, with the `graph` path that `start` returned: it is how they find where to change the code. The script rebuilds that graph when `build` finishes. Pass facts and paths, not your opinion of the work.
-
-Model and effort come from the agent definitions. Do not override them.
-
-## When something asks for changes
-
-Wait for the reviews and QA, then make a single repair with all the findings:
-
-- Code is wrong or insecure, or a criterion is not met in the browser → `repair --to build --reason @<file>`.
-- A test is wrong, weak (a mutation survived) or a criterion is missing → `repair --to spec --reason @<file>`.
-
-The reason starts with one plain sentence, in `language.artifacts`: what was found and what it would cause. The board shows it as the history of the run. File names and the detail go below, after a blank line.
-
-Then run the line again from that stage; everything after it is redone, because it was approved for other code. Give the agent the full findings; on re-review, give the round number and the findings the builder disputed, with its reasons.
-
-`repair` refused by the limit → the work is not converging. Stop, show what keeps failing and what each round tried, and let the user decide: another round (`--user-decision @<file>`, with their words), a different scope, or accepting the finding (`K stage <review> start --user-decision @<file>`, pass the decision to the reviewer, and close it with `--accepted @<file>`, one finding per line; it forces human review). A surviving mutation cannot be accepted: `verify` only closes as approved when `check mutate` passes, so offer only the other two.
-
-## When another repo must change too
-
-A run changes one repo. `companions` says how it relates to the others:
-
-- **Intake returns blocked because this repo is not enough** (the API lacks something) or is not the one → give the user the command to run there, `/konstruct:run <ticket>`, and stop. The same ticket, run again here later, continues.
-- **`risk` returns `needs`**: what changed here forces a change there. It does not stop this run. At the end tell the user, prominently: which repo, the branch it must use, the `note` and the command. Never start that run yourself.
-- They say that it is not needed → `K companion --name '<repo>' --user-decision @<file>`, with their words. Somebody opened that PR by hand → `K companion --name '<repo>' --pr '<url>'`.
-- `branch` refused because the other repo already uses another name → use that name.
-
 ## When the pull request is already open
 
 In these cases, before anything else, read `${CLAUDE_PLUGIN_ROOT}/skills/run/references/comments.md` and follow the section that applies. Read it again if it is no longer in your context:
@@ -80,17 +37,6 @@ In these cases, before anything else, read `${CLAUDE_PLUGIN_ROOT}/skills/run/ref
 - A pull request URL, the user chose to attend one that no run here delivered, or a resumed run is `adopted` and its `intake` is not `done` → `Somebody else's PR`.
 - The run is `done`, or `ask` is true in its state → `Comments on a delivered PR`.
 - The run is `done` and the user says what to fix after their own review, or it is `human`, not `adopted`, and has no `guide.json` → `The user's own review`.
-
-## When to stop and ask
-
-Besides the questions that the steps above and `comments.md` name, only for these; otherwise continue to the PR without asking for confirmation:
-
-- a missing business rule, permission, or data or money decision;
-- a dependency of the ticket that is not met. An open PR of this repo has it → recommend starting from its branch: `clean`, and `start` with `--restart --base '<branch>'`;
-- the repair limit, or the same check failing three times without new evidence;
-- a missing tool or access, or a port that QA needs and another process uses: never kill it.
-
-Record it as `blocked`, ask with a recommendation, and after the answer append it to `brief.md` under `Decisions`, quoting the user, and start the same stage again. If the answer changes the criteria and the spec already exists, use `repair --to spec`.
 
 ## Finish
 

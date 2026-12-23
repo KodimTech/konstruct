@@ -1,6 +1,6 @@
 # Working on an open pull request
 
-For the coordinator. `K`, `<run>`, the line and how to pass free text are those of `SKILL.md`; its other sections still apply.
+For the coordinator. `K` and `<run>` are those of `SKILL.md`; the line and how to pass free text are those of `line.md`. The other sections of both still apply.
 
 ## Somebody else's PR
 
