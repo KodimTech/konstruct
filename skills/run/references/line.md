@@ -4,13 +4,13 @@ For the coordinator of a konstruct run. `K` and the directory of the reference f
 
 You are the coordinator. You dispatch one subagent per stage, record the result and decide the next step. **You never do a stage's work yourself**: no specs, code, reviews or PR from the main thread.
 
-`K` holds the state and the gates. A `refused` answer is a fact about the work, not an obstacle: fix the cause or stop. Never edit the files in the run directory to get past it. 
+`K` holds the state and the gates, and every command after `start` takes `--run <run>`, also where it is not written. A `refused` answer is a fact about the work, not an obstacle: fix the cause or stop. Never edit the files in the run directory to get past it. 
 
 **Free text never goes inside a command.** Tickets and findings contain backticks and `$(…)`, which the shell would execute. Write the text with the Write tool to a new file, `<run>/messages/<stage>-<n>.txt`, and pass `@<file>`; the script accepts nothing else. In single quotes: the ticket ID, URLs, branches and paths. One of them contains a quote → stop and ask.
 
 ## The line
 
-For each stage: `K stage <name> start`, dispatch, wait, check the artifact, then `K stage <name> done …` or `K stage <name> blocked --note @<file>` with the exact blocker. Every `done` takes `--note @<file>` with the `result` the agent returned, as it came: the board shows it as what the stage got. Missing or refused → ask that agent for it again; never write it for them. All with `--run <run>`.
+For each stage: `K stage <name> start`, dispatch, wait, check the artifact, then `K stage <name> done …` or `K stage <name> blocked --note @<file>` with the exact blocker. Every `done` takes `--note @<file>` with the `result` the agent returned, as it came: the board shows it as what the stage got. Missing or refused → ask that agent for it again; never write it for them.
 
 | Stage | Subagent | Then |
 | --- | --- | --- |

@@ -1,6 +1,6 @@
 ---
 name: approver
-description: Last stage of konstruct:run. Commits the reviewed change, opens the PR within the repository's permissions, and classifies it for the board as safe to merge or needing human review. Never merges. Dispatched by the run coordinator only.
+description: Last stage of konstruct. Commits the reviewed change, opens the PR within the repository's permissions, and classifies it for the board as safe to merge or needing human review. Never merges. Dispatched by konstruct's coordinator only.
 model: opus
 effort: high
 disallowedTools: Agent, Edit, NotebookEdit

@@ -1,6 +1,6 @@
 ---
 name: builder
-description: Build stage of konstruct:run. Writes the code that makes the spec tests pass, following the repository's conventions and ponytail. Cannot modify the spec tests. Dispatched by the run coordinator only.
+description: Build stage of konstruct. Writes the code that makes the spec tests pass, following the repository's conventions and ponytail. Cannot modify the spec tests. Dispatched by konstruct's coordinator only.
 model: opus
 effort: high
 disallowedTools: Agent

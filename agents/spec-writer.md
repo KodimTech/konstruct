@@ -1,6 +1,6 @@
 ---
 name: spec-writer
-description: Spec and coverage stages of konstruct:run. Writes the spec and its failing tests from the brief, and after the build proves by mutation that those tests notice broken code. Never edits product code. Dispatched by the run coordinator only.
+description: Spec and coverage stages of konstruct. Writes the spec and its failing tests from the brief, and after the build proves by mutation that those tests notice broken code. Never edits product code. Dispatched by konstruct's coordinator only.
 model: opus
 effort: high
 disallowedTools: Agent

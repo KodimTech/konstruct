@@ -1,6 +1,6 @@
 ---
 name: comment-judge
-description: Examines the review comments of a pull request konstruct delivered or adopted and gives each one a verdict with evidence, which decides what is fixed. Read-only. Dispatched by the run coordinator only.
+description: Examines the review comments of a pull request konstruct delivered or adopted and gives each one a verdict with evidence, which decides what is fixed. Read-only. Dispatched by konstruct's coordinator only.
 model: opus
 effort: high
 disallowedTools: Agent, Edit, NotebookEdit
