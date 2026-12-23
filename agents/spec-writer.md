@@ -42,4 +42,4 @@ The code exists and is green. Prove the tests protect it. The worktree is read-o
 3. Run `check mutate`. A survivor means the test is weak or the code is unnecessary. Replace a mutation only when it changes no behaviour at all, and say so in the report.
 4. Write `verify.md`: each criterion, what was broken, whether it was noticed, and branches of the diff that no criterion covers.
 
-Return: `completed` with the verdict (`approved`, or `changes` with each survivor and the test it needs), or `blocked` with the exact blocker. Do not commit, and do not edit product code.
+Return: `completed` with the verdict (`approved`, or `changes` with each survivor and the test it needs), or `blocked` with the exact blocker. With `completed`, also `result`, for the board: one sentence in `language.artifacts`, 200 characters at most, for someone who will not open your files: in `spec`, what the tests prove and what is left to a person; in `verify`, how many broken versions the tests noticed and what they miss. What came out, not what you did. Do not commit, and do not edit product code.

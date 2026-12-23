@@ -1,0 +1,41 @@
+/* The evidence that the script keeps as JSON: each result in a thread that unfolds, and the videos of QA. */
+
+.doc pre.del,
+.doc pre.add {
+  margin: 0;
+  border-radius: 0;
+  background: color-mix(in srgb, var(--stop) 13%, transparent);
+}
+.doc pre.add {
+  margin: 0 0 12px;
+  background: color-mix(in srgb, var(--go) 13%, transparent);
+}
+.proof > summary {
+  flex-wrap: nowrap;
+}
+.proof > summary b {
+  flex: none;
+  color: var(--ink);
+}
+.proof > summary span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.said > pre {
+  max-height: 320px;
+  overflow-y: auto;
+}
+.seen {
+  max-width: 960px;
+  margin: 0 0 34px;
+}
+.seen video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: #000;
+}

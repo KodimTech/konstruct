@@ -1089,6 +1089,8 @@ def cmd_stage(a):
                     raise Refused("--note with the exact blocker is required")
                 st["status"] = "blocked"
             else:
+                if not a.note or "\n" in a.note or len(a.note) > 200:  # the board shows it as what the stage got
+                    raise Refused("--note @<file> is required: the `result` its agent returned, one sentence of 200 characters at most")
                 st["status"] = finish(a, run, s, a.stage)
                 if a.stage == "build":
                     run_graph(run, s)  # the reviewers must see the new code in it
@@ -1481,7 +1483,7 @@ def cmd_clean(a):
 
 
 def cmd_place(a):
-    """Client and project of a repo, for the board. Kept on this machine, never in the repo."""
+    """Client and project of a repo, and whether its pull requests can be merged from the board. Kept on this machine, never in the repo."""
     if bool(a.client) != bool(a.project):
         raise Refused("--client and --project go together")
     repo, path = str(main_checkout(a.repo)), home() / "projects.json"
@@ -1490,9 +1492,12 @@ def cmd_place(a):
         fcntl.flock(lock, fcntl.LOCK_EX)
         places = read_json(path) if path.exists() else {}
         if a.client:
-            places[repo] = {"client": a.client.strip(), "project": a.project.strip()}
+            places.setdefault(repo, {}).update(client=a.client.strip(), project=a.project.strip())
+        if a.merge:
+            places.setdefault(repo, {})["merge"] = a.merge == "on"
+        if a.client or a.merge:
             write_json(path, places)
-    known = sorted({(p["client"], p["project"]) for p in places.values()})
+    known = sorted({(p["client"], p["project"]) for p in places.values() if p.get("client")})
     return {"repo": repo, "place": places.get(repo), "known": [{"client": c, "project": p} for c, p in known]}
 
 
@@ -1543,6 +1548,7 @@ def main():
     c.add_argument("--repo", default=".")
     c.add_argument("--client")
     c.add_argument("--project")
+    c.add_argument("--merge", choices=["on", "off"], help="whether the board shows a button to merge its pull requests")
     c = add("start", cmd_start, run=False)
     c.add_argument("--repo", default=".")
     c.add_argument("--ticket", help="optional with --pr")

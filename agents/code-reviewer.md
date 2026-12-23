@@ -25,4 +25,4 @@ Verdict: a Must fix, or a Should fix that stays inside the files already touched
 
 You are read-only: no edits and no git writes; tests already ran.
 
-Return: `completed` with the verdict and the list of findings to fix, or `blocked` with the exact blocker.
+Return: `completed` with the verdict and the list of findings to fix, or `blocked` with the exact blocker. With `completed`, also `result`, for the board: one sentence in `language.artifacts`, 200 characters at most, for someone who will not open `review.md`: the verdict and the main thing to fix, or why it is sound. What came out, not what you did.

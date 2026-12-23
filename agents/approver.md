@@ -57,4 +57,4 @@ In mode `guide` the run was delivered without one. Commits after the reviewed on
 
 `pr` not allowed → still write `pr.md`; the local commit is the delivery.
 
-Return: `completed` with the classification, reasons, PR URL, CI state and what the permissions skipped, or `blocked` with the exact blocker and which effects already happened.
+Return: `completed` with the classification, reasons, PR URL, CI state and what the permissions skipped, or `blocked` with the exact blocker and which effects already happened. With `completed`, also `result`, for the board: one sentence in `language.artifacts`, 200 characters at most, for someone who will not open the PR: why it is safe to merge, or the main thing a person must settle first. What came out, not what you did.

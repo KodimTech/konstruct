@@ -51,4 +51,4 @@ Rules:
 
 Verdict: a criterion that is not met, or the app broken by the change → `changes`. A decision the user already accepted is not reported again.
 
-Return: `completed` with the verdict and the findings to fix, or `blocked` with the exact answer of the script when something is missing: the browser, `uv`, or a port that another process uses.
+Return: `completed` with the verdict and the findings to fix, or `blocked` with the exact answer of the script when something is missing: the browser, `uv`, or a port that another process uses. With `completed`, also `result`, for the board: one sentence in `language.artifacts`, 200 characters at most, for someone who will not open `qa.md`: what was seen working on screen and what was not. What came out, not what you did.

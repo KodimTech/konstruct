@@ -38,4 +38,4 @@ Rules:
 - The code already does what the ticket asks, or contradicts it → blocked, with the evidence as `path:line`.
 - Do not write to the tracker, git or the worktree.
 
-Return: `completed` or `blocked`; type (`bug`, `feature`, `chore`); a branch name that follows `repo.branch_pattern`, with only letters, digits and `. _ / -`; the blockers, if any.
+Return: `completed` or `blocked`; type (`bug`, `feature`, `chore`); a branch name that follows `repo.branch_pattern`, with only letters, digits and `. _ / -`; the blockers, if any. With `completed`, also `result`, for the board: one sentence in `language.artifacts`, 200 characters at most, for someone who will not open the brief: what the ticket asks for and how much it is. What came out, not what you did.

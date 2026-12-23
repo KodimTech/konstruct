@@ -1,0 +1,94 @@
+/* The runs of a place, one in each row. */
+
+.runs {
+  margin: 0 0 34px;
+  border-bottom: 1px solid var(--rule);
+}
+.run {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) 190px 110px 130px;
+  gap: 2px 14px;
+  width: 100%;
+  padding: 11px 10px;
+  border-top: 1px solid var(--rule);
+}
+.run:hover {
+  background: color-mix(in srgb, var(--panel) 60%, transparent);
+}
+.run b {
+  display: block;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.run .waiting {
+  color: var(--warn);
+}
+.run small:not(.waiting),
+.run > span {
+  color: var(--soft);
+  font-size: 13px;
+}
+.run > span {
+  padding-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+/* One ticket in several repos: its name once, then a row for each. */
+.ticket {
+  padding: 11px 0 9px;
+  border-top: 1px solid var(--rule);
+}
+.ticket > b,
+.ticket > small {
+  display: block;
+  padding: 0 10px 0 34px;
+  overflow-wrap: anywhere;
+}
+.ticket > small {
+  margin-bottom: 4px;
+  color: var(--soft);
+  font-size: 13px;
+}
+.ticket .run {
+  padding: 5px 10px 5px 34px;
+  border: 0;
+}
+.ticket .run b {
+  font-size: 14px;
+}
+.ticket .missing .dot {
+  background: none;
+  border: 2px solid var(--warn);
+}
+.ticket .missing:hover {
+  background: none;
+}
+.ticket > p {
+  margin: 5px 0 0;
+  padding: 0 10px 0 58px;
+  color: var(--soft);
+  font-size: 14px;
+}
+.run code,
+.ticket code {
+  font: 0.92em var(--mono);
+  overflow-wrap: anywhere;
+}
+.empty {
+  max-width: 46ch;
+  margin-top: 12vh;
+  color: var(--soft);
+}
+.empty code {
+  font: 14px var(--mono);
+  color: var(--ink);
+}
+
+@media (max-width: 760px) {
+  .run {
+    grid-template-columns: 10px minmax(0, 1fr);
+  }
+  .run > span:not(.dot) {
+    grid-column: 2;
+    padding: 0;
+  }
+}

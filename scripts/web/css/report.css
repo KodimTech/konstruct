@@ -1,0 +1,256 @@
+/* What opens from the page and is drawn from the run: the report and the results by stage. */
+
+/* --- the results by stage */
+.files > div {
+  display: grid;
+  grid-template-columns: 136px minmax(0, 1fr);
+  gap: 0 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--rule);
+}
+.files h3 {
+  display: flex;
+  gap: 9px;
+  margin: 0;
+  padding: 5px 0;
+  font: 600 15px/1.5 var(--narrow);
+}
+.files h3 .dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  margin-top: 7px;
+}
+.files h3 small {
+  display: block;
+  color: var(--soft);
+  font: 12px/1.3 var(--sans);
+}
+.files button {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 16px;
+  width: 100%;
+  padding: 5px 10px;
+  border-radius: 5px;
+  font-size: 14px;
+}
+.files button:hover {
+  background: var(--panel);
+}
+.files button:hover span:first-child {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.files .main {
+  font-size: 15px;
+  font-weight: 600;
+}
+.files .got {
+  margin: 0;
+  padding: 5px 10px 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.files .got:is(.changes, .blocked) {
+  color: var(--c);
+}
+.files .told {
+  margin: 0;
+  padding: 2px 10px 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.proof {
+  display: flex;
+  flex-wrap: wrap;
+}
+.proof button {
+  width: auto;
+  padding: 4px 10px;
+  border-radius: 5px;
+  color: var(--soft);
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.proof button:hover {
+  background: var(--panel);
+  color: var(--ink);
+}
+.step .result {
+  color: var(--c, var(--soft));
+  font-size: 13px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- the report: a delivery holds its rounds, each one told as why, what, how it was checked and how it ended */
+.round {
+  border-top: 1px solid var(--rule);
+}
+.round > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  padding: 11px 0;
+  cursor: pointer;
+  list-style: none;
+}
+.round > summary::-webkit-details-marker {
+  display: none;
+}
+.round > summary::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  margin: 0 1px 0 2px;
+  border: solid var(--soft);
+  border-width: 0 2px 2px 0;
+  transform: rotate(-45deg);
+}
+.round[open] > summary::before {
+  transform: translateY(-3px) rotate(45deg);
+}
+.round > summary b {
+  font: 600 16px/1.4 var(--narrow);
+}
+.round > summary small {
+  margin-left: auto;
+  color: var(--soft);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.round > summary > span:not(.tag) {
+  color: var(--soft);
+  font-size: 14px;
+}
+.facts {
+  display: grid;
+  grid-template-columns: 116px minmax(0, 1fr);
+  gap: 7px 18px;
+  margin: 0;
+  font-size: 15px;
+}
+.facts dt {
+  color: var(--soft);
+}
+.facts dd {
+  min-width: 0;
+  max-width: 94ch;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.facts dd > * {
+  margin: 0 0 5px;
+}
+.facts dd > :last-child {
+  margin-bottom: 0;
+}
+.facts .prose {
+  max-width: none;
+}
+.facts dd > .short {
+  display: inline;
+}
+.facts code {
+  font: 0.88em var(--mono);
+}
+.own > .facts {
+  padding-bottom: 22px;
+}
+.story {
+  padding: 16px 0 14px 22px;
+  border-top: 1px solid var(--rule);
+}
+.story > .top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 14px;
+  margin-bottom: 10px;
+}
+.story h3 {
+  margin: 0;
+  font: 600 18px/1.3 var(--narrow);
+}
+.story > .top small {
+  margin-left: auto;
+  color: var(--soft);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The same round by the clock. */
+.story .log {
+  margin-top: 10px;
+}
+.story .log > summary {
+  color: var(--soft);
+  font-size: 13px;
+  cursor: pointer;
+}
+.story .log > ol {
+  padding-top: 8px;
+}
+.round ol {
+  margin: 0;
+  padding: 0 0 12px;
+  list-style: none;
+}
+.step {
+  position: relative;
+  display: grid;
+  grid-template-columns: 42px 9px minmax(0, 1fr) auto;
+  gap: 0 12px;
+  padding: 4px 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.step:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  top: 20px;
+  bottom: -8px;
+  left: 57px;
+  width: 2px;
+  background: var(--rule);
+}
+.step .dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  margin-top: 6px;
+}
+.step time,
+.step > small {
+  color: var(--soft);
+  font-size: 13px;
+  line-height: 21px;
+  font-variant-numeric: tabular-nums;
+}
+.step b {
+  margin-right: 8px;
+  font-weight: 600;
+}
+.step code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--panel);
+  font: 0.88em var(--mono);
+}
+
+@media (max-width: 760px) {
+  .files > div,
+  .facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .facts dd {
+    margin-bottom: 8px;
+  }
+  .story {
+    padding-left: 0;
+  }
+}

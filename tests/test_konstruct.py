@@ -2,6 +2,7 @@
 import http.client
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -13,6 +14,26 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CLI, BOARD = ROOT / "scripts/konstruct.py", ROOT / "scripts/board.py"
+WEB = ROOT / "scripts/web"
+# A page without a browser: enough for the board's modules to draw on it, and for the tests to read what they drew.
+FAKE_PAGE = """
+class Fake {
+  constructor(tag) { Object.assign(this, { tagName: tag.toUpperCase(), attributes: '', childNodes: [], dataset: {} }) }
+  setAttribute(name, value) { this.attributes += ` ${name}="${value}"` }
+  append(...nodes) { this.childNodes.push(...nodes.map(node => node instanceof Fake ? node : String(node))) }
+  replaceChildren(...nodes) { this.childNodes = nodes }
+  querySelector() { return new Fake('summary') }
+  addEventListener() {}
+  close() {}
+  get text() { return this.childNodes.map(node => node.text ?? node).join(' ') }
+  get html() { const tag = this.tagName.toLowerCase(); return `<${tag}${this.attributes}>${htmlOf(this.childNodes)}</${tag}>` }
+}
+const htmlOf = nodes => nodes.map(node => node.html ?? node.replace(/</g, '&lt;')).join('')
+const textOf = nodes => nodes.map(node => node.text ?? node).join(' ')
+const byId = {}
+const fakes = { document: { createElement: tag => new Fake(tag), getElementById: id => byId[id] ??= new Fake('div') }, location: { hash: '' }, localStorage: {} }
+for (const [name, value] of Object.entries(fakes)) Object.defineProperty(globalThis, name, { value, writable: true, configurable: true })
+"""
 TEST = "import unittest\nfrom calc import fee\nclass T(unittest.TestCase):\n    def test_fee(self):\n        self.assertEqual(fee(100), {expected})\n"
 RUN = f"{sys.executable} -m unittest test_fee"
 
@@ -71,7 +92,10 @@ class Base(unittest.TestCase):
     def git(self, *args, cwd=None):
         return subprocess.run(["git", *args], cwd=cwd or self.repo, env=self.env, check=True, capture_output=True, text=True).stdout.strip()
 
-    def k(self, *args, refused=None):
+    def k(self, *args, refused=None, note="It works."):
+        if args[0] == "stage" and args[2] == "done" and note:  # no stage closes without saying what it got
+            (self.tmp / "result.txt").write_text(note)
+            args = (*args, "--note", f"@{self.tmp / 'result.txt'}")
         if args[0] not in ("start", "config", "list", "place", "trial"):
             args = (*args, "--run", str(self.run_dir))
         r = subprocess.run([sys.executable, str(CLI), *map(str, args)], cwd=self.repo, env=self.env, capture_output=True, text=True)
@@ -233,6 +257,8 @@ class Flow(Base):
         self.k("stage", "build", "start", refused="needs spec")
         self.k("stage", "intake", "done", refused="not running")
         self.k("stage", "intake", "start")
+        for note in (None, "It works.\nAnd more.", "x" * 201):
+            self.k("stage", "intake", "done", note=note, refused="one sentence")
         self.k("stage", "intake", "done", refused="brief.md")
 
     def test_with_remote_the_pr_is_required(self):
@@ -1187,6 +1213,13 @@ case "$*" in *pulls*state=open*) cat {self.tmp}/open.json;; */files*) echo "[[]]
 
 
 class Board(Base):
+    def js(self, script, *args):
+        """Runs a script next to the board's modules, with a fake page, and returns the JSON it prints. It finds the arguments in `args`."""
+        script = f"{FAKE_PAGE}\nconst args = process.argv.slice(1).map(x => JSON.parse(x))\n{script}"
+        r = subprocess.run(["node", "--input-type=module", "-e", script, "--", *map(json.dumps, args)], cwd=WEB / "js", capture_output=True, text=True, timeout=20)
+        self.assertEqual(r.stderr, "")
+        return json.loads(r.stdout)
+
     def test_board_serves_runs_and_nothing_else(self):
         self.intake()
         port = "45917"
@@ -1199,6 +1232,12 @@ class Board(Base):
             r = c.getresponse()
             return r.status, r.read()
 
+        # The page and every file it asks for; nothing else of the folder it lives in.
+        page = get("/")[1].decode()
+        for path in re.findall(r'(?:href|src)="(/[^"]+)"', page):
+            self.assertEqual(get(path), (200, (WEB / path[1:]).read_bytes()))
+        for path in ("/../board.py", "/js/../../board.py", "/board.py", "/js", "/js/nope.js"):
+            self.assertEqual(get(path)[0], 404)
         board = json.loads(get("/api/runs")[1])
         run = board["runs"][0]
         self.assertEqual((run["client"], board["repos"][0]["project"]), (None, None))
@@ -1210,19 +1249,29 @@ class Board(Base):
         self.assertEqual([(x["name"], x["client"]) for x in board["repos"]], [("shop", "Acme")])
         self.assertEqual((run["title"], run["files"]), ("Add `fee` $(boom)", ["brief.md"]))
         self.assertNotIn("config", run)
-        self.assertIn(b"AC1", get(f"/api/file?run={run['run']}&name=brief.md")[1])
+        # What it is for and what it delivered, in the words of its agents; nothing while they have not written it.
+        self.assertEqual((run["goal"], run["summary"], run["criteria"]), (None, None, None))
+        self.assertEqual((run["stages"]["intake"]["note"], run["events"][-1]["text"]), ("It works.", "It works."))  # what the stage said it got
+        self.artifact("brief.md", "# Fee\n\n## Problem\n\nNone.\n\n## Goal\n\nCharge a fee,\nonce.\n\n## What to do\n\n- AC1")
+        self.artifact("pr.md", "Orders pay a fee.\n\n## Changes\n")
+        self.artifact("spec.json", {"criteria": [{"id": "AC1", "run": "x"}, {"id": "AC2", "manual": "by hand"}, {"id": "AC3", "manual": "too"}]})
+        run = json.loads(get("/api/runs")[1])["runs"][0]
+        self.assertEqual((run["goal"], run["summary"], run["criteria"]), ("Charge a fee,\nonce.", "Orders pay a fee.", {"tested": 1, "manual": 2}))
+        self.artifact("spec.json", ["not what the script expects"])
+        self.assertIsNone(json.loads(get("/api/runs")[1])["runs"][0]["criteria"])
+        self.assertIn(b"AC1", get(f"/api/file?run={run['id']}&name=brief.md")[1])
         for name in ("state.json", "../../../../shop/.env", "/etc/passwd"):
-            self.assertEqual(get(f"/api/file?run={run['run']}&name={name}")[0], 404)
+            self.assertEqual(get(f"/api/file?run={run['id']}&name={name}")[0], 404)
         self.assertEqual(get("/api/file?run=../..&name=brief.md")[0], 404)
         (self.run_dir / "qa").mkdir()
         (self.run_dir / "qa/AC1.webm").write_bytes(b"0123456789")
         (self.run_dir / "qa/checks.py").write_text("secret")
-        video = f"/api/media?run={run['run']}&name=AC1.webm"
+        video = f"/api/media?run={run['id']}&name=AC1.webm"
         self.assertEqual(get(video), (200, b"0123456789"))
         for asked, want in (("bytes=2-4", (206, b"234")), ("bytes=7-", (206, b"789")), ("bytes=-2", (206, b"89")), ("bytes=50-", (416, b""))):
             self.assertEqual(get(video, Range=asked), want)
         for name in ("checks.py", "../state.json", "../brief.md"):
-            self.assertEqual(get(f"/api/media?run={run['run']}&name={name}")[0], 404)
+            self.assertEqual(get(f"/api/media?run={run['id']}&name={name}")[0], 404)
         self.assertEqual(get("/api/runs", host="evil.example")[0], 403)
 
     def test_pull_request(self):
@@ -1254,7 +1303,8 @@ case "$*" in *pulls/7/files*) cat {answers}/files;; *p0:repository*) cat {answer
         (answers / "page1").write_text(page([1, 2], after="next"))
         (answers / "page2").write_text(page([3]))
         (answers / "files").write_text(json.dumps([[{"filename": "calc.py", "status": "modified", "additions": 1, "deletions": 0, "patch": "@@ -1 +1 @@\n+x"}], [{"filename": "logo.png", "status": "added", "additions": 0, "deletions": 0}]]))
-        (answers / "counts").write_text(json.dumps({"data": {"p0": {"pullRequest": {"state": "OPEN", "isDraft": True, "reviewThreads": {"nodes": [
+        (answers / "counts").write_text(json.dumps({"data": {"p0": {"viewerDefaultMergeMethod": "MERGE", "pullRequest": {"id": "PR_7", "state": "OPEN", "isDraft": True, "baseRefName": "main", "mergeStateStatus": "BLOCKED", "reviewDecision": None,
+            "commits": {"nodes": [{"commit": {"oid": "abc", "tree": {"oid": "def"}, "statusCheckRollup": None}}]}, "reviewThreads": {"nodes": [
             {"id": "t2", "isResolved": True, "comments": {"nodes": [{"id": "c2", "body": "x"}]}}, {"id": "t1", "isResolved": False, "comments": {"nodes": [
                 {"id": "c0", "body": "x"}, {"id": "c1", "body": "written while it was being fixed"}, {"id": "r", "body": "Done.\n<!-- konstruct -->\n"}]}}]}}}}}))
 
@@ -1284,7 +1334,8 @@ case "$*" in *pulls/7/files*) cat {answers}/files;; *p0:repository*) cat {answer
         (self.tmp / "gh-away").rename(self.tmp / "tools/gh")
         (answers / "error").unlink()
         calls.write_text("")
-        self.assertEqual(ask("show(github.pending([u])); show(github.pending([u]))"), [{url: {"state": "OPEN", "draft": True, "open": 1, "last": {"t1": "c1"}}}] * 2)
+        self.assertEqual(ask("show(github.pending([u])); show(github.pending([u]))"), [{url: {"state": "OPEN", "draft": True, "open": 1, "last": {"t1": "c1"},
+            "merge": {"id": "PR_7", "head": "abc", "tree": "def", "base": "main", "method": "MERGE", "checks": None, "stop": "draft"}}}] * 2)
         self.assertEqual(calls.read_text().count("graphql"), 1)
         # Through the board: only a run's own pull request can be read.
         port = "45919"
@@ -1297,9 +1348,9 @@ case "$*" in *pulls/7/files*) cat {answers}/files;; *p0:repository*) cat {answer
             r = c.getresponse()
             return r.status, json.loads(r.read())
 
-        run = get("/api/runs")[1]["runs"][0]["run"]
+        run = get("/api/runs")[1]["runs"][0]["id"]
         self.assertEqual(get(f"/api/pr?run={run}")[1]["name"], "acme/shop#7")
-        self.assertEqual(get("/api/pending")[1], {run: {"state": "OPEN", "draft": True, "open": 1, "last": {"t1": "c1"}}})
+        self.assertEqual(get("/api/pending")[1], {run: {"state": "OPEN", "draft": True, "open": 1, "last": {"t1": "c1"}, "merge": None}})
         self.assertEqual(get("/api/pr?run=" + url)[0], 404)
         # Approving takes it out of draft, once, and only when the board's own page asks.
         draft = lambda is_draft: (answers / "draft").write_text(json.dumps({"data": {"repository": {"pullRequest": {"id": "PR_7", "isDraft": is_draft}}}}))
@@ -1313,17 +1364,154 @@ case "$*" in *pulls/7/files*) cat {answers}/files;; *p0:repository*) cat {answer
         self.assertEqual(calls.read_text(), "")
         self.assertEqual(get(press, "POST", **ours), (200, {"error": None}))
         self.assertIn("id=PR_7", calls.read_text())
-        self.assertEqual(get("/api/pending")[1], {run: {"state": "OPEN", "draft": False, "open": 1, "last": {"t1": "c1"}}})
+        self.assertEqual(get("/api/pending")[1], {run: {"state": "OPEN", "draft": False, "open": 1, "last": {"t1": "c1"}, "merge": None}})
         draft(False)
         self.assertEqual(get(press, "POST", **ours), (200, {"error": None}))
         self.assertEqual(calls.read_text().count("mutation"), 1)
         (answers / "error").write_text("gh auth login")
         self.assertEqual(get(press, "POST", **ours)[1]["error"], "auth")
 
+    def test_review_answers_live_with_the_run(self):
+        self.start()
+        file = self.run_dir / "state.json"
+        state = {**json.loads(file.read_text()), "guide_tree": "abc", "guide": [{"kind": "decide", "title": "A"}, {"kind": "try", "title": "B"}]}
+        file.write_text(json.dumps(state))
+        port = "45921"
+        board = lambda action: subprocess.run([sys.executable, str(BOARD), action, "--port", port], env=self.env, check=True, capture_output=True)
+        self.addCleanup(subprocess.run, [sys.executable, str(BOARD), "stop", "--port", port], env=self.env, capture_output=True)
+        board("start")
+
+        def ask(path, body=None, **headers):
+            c = http.client.HTTPConnection("127.0.0.1", int(port), timeout=5)
+            c.request("GET" if body is None else "POST", path, body, {"Host": "localhost", **{k.replace("_", "-"): v for k, v in headers.items()}})
+            r = c.getresponse()
+            return r.status, json.loads(r.read())
+
+        run = lambda: ask("/api/runs")[1]["runs"][0]
+        name, public = run()["id"], {"Origin": "https://board.example", "Sec_Fetch_Site": "same-origin"}  # what a tunnel lets through
+        put = lambda step, given, tree="abc", **headers: ask(f"/api/answer?run={name}&tree={tree}&step={step}", json.dumps(given), **(headers or public))[0]
+        yes, works = {"label": "Sí", "fix": True, "note": "ñ"}, {"label": "Works"}
+        self.assertEqual((run()["answers"], put(0, {"label": "No"}), put(1, works), put(0, yes)), ({}, 200, 200, 200))
+        board("stop")
+        board("start")
+        self.assertEqual(run()["answers"], {"0": yes, "1": works})
+        self.assertNotIn("answers.json", run()["files"])
+        for headers in ({"Origin": "https://evil.example"}, {"Origin": "https://evil.example", "Sec_Fetch_Site": "cross-site"}, {"Origin": "http://localhost:3000", "Sec_Fetch_Site": "same-site"},
+                        {**public, "Host": "evil.example"}):
+            self.assertEqual(put(0, works, **headers), 403)
+        for bad in (put(2, works), put(-1, works), put("x", works), put(0, works, tree="old"), put(0, [1]), put(0, {"label": 1}), put(0, {"other": "x"}), put(0, {"note": "x" * 70000})):
+            self.assertEqual(bad, 400)
+        self.assertEqual(ask("/api/answer?run=../..&tree=abc&step=0", "{}", **public)[0], 400)
+        self.assertEqual(run()["answers"], {"0": yes, "1": works})
+        file.write_text(json.dumps({**state, "guide_tree": "new"}))  # other code: the review starts again
+        self.assertEqual(run()["answers"], {})
+
+    def test_merge_from_the_board(self):
+        """Only where the user turned it on, only what was reviewed, and never against what GitHub or the review say."""
+        self.start()
+        url, calls, says, refuses = "https://github.com/acme/shop/pull/7", self.tmp / "gh-calls", self.tmp / "gh-says", self.tmp / "gh-refuses"
+        (self.tmp / "tools/gh").write_text(f"""#!/bin/sh
+echo "$@" | tr '\\n' ' ' >> {calls}; echo >> {calls}
+case "$*" in *mutation*) if [ -f {refuses} ]; then cat {refuses} >&2; exit 1; fi; echo '{{"data":{{"mergePullRequest":{{"pullRequest":{{"state":"MERGED"}}}}}}}}';; *) cat {says};; esac
+""")
+        (self.tmp / "tools/gh").chmod(0o755)
+        file = self.run_dir / "state.json"
+        id, state = f"{self.run_dir.parent.name}/{self.run_dir.name}", {**json.loads(file.read_text()), "pr": url, "status": "done", "classification": "safe", "tree": "t1"}
+        other = self.run_dir.parent.parent / "api-1/SHOP-1"
+        other.mkdir(parents=True)
+        need = lambda **met: [{"repo": state["repo"], "name": "shop", "files": [], "met": met or None}]
+        api = {**state, "repo": "/api", "repo_name": "api", "pr": "https://github.com/acme/api/pull/3", "updated": "2020-01-01T00:00:00+00:00"}
+        code = f"import sys, json; sys.path.insert(0, {str(BOARD.parent)!r}); sys.dont_write_bytecode = True; import board; print(json.dumps(board.merge({id!r})))"
+
+        def github_says(threads=(), checks="SUCCESS", merged="OPEN", **over):
+            nodes = [{"id": i, "isResolved": False, "comments": {"nodes": [{"id": last, "body": "x"}]}} for i, last in threads]
+            pr = {"id": "PR_7", "state": "OPEN", "isDraft": False, "baseRefName": "main", "mergeStateStatus": "CLEAN", "reviewDecision": None, "reviewThreads": {"nodes": nodes},
+                  "commits": {"nodes": [{"commit": {"oid": "head7", "tree": {"oid": over.pop("tree", "t1")}, "statusCheckRollup": checks and {"state": checks}}}]}, **over}
+            says.write_text(json.dumps({"data": {f"p{n}": {"viewerDefaultMergeMethod": "SQUASH", "pullRequest": x} for n, x in enumerate((pr, {**pr, "state": merged}))}}))
+
+        def merge(run={}, answers=None, first=None, **pr):
+            github_says(**pr)
+            calls.write_text("")
+            file.write_text(json.dumps({**state, **run}))
+            (self.run_dir / "answers.json").write_text(json.dumps({"t1": answers or {}}))
+            (other / "state.json").write_text(json.dumps({**api, "needs": first})) if first else (other / "state.json").unlink(missing_ok=True)
+            r = subprocess.run([sys.executable, "-c", code], env=self.env, capture_output=True, text=True)
+            self.assertEqual(r.stderr, "")
+            return json.loads(r.stdout), "mutation" in calls.read_text()
+
+        self.assertEqual(merge(), (None, False))  # off until somebody turns it on, and it keeps the client and the project
+        self.k("place", "--client", "Acme", "--project", "Store")
+        self.assertEqual(self.k("place", "--merge", "on")["place"], {"client": "Acme", "project": "Store", "merge": True})
+        done = ({"error": None, "stop": None}, True)
+        self.assertEqual(merge(), done)
+        for part in ("id=PR_7", "head=head7", "method=SQUASH", "expectedHeadOid:$head"):
+            self.assertIn(part, calls.read_text())
+        human, yes, judged = {"classification": "human", "guide": [{}, {}], "guide_tree": "t1"}, {"label": "Yes", "fix": False}, {"verdict": "rejected", "seen": ["c1"], "approved": False}
+        for name, case in {
+            "no CI": {"checks": None}, "reviewed": {"run": human, "answers": {"0": yes, "1": yes}}, "attended": {"run": {"comments": {"T": judged}}, "threads": [("T", "c1")]},
+            "its first is merged": {"first": need(), "merged": "MERGED"}, "nothing was needed": {"first": need(waived="no")},
+        }.items():
+            with self.subTest(name):
+                self.assertEqual(merge(**case), done)
+        for name, stop, case in [
+            ("running", "review", {"run": {"status": "running"}}), ("one step left", "review", {"run": human, "answers": {"0": yes}}), ("asked for a change", "review", {"run": human, "answers": {"0": yes, "1": {**yes, "fix": True}}}),
+            ("a human review without steps", "review", {"run": {**human, "guide": []}}), ("answers about older code", "review", {"run": {**human, "guide_tree": "t0"}, "answers": {"0": yes, "1": yes}}),
+            ("nobody judged it", "comments", {"threads": [("T", "c1")]}), ("a new message", "comments", {"run": {"comments": {"T": judged}}, "threads": [("T", "c2")]}), ("waits for a decision", "comments", {"run": {"comments": {"T": {**judged, "approved": None}}}}),
+            ("somebody pushed", "changed", {"tree": "t2"}), ("no commits left", "changed", {"commits": {"nodes": []}}), ("closed", "closed", {"state": "CLOSED"}), ("draft", "draft", {"isDraft": True}), ("conflicts", "conflicts", {"mergeStateStatus": "DIRTY"}), ("red", "ci_failed", {"checks": "FAILURE"}),
+            ("CI goes on", "ci_running", {"checks": "PENDING"}), ("asked in GitHub", "changes_requested", {"reviewDecision": "CHANGES_REQUESTED"}), ("rules", "rules", {"mergeStateStatus": "BLOCKED"}), ("behind", "behind", {"mergeStateStatus": "BEHIND"}),
+            ("GitHub does not know yet", "unknown", {"mergeStateStatus": "UNKNOWN"}),
+        ]:
+            with self.subTest(name):
+                self.assertEqual(merge(**case), ({"error": None, "stop": stop}, False))
+        # On another pull request: not into its branch, only once it points to where that one was merged.
+        stacked = {"stacked": True, "base": "feat/pay"}
+        self.assertEqual(merge(run=stacked, baseRefName="feat/pay"), ({"error": None, "stop": "stacked"}, False))
+        self.assertEqual(merge(run=stacked), done)
+        self.assertEqual(merge(first=need()), ({"error": None, "stop": "order", "repo": "api"}, False))
+        self.assertEqual(merge(run={"needs": [{"repo": "/web", "name": "web", "files": [], "met": None}]}), ({"error": None, "stop": "missing", "repo": "web"}, False))
+        refuses.write_text("gh: Head branch was modified. Review and try the merge again.")
+        self.assertEqual(merge()[0]["error"], "other")
+        refuses.unlink()
+        # Through the board: only its own page may ask, and the lists say the same.
+        port = "45921"
+        self.addCleanup(subprocess.run, [sys.executable, str(BOARD), "stop", "--port", port], env=self.env, capture_output=True)
+        subprocess.run([sys.executable, str(BOARD), "start", "--port", port], env=self.env, check=True, capture_output=True)
+
+        def ask(path, method="GET", **headers):
+            c = http.client.HTTPConnection("127.0.0.1", int(port), timeout=10)
+            c.request(method, path, headers=headers)
+            r = c.getresponse()
+            return r.status, json.loads(r.read())
+
+        ours = {"Origin": f"http://127.0.0.1:{port}"}
+        self.assertEqual((ask("/api/pending")[1][id]["merge"]["stop"], ask(f"/api/merge?run={id}", "POST")[0], ask("/api/merge?run=nope", "POST", **ours)[0]), (None, 403, 404))
+        self.assertEqual(ask(f"/api/merge?run={id}", "POST", **ours), (200, {"error": None, "stop": None}))
+        self.k("place", "--merge", "off")
+        self.assertEqual((ask("/api/pending")[1][id]["merge"], ask(f"/api/merge?run={id}", "POST", **ours)[0]), (None, 404))
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_answers_leave_the_browser_once_stored(self):
+        got = self.js("""
+const { state } = await import('./model/state.js'), { answersOf, forgetStoredAnswers, sendAnswers } = await import('./model/answers.js')
+const key = 'review:r:abc', posts = [], out = []
+let isUp = false
+globalThis.fetch = async (url, { body }) => { if (!isUp) throw 0; posts.push([url, body]) }
+localStorage[key] = '{"0":{"label":"Yes"},"7":{"label":"gone"}}'
+state.runs = [{ id: 'r', guide_tree: 'abc', guide: [{}, {}], answers: { 0: { label: 'No' }, 1: { label: 'Works' } } }]
+const seen = () => [answersOf(state.runs[0])[0].label, answersOf(state.runs[0])[1].label]
+await sendAnswers(); out.push(forgetStoredAnswers(), seen())
+isUp = true
+await sendAnswers(); out.push(posts, forgetStoredAnswers(), seen())
+state.runs[0].answers[0] = { label: 'Yes' }
+localStorage[key] = '{"0":{"label":"Yes"}}'
+out.push(forgetStoredAnswers(), key in localStorage, seen(), forgetStoredAnswers())
+console.log(JSON.stringify(out))""")
+        # Offline it stays and shows; sent is not enough: only what the board gives back is forgotten here.
+        self.assertEqual(got, [False, ["Yes", "Works"], [["/api/answer?run=r&tree=abc&step=0", '{"label":"Yes"}']], False, ["Yes", "Works"],
+                               True, False, ["Yes", "Works"], False])
+
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_markdown_reader(self):
-        html = (ROOT / "scripts/board.html").read_text()
-        code = html[html.index("function el("):html.index("const mins =")]
         cases = {
             "# A `b` **c**": "<h1>A <code>b</code> <strong>c</strong></h1>",
             "one\ntwo\n\nthree": "<p>one\ntwo</p><p>three</p>",
@@ -1343,114 +1531,200 @@ case "$*" in *pulls/7/files*) cat {answers}/files;; *p0:repository*) cat {answer
             "see https://e.com/a.": '<p>see <a href="https://e.com/a" target="_blank" rel="noreferrer">https://e.com/a</a>.</p>',
             "**open": "<p>**open</p>", "- ": "<ul><li></li></ul>", "```\nopen": "<pre><code>open</code></pre>",
         }
-        dom = """
-class N { constructor(t) { this.tagName = t.toUpperCase(); this.a = ''; this.childNodes = [] }
-  setAttribute(k, v) { this.a += ` ${k}="${v}"` } append(...x) { this.childNodes.push(...x) }
-  toString() { const t = this.tagName.toLowerCase(); return `<${t}${this.a}>${show(this.childNodes)}</${t}>` } }
-const show = x => x.map(n => n instanceof N ? String(n) : n.replace(/</g, '&lt;')).join('')
-const document = { createElement: t => new N(t) }
-"""
-        run = "\nconsole.log(JSON.stringify(JSON.parse(process.argv[1]).map(x => show(markdown(x)))))"
-        r = subprocess.run(["node", "-e", dom + code + run, "--", json.dumps(list(cases))], capture_output=True, text=True, timeout=20)
-        self.assertEqual(r.stderr, "")
-        for (source, want), got in zip(cases.items(), json.loads(r.stdout)):
+        shown = self.js("const { markdown } = await import('./lib/markdown.js'); console.log(JSON.stringify(args[0].map(x => htmlOf(markdown(x)))))", list(cases))
+        for (source, want), got in zip(cases.items(), shown):
             with self.subTest(source):
                 self.assertEqual(got, want)
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_page_draws_a_run_in_every_state(self):
-        html = (ROOT / "scripts/board.html").read_text()
-        code = html[html.index("const STAGES ="):html.index("// The artifact on screen is part")] + html[html.index("function keep("):html.index("function diff(")]
-        code += "\n" + "\n".join(line for line in html.splitlines() if line.startswith(("const when =", "const chip =")))
-        dom = """
-class N { constructor(t) { this.t = t; this.childNodes = []; this.dataset = {} } get tagName() { return this.t.toUpperCase() }
-  setAttribute() {} addEventListener() {} append(...x) { this.childNodes.push(...x) } replaceChildren(...x) { this.childNodes = x }
-  querySelector() { return new N('summary') } get text() { return this.childNodes.map(n => n.text ?? n).join(' ') } }
-const page_ = { main: new N('main'), nav: new N('nav') }
-const document = { createElement: t => new N(t), getElementById: id => page_[id] }, localStorage = { "review:r:abc": '{"0":{"label":"Yes","fix":true}}' }, location = { hash: '#run=r' }, read = () => {}
+        # The page is short: what its rows open is read with it.
+        page = """
+const { state } = await import('./model/state.js'), { draw } = await import('./page.js')
+const { report } = await import('./views/report.js'), { results } = await import('./views/results.js')
+localStorage['review:r:abc'] = '{"0":{"label":"Yes","fix":true}}'
+const show = (runs, pulls = {}, hash = '#run=r') => { Object.assign(state, { runs, pulls }); location.hash = hash; draw(); return byId.main.text }
+const showAll = run => [show([run]), textOf(results(run)), textOf(report(run))].join(' ')
 """
         passes = lambda n, *kinds: [{"round": n, "stage": s, "kind": k, "text": t, "at": f"2026-01-01T00:{n}{i}:00Z"} for i, (s, k, t) in enumerate(kinds)]
         first = passes(0, ("intake", "running", ""), ("intake", "done", ""), ("verify", "running", ""), ("verify", "check:mutate", "1/2 FAILED"), ("verify", "changes", ""))
         again = passes(1, ("spec", "repair", "a test is missing"), ("spec", "running", ""), ("approve", "running", ""), ("approve", "done", ""))
         stages = lambda s: {k: {"status": s} for k in ("intake", "spec", "build", "verify", "security", "review", "approve")}
-        cases = [{"run": "r", "repo": "/x", "repo_name": "x", "title": "Title", "ticket": "T-1", "created": "2026-01-01T00:00:00Z", "updated": "2026-01-01T00:00:00Z", "reasons": ["why"],
+        cases = [{"id": "r", "repo": "/x", "repo_name": "x", "title": "Title", "ticket": "T-1", "created": "2026-01-01T00:00:00Z", "updated": "2026-01-01T00:00:00Z", "reasons": ["why"],
                   "files": ["brief.md", "check-mutate.json", "odd.md"], "round": len(events) and events[-1]["round"], "events": events, "status": status, "stages": stages(stage), "pr": pr, "classification": kind,
                   "guide_tree": "abc" if events else "old", "guide": kind and [{"kind": "decide", "title": "Which one?"}, {"kind": "try", "title": "Run it"}]}
                  for events in ([], first, first + again) for status, stage, pr, kind in (("running", "running", None, None), ("blocked", "blocked", None, None),
                                                                                           ("done", "done", "https://github.com/a/b/pull/1", "human"), ("abandoned", "pending", None, None))]
-        run = "\nconsole.log(JSON.stringify(JSON.parse(process.argv[1]).map(r => { runs = [r]; draw(); return page_.main.text })))"
-        r = subprocess.run(["node", "-e", dom + code + run, "--", json.dumps(cases)], capture_output=True, text=True, timeout=20)
-        self.assertEqual(r.stderr, "")
-        for case, shown in zip(cases, json.loads(r.stdout)):
+        everything = page + "console.log(JSON.stringify(args[0].map(showAll)))"
+        for case, shown in zip(cases, self.js(everything, cases)):
             with self.subTest(status=case["status"], events=len(case["events"])):
-                self.assertIn("Artefactos", shown)
+                self.assertEqual([x in shown for x in ("Resultados por etapa", "Cambios en el código", "Informe")], [True, bool(case["pr"]), bool(case["events"])])
+                # What happens now, unless the review of a delivered run already says it; and what each stage reached.
+                for status, text in (("running", "no tienes que hacer nada"), ("blocked", "te necesita"), ("abandoned", "Abandonada")):
+                    self.assertEqual(text in shown, case["status"] == status)
+                self.assertEqual("Los tests notan 1 de 2 errores sembrados" in shown, bool(case["events"]))
+                self.assertEqual("Dejó el ticket escrito como brief" in shown, case["status"] == "done")
                 if case["guide"]:
-                    self.assertIn("Te falta 1 de 2" if case["events"] else "2 pasos", shown)
+                    self.assertIn("Te falta 1 de 2" if case["events"] else "2 puntos", shown)
                 self.assertEqual("Ver por qué" in shown, case["round"] == 1 and case["status"] in ("running", "blocked"))
+                # The report: how many times it came back and through whom, and each round told as why, what, how it was checked and how it ended.
+                for text in ("Volvió atrás 1 vez; la última, por Cobertura", "El trabajo volvió atrás 1 vez: 1 por Cobertura.", "Corrección 1: los tests no notaban 1 error", "Por qué a test is missing", "Cómo acabó Entregado"):
+                    self.assertEqual(text in shown, case["round"] == 1, text)
+                for text in ("Primera vuelta", "Cobertura   puso 2 errores a propósito en el código: los tests notaron 1.", "Cómo acabó Cobertura pidió cambios"):
+                    self.assertEqual(text in shown, bool(case["events"]), text)
+        # The agent's own sentence wins over what the script counted, and an introduction gives way to what it announces.
+        said = {**cases[-2], "events": [{**e, "text": "Two cases had no test." if e["stage"] == "verify" and e["kind"] == "changes" else "Must fix (see security.md):\n\n1. `a` hangs\n\n2. b" if e["kind"] == "repair" else e["text"]} for e in first + again]}
+        told, = self.js(everything, [said])
+        self.assertIn("Two cases had no test.", told)
+        self.assertIn("Por qué", told)
+        self.assertEqual(("a propósito" in told, told.count("Must fix (see security.md)")), (False, 1))  # once, by the clock
 
         # The comments as a stop of the line, from what gh reads to the permission.
         done, note = {**cases[-2], "tree": "b", "round": 1, "reopened": 1}, {"verdict": "applies", "approved": None, "round": 1, "seen": ["a"], "reason": "r"}
         fixing = {**done, "status": "running", "ask": True, "permit": None, "classification": None, "stages": {**stages("done"), "approve": {"status": "pending"}}, "comments": {"T1": note}}
         lesson = [{"round": 1, "comments": ["T1"], "stage": "review", "cause": "c", "approved": None}]
-        run = """
-const pull = { r: { state: 'OPEN', open: 1, last: { T1: 'a' } } }
-console.log(JSON.stringify(JSON.parse(process.argv[1]).map(([r, live]) => { pulls = live ? pull : {}; runs = [r]; draw(); return [talks(r), page_.main.text.includes('Espera tu permiso para el push') || where(r).includes('permiso')] })))"""
+        run = page + """
+const { commentsState } = await import('./model/comments.js'), { statusText } = await import('./model/run.js')
+const pulls = { r: { state: 'OPEN', open: 1, last: { T1: 'a' } } }
+console.log(JSON.stringify(args[0].map(([run, isLive]) => {
+  show([run], isLive ? pulls : {})
+  const { tone, text } = commentsState(run) || {}
+  return [tone ? [tone, text] : null, statusText(run) === 'Espera tu permiso para el push']
+})))"""
         states = [[done, False], [done, True], [{**done, "comments": {"T1": {**note, "verdict": None}}}, True], [{**done, "comments": {"T1": {**note, "round": None}}}, True],
                   [{**fixing, "stages": stages("pending")}, True], [fixing, True], [{**fixing, "lessons": lesson}, True], [{**fixing, "lessons": lesson, "permit": "b"}, True],
                   [{**done, "comments": {"T1": {**note, "approved": True}}}, True], [{**done, "pr": None}, False]]
-        r = subprocess.run(["node", "-e", dom + code + run, "--", json.dumps(states)], capture_output=True, text=True, timeout=20)
-        self.assertEqual(r.stderr, "")
-        self.assertEqual(json.loads(r.stdout), [[["pending", "En vivo"], False], [["changes", "1 sin juzgar"], False], [["running", "Juzgando"], False], [["changes", "Espera tu respuesta"], False],
+        self.assertEqual(self.js(run, states), [[["pending", "En vivo"], False], [["changes", "1 sin revisar"], False], [["running", "Revisando"], False], [["changes", "Espera tu respuesta"], False],
             [["running", "Corrigiendo"], False], [["running", "Corrigiendo"], False], [["changes", "Espera tu permiso"], True], [["running", "Respondiendo"], False], [["done", "Atendidos"], False], [None, False]])
+
+        # The steps in the order they happen, with one at most under way, and what each asks of the person.
+        blocked, qa = {**fixing, "status": "blocked", "stages": {**fixing["stages"], "review": {"status": "blocked"}}}, {"down": "`api` answers 500", "manual": ["AC2", "AC6", "AC7"]}
+        ready = {**fixing, "lessons": lesson, "qa": qa, "stages": {**fixing["stages"], "qa": {"status": "done"}}}
+        run = page + """
+const { stepsOf } = await import('./model/steps.js')
+console.log(JSON.stringify(args[0].map(([run, pull]) => {
+  const text = show([run], pull ? { r: pull } : {})
+  return [stepsOf(run).map(step => `${step.here ? '>' : ''}${step.name}:${step.status}`), text]
+})))"""
+        live = lambda *ids, state="OPEN": {"state": state, "open": len(ids), "last": dict.fromkeys(ids, "a")}
+        early = {**fixing, "tree": None, "adopted": True, "stages": {**stages("pending"), "intake": {"status": "done"}}}  # no code yet: nothing is permitted
+        cases_ = [("nothing sent yet", {**cases[0], "stages": {**stages("pending"), "intake": {"status": "done"}}}, None, "Entender el ticket:done >Escribir el código:running Revisar el cambio:pending Entregar el PR:pending Unir el PR:pending", ["Sigue Spec Writer", "no tienes que hacer nada", "revisar el PR y unirlo"], ["No hace falta mandar"]),
+                  ("fixing", early, live("T1"), "Juzgar comentarios:done >Corregir el código:running Revisar el cambio:pending Dar tu permiso:pending Subir al PR:pending Unir el PR:pending", ["dar tu permiso", "No hace falta mandar comentarios a revisar"], []),
+                  ("retro", fixing, live("T1"), "Juzgar comentarios:done Corregir el código:done >Revisar el cambio:running Dar tu permiso:pending Subir al PR:pending Unir el PR:pending", ["En curso: Retro"], []),
+                  ("stopped", blocked, live("T1"), "Juzgar comentarios:done Corregir el código:done >Revisar el cambio:blocked Dar tu permiso:pending Subir al PR:pending Unir el PR:pending", ["te necesita"], []),
+                  ("permission", ready, live("T1"), "Juzgar comentarios:done Corregir el código:done Revisar el cambio:done >Dar tu permiso:changes Subir al PR:pending Unir el PR:pending", ["Paso 4 de 6", "1 comentario corregido", "QA no pudo abrir la app", "AC2, AC6 y AC7", "No hace falta mandar"], ["no tienes que hacer nada"]),
+                  ("one more came", ready, live("T1", "T2"), "Juzgar comentarios:done Corregir el código:done Revisar el cambio:done >Dar tu permiso:changes Subir al PR:pending Unir el PR:pending", ["1 comentario llegó"], ["No hace falta mandar"]),
+                  ("github is silent", ready, None, "Juzgar comentarios:done Corregir el código:done Revisar el cambio:done >Dar tu permiso:changes Subir al PR:pending Unir el PR:pending", ["ya tiene veredicto"], ["No hace falta mandar"]),
+                  ("pushing", {**ready, "permit": "b"}, live("T1"), "Juzgar comentarios:done Corregir el código:done Revisar el cambio:done Dar tu permiso:done >Subir al PR:running Unir el PR:pending", ["Sigue Approver", "revisar el PR y unirlo"], []),
+                  ("new comments", done, live("T1", "T2"), "Entender el ticket:done Escribir el código:done Revisar el cambio:done Entregar el PR:done >Unir el PR:changes", ["Hay 2 comentarios sin revisar en el PR", "Mándalos a revisar", "/konstruct:run T-1"], []),
+                  ("being judged", {**done, "comments": {"T1": {**note, "verdict": None}}}, live("T1"), ">Juzgar comentarios:running Escribir el código:pending Revisar el cambio:pending Entregar el PR:pending Unir el PR:pending", ["Revisando los comentarios"], ["No hace falta mandar"]),
+                  ("safe", {**done, "classification": "safe", "guide": []}, live(), "Entender el ticket:done Escribir el código:done Revisar el cambio:done Entregar el PR:done >Unir el PR:changes", ["Listo para unir"], []),
+                  ("merged", done, live(state="MERGED"), "Entender el ticket:done Escribir el código:done Revisar el cambio:done Entregar el PR:done Unir el PR:done", ["ya está unido"], ["Te toca"])]
+        for (name, _, _, order, says, never), (got, shown) in zip(cases_, self.js(run, [[c[1], c[2]] for c in cases_])):
+            with self.subTest(step=name):
+                self.assertEqual(" ".join(got), order)
+                for text in says:
+                    self.assertIn(text, shown)
+                for text in never:
+                    self.assertNotIn(text, shown)
+
+        # One row for all the comments on the page; what each came to and what it taught, in what it opens.
+        taught = {**fixing, "comments": {"T1": {**note, "kind": "copilot", "path": "calc.py", "line": 2, "evidence": ["calc.py:2"], "fix": "check it"}, "T2": {"verdict": "nothing", "approved": None, "seen": [], "reason": "thanks"}}}
+        run = page + """
+const { lessonBox, rulingBox } = await import('./views/threads.js')
+console.log(JSON.stringify(args[0].map(run => [show([run]), textOf(results(run)), textOf(Object.values(run.comments || {}).map(rulingBox)), textOf((run.lessons || []).map(lessonBox))].join(' '))))"""
+        early, late = self.js(run, [taught, {**taught, "lessons": [{**lesson[0], "cause": "nobody tried zero"}]}])
+        for text in ("2 leídos: 1 procede y 1 no pide cambios", "check it", "corregido en la corrección 1; falta tu permiso"):
+            self.assertIn(text, early)
+        self.assertIn("nobody tried zero", late)
+
+        # What it delivered, in the words of the PR; before there is one, what the brief asks for.
+        told = {**cases[-2], "files": ["spec.md", "build.md"], "criteria": {"tested": 1, "manual": 2}, "summary": "It adds **fees**.", "goal": "Charge them.",
+                "stages": {**stages("done"), "build": {"status": "done", "note": "Orders over 100 pay `10%`."}}}
+        after, before = self.js(run, [told, {**told, "summary": None, "pr": None}])
+        self.assertIn("1 criterio con test, 2 se prueban a mano", after)
+        self.assertEqual(("fees" in after, "Qué se busca" in after, "Charge them." in before), (True, False, True))
+        self.assertIn("Escribió el código Orders over 100 pay", after)  # the stage's own sentence, under what the script knows
 
         # A new message in a thread already attended counts; our own answer does not.
         run = """
-const r = JSON.parse(process.argv[1]), stop = said => { pulls = { r: { state: 'OPEN', open: 1, last: { T1: said } } }; runs = [r]; return talks(r) }
-console.log(JSON.stringify([stop('a'), stop(null), stop('new')]))"""
-        r = subprocess.run(["node", "-e", dom + code + run, "--", json.dumps({**done, "comments": {"T1": {**note, "approved": True}}})], capture_output=True, text=True, timeout=20)
-        self.assertEqual(r.stderr, "")
-        self.assertEqual(json.loads(r.stdout), [["done", "Atendidos"], ["done", "Atendidos"], ["changes", "1 sin juzgar"]])
+const { state } = await import('./model/state.js'), { commentsState } = await import('./model/comments.js')
+const after = said => { state.pulls = { r: { state: 'OPEN', open: 1, last: { T1: said } } }; return commentsState(args[0]) }
+console.log(JSON.stringify([after('a'), after(null), after('new')].map(({ tone, text }) => [tone, text])))"""
+        self.assertEqual(self.js(run, {**done, "comments": {"T1": {**note, "approved": True}}}), [["done", "Atendidos"], ["done", "Atendidos"], ["changes", "1 sin revisar"]])
+
+        # On another pull request: which one goes first, with the button and without it.
+        run = page + """
+localStorage['review:r:abc'] = JSON.stringify([{ label: 'Yes', fix: false }, { label: 'Works', fix: false }])
+const seen = merge => show(args, { r: { state: 'OPEN', open: 0, last: {}, merge } })
+console.log(JSON.stringify([seen(null), seen({ stop: 'stacked', base: 'feat/pay' })]))"""
+        without, button = self.js(run, {**cases[-2], "stacked": True, "base": "feat/pay"})
+        for text in ("Se une después de  feat/pay", "Une este PR en GitHub después del de feat/pay."):
+            self.assertIn(text, without)
+        self.assertIn("Todavía no se puede unir. Une primero el PR de feat/pay.", button)
+
+        # Merging: the reason while it cannot be, and a question before doing it. One Enter too many merges nothing.
+        run = page + """
+const { onChange } = await import('./model/state.js'), [run, offer] = args, posts = []
+onChange(draw)
+globalThis.setTimeout = () => {}
+let reply = { error: null, stop: null }
+globalThis.fetch = async (url, options) => (options && posts.push(url), { ok: true, json: async () => options ? reply : {} })
+const buttons = node => node.tagName === 'BUTTON' ? [node] : (node.childNodes || []).flatMap(buttons)
+const press = name => buttons(byId.main).find(button => button.text === name).onclick()
+const names = () => buttons(byId.main).filter(button => ['Unir el PR', 'Cancelar', 'Sí, unir'].includes(button.text)).map(button => button.text)
+const open = merge => show([run], { r: { state: 'OPEN', open: 0, last: {}, merge } })
+const out = [open(null), names(), open({ ...offer, stop: 'order', repo: 'api' }), names(), open(offer), names()]
+press('Unir el PR'); out.push(byId.main.text, names(), buttons(byId.main).find(button => button.html.includes('data-key="merge"')).text)
+press('Cancelar'); out.push(names(), posts.length)
+press('Unir el PR'); await press('Sí, unir'); out.push(posts, byId.main.text)
+console.log(JSON.stringify(out))"""
+        safe = {**done, "classification": "safe", "guide": [], "comments": {}, "repo_name": "x", "pr": "https://github.com/a/x/pull/9"}
+        off, no_button, waits, still_none, ready, one, question, two, focused, again, sent, posts, merged = self.js(run, safe, {"stop": None, "base": "main", "method": "SQUASH", "checks": None})
+        self.assertEqual((no_button, still_none, one, two, focused, again, sent, posts), ([], [], ["Unir el PR"], ["Cancelar", "Sí, unir"], "Cancelar", ["Unir el PR"], 0, ["/api/merge?run=r"]))
+        self.assertNotIn("Ya puedes unir", off)
+        self.assertIn("Une primero api", waits)
+        self.assertIn("Ya puedes unir el PR.", ready)
+        for text in ("¿Unir x#9 a main?", "un squash", "no tiene CI"):
+            self.assertIn(text, question)
+        self.assertIn("El PR ya está unido", merged)
 
         # Somebody else's pull request: the stages it never went through do not look done.
         adopted = {**done, "adopted": True, "classification": None, "stages": {**{k: {"status": "done", "skipped": True} for k in stages("done")}, "intake": {"status": "done"}}}
-        r = subprocess.run(["node", "-e", dom + code + "\nruns = [JSON.parse(process.argv[1])]; draw(); console.log(JSON.stringify([page_.main.text, where(runs[0])]))", "--", json.dumps(adopted)], capture_output=True, text=True, timeout=20)
-        self.assertEqual(r.stderr, "")
-        shown, state = json.loads(r.stdout)
-        self.assertEqual((shown.count("Fuera de konstruct"), shown.count("Listo"), state), (6, 1, "PR de otros"))
+        shown, state = self.js(page + "const { statusText } = await import('./model/run.js'); console.log(JSON.stringify([show(args), statusText(args[0])]))", adopted)
+        self.assertEqual((shown.count("Fuera de konstruct"), shown.count("Listo"), state), (3, 1, "PR de otros"))
         self.assertIn("PR adoptado", shown)
 
         # One ticket in two repos: a card that says what is missing, until its pull request exists.
-        api = {**cases[-2], "run": "api", "repo": "/api", "repo_name": "api", "needs": [{"repo": "/web", "name": "web", "branch": "feat/x", "files": ["schema.graphql"], "met": None}]}
-        web = {**cases[0], "run": "web", "repo": "/web", "repo_name": "web", "ticket": "t-1", "stages": {**cases[0]["stages"], "qa": {"status": "running"}}}
-        run = """
-location.hash = ''
-const told = list => { runs = list; draw(); return page_.main.text }, [api, web] = JSON.parse(process.argv[1])
-const proof = { at: '2026-01-01T00:00:00Z', down: null, tree_changed: false, services: [{ name: 'app', repo: 'web', at: 'main' }], manual: [{ id: 'AC3', why: 'needs a phone' }], results: [{ id: 'AC1', ok: true, video: 'AC1.webm', seconds: 3 }, { id: 'AC2', ok: false, why: 'not there', video: 'AC2.webm', seconds: 3 }] }
-const lists = [told([api]), told([api, web]), told([api, { ...web, pr: 'https://x' }])]
-location.hash = '#run=web'
-console.log(JSON.stringify([...lists, told([api, web]), el('div', {}, ...report('check-qa.json', proof, web)).text]))"""
-        r = subprocess.run(["node", "-e", dom + code + run, "--", json.dumps([api, web])], capture_output=True, text=True, timeout=20)
-        self.assertEqual(r.stderr, "")
-        alone, both, met, page, proof = json.loads(r.stdout)
+        api = {**cases[-2], "id": "api", "repo": "/api", "repo_name": "api", "needs": [{"repo": "/web", "name": "web", "branch": "feat/x", "files": ["schema.graphql"], "met": None}]}
+        web = {**cases[0], "id": "web", "repo": "/web", "repo_name": "web", "ticket": "t-1", "stages": {**cases[0]["stages"], "qa": {"status": "running"}}}
+        run = page + """
+const { evidence } = await import('./views/evidence.js'), [api, web] = args
+const check = { at: '2026-01-01T00:00:00Z', down: null, tree_changed: false, services: [{ name: 'app', repo: 'web', at: 'main' }], manual: [{ id: 'AC3', why: 'needs a phone' }],
+  results: [{ id: 'AC1', ok: true, video: 'AC1.webm', seconds: 3 }, { id: 'AC2', ok: false, why: 'not there', video: 'AC2.webm', seconds: 3 }] }
+const list = (...runs) => show(runs, {}, '')
+console.log(JSON.stringify([list(api), list(api, web), list(api, { ...web, pr: 'https://x' }), show([api, web], {}, '#run=web'), textOf(evidence(web, 'check-qa.json', check))]))"""
+        alone, both, met, shown, proof = self.js(run, api, web)
         for text in ("En curso (1)", "Falta su PR", "Espera a web", "feat/x", "/konstruct:run T-1"):
             self.assertIn(text, alone)
         self.assertIn("En curso (1)", both)
         self.assertNotIn("Falta su PR", both)
         self.assertIn("Une primero api", met)
         self.assertNotIn("Espera a", met)
-        self.assertIn("Lo prueba en el navegador", page)
-        self.assertIn("También en", page)
+        self.assertIn("Prueba la app en un navegador", shown)
+        self.assertIn("También en", shown)
         for text in ("1 de 2 comprobados", "needs a phone", "web @ main"):
             self.assertIn(text, proof)
         self.assertLess(proof.index("AC2"), proof.index("AC1"))  # what fails goes first
 
         # Every answer given: the page says what is next, and a merged pull request asks for nothing.
-        run = """
-const r = JSON.parse(process.argv[1]), told = (fix, state, draft) => { localStorage['review:r:abc'] = JSON.stringify([{ label: 'Yes', fix }, { label: 'Works', fix: false }]); pulls = { r: { state, draft, open: 0 } }; runs = [r]; draw(); return page_.main.text }
-console.log(JSON.stringify([told(true, 'OPEN'), told(false, 'OPEN'), told(true, 'MERGED'), told(false, 'OPEN', true), told(true, 'OPEN', true)]))"""
-        r = subprocess.run(["node", "-e", dom + code + run, "--", json.dumps(cases[-2])], capture_output=True, text=True, timeout=20)
-        self.assertEqual(r.stderr, "")
-        fix, clean, merged, draft, draft_fix = json.loads(r.stdout)
+        run = page + """
+const answered = (fix, state, draft) => {
+  localStorage['review:r:abc'] = JSON.stringify([{ label: 'Yes', fix }, { label: 'Works', fix: false }])
+  return show(args, { r: { state, draft, open: 0 } })
+}
+console.log(JSON.stringify([answered(true, 'OPEN'), answered(false, 'OPEN'), answered(true, 'MERGED'), answered(false, 'OPEN', true), answered(true, 'OPEN', true)]))"""
+        fix, clean, merged, draft, draft_fix = self.js(run, cases[-2])
         self.assertIn("Aprobar", draft)
         self.assertNotIn("Abrir el PR en GitHub", draft)
         self.assertIn("Abrir el PR en GitHub", clean)
@@ -1463,74 +1737,94 @@ console.log(JSON.stringify([told(true, 'OPEN'), told(false, 'OPEN'), told(true, 
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_review_shows_only_its_lines(self):
-        html = (ROOT / "scripts/board.html").read_text()
-        code = html[html.index("function because("):html.index("// The answers live")] + html[html.index("function piece("):html.index("// --- end your review")]
         patch = "@@ -1,9 +1,10 @@\n" + "".join(f" {n}\n" for n in range(1, 6)) + "-old\n+new\n+more\n" + "".join(f" {n}\n" for n in range(7, 11)) + "\\ No newline at end of file\n"
-        run = "const [p, r] = JSON.parse(process.argv[1]); console.log(JSON.stringify([piece(p, 9, 9), piece(p, 1, 1), piece(p, 50, 60), because(r)]))"
+        run = """
+const { excerpt } = await import('./lib/patch.js'), { reasonsInWords } = await import('./model/reasons.js'), [patch, reasons] = args
+console.log(JSON.stringify([excerpt(patch, 9, 9), excerpt(patch, 1, 1), excerpt(patch, 50, 60), reasonsInWords(reasons)]))"""
         reasons = ["sensitive path: a/b.json (**/a/**)", "1890 changed lines, over the limit of 400", "criteria without an automated test: AC1, AC2", "mine"]
-        r = subprocess.run(["node", "-e", code + run, "--", json.dumps([patch, reasons])], capture_output=True, text=True, timeout=20)
-        self.assertEqual(r.stderr, "")
-        near, top, none, why = json.loads(r.stdout)
+        near, top, none, why = self.js(run, patch, reasons)
         self.assertEqual(near.split("\n"), ["@@ -6 +6 @@", "-old", "+new", "+more", " 7", " 8", " 9", " 10"])
         self.assertEqual((top.split("\n"), none), (["@@ -1 +1 @@", " 1", " 2", " 3", " 4"], ""))
         self.assertEqual(why, ["1890 líneas cambiadas, sobre el límite de 400", "2 criterios sin test automático", "mine", "archivos delicados: a/b.json"])
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_activity_by_round(self):
-        html = (ROOT / "scripts/board.html").read_text()
-        code = "const STATUS = { pending: 1, running: 1, done: 1, changes: 1, blocked: 1 };" + html[html.index("const askers ="):html.index("// --- end activity")]
         log = [(0, "intake", "created", ""), (0, "intake", "running", ""), (0, "intake", "branch", ""), (0, "intake", "blocked", "ask"), (0, "intake", "running", ""), (0, "intake", "done", ""),
                (0, "verify", "running", ""), (0, "verify", "check:mutate", "1/3 FAILED"), (0, "verify", "check:mutate", "2/3 FAILED"), (0, "verify", "changes", ""),
                (1, "build", "repair", "fix it"), (1, "security", "running", ""), (1, "review", "running", ""), (1, "security", "done", "")]
         events = [{"round": r, "stage": s, "kind": k, "text": t, "at": n} for n, (r, s, k, t) in enumerate(log, 1)]
-        run = "console.log(JSON.stringify(rounds(JSON.parse(process.argv[1])).map(r => [r.n, r.at, r.end, r.rows.map(x => [x.stage, x.kind, x.text || '', x.started || 0, x.ended || 0, x.from ? x.from.map(p => p.stage).join() : x.check?.text || ''])])))"
-        r = subprocess.run(["node", "-e", code + run, "--", json.dumps(events)], capture_output=True, text=True, timeout=20)
-        self.assertEqual(r.stderr, "")
-        self.assertEqual(json.loads(r.stdout), [
+        run = """
+const { roundsOf } = await import('./model/rounds.js')
+const cells = row => [row.stage, row.kind, row.text || '', row.started || 0, row.ended || 0, row.from ? row.from.map(x => x.stage).join() : row.check?.text || '']
+console.log(JSON.stringify(roundsOf(args[0]).map(round => [round.number, round.at, round.end, round.rows.map(cells)])))"""
+        self.assertEqual(self.js(run, events), [
             [0, 1, 10, [["intake", "blocked", "ask", 2, 4, ""], ["intake", "done", "", 5, 6, ""], ["verify", "changes", "", 7, 10, "2/3 FAILED"]]],
             [1, 11, 14, [["build", "repair", "fix it", 0, 0, "verify"], ["security", "done", "", 12, 14, ""], ["review", "running", "", 13, 0, ""]]]])
 
+        # Who asked for each round, and the deliveries they make: only people start another one.
+        ends = lambda n, stage, kind="done": [(n, stage, "running", ""), (n, stage, kind, "")]
+        judged = lambda n, text: [(n, "approve", "comments", "2 pending"), (n, "approve", "verdicts", text)]
+        log = [*ends(0, "verify", "changes"), (1, "spec", "repair", ""), *ends(1, "approve"), *judged(1, "2 nothing"), (2, "spec", "repair", "x — user: y"), *ends(2, "approve"),
+               *judged(2, "1 applies, 1 nothing"), (3, "spec", "repair", ""), *ends(3, "review"), (4, "build", "repair", "x — user: undo it"), *ends(4, "approve", "blocked"), (5, "build", "repair", "x — user: go on")]
+        adopted = [*ends(0, "intake"), *judged(0, "1 other_fix"), (1, "spec", "repair", ""), *ends(1, "approve")]
+        run = """
+const { deliveriesOf } = await import('./model/rounds.js')
+const cells = round => [round.number, round.end, round.rows.find(row => row.from)?.by || '']
+console.log(JSON.stringify(args.map(events => deliveriesOf(events).map(({ by, rounds }) => [by || '', rounds.map(cells)]))))"""
+        self.assertEqual(self.js(run, *[[{"round": r, "stage": s, "kind": k, "text": t, "at": n} for n, (r, s, k, t) in enumerate(x, 1)] for x in (log, adopted)]), [
+            [["", [[0, 2, ""], [1, 5, ""]]], ["review", [[2, 10, "review"]]], ["comments", [[3, 15, "comments"], [4, 18, "user"], [5, 19, ""]]]],
+            [["", [[0, 2, ""]]], ["comments", [[1, 7, "comments"]]]]])
+
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_pull_request_page(self):
-        html = (ROOT / "scripts/board.html").read_text()
-        code = html[html.index("const plain ="):html.index("const REVIEW =")] + html[html.index("function diff("):html.index("function drawPull(")]
         run = """
-const el = (tag, p, ...kids) => tag === 'td' ? kids.join('') : tag === 'tr' ? kids.join('|') : tag === 'col' ? '' : kids.filter(Boolean).join('\\n').trim()
-const thread = t => `<${t.id}>`
+const { diff } = await import('./views/diff.js'), { withoutHtml } = await import('./lib/markdown.js')
 const file = { patch: '@@ -5,3 +5,3 @@ f\\n a\\n-b\\n+c\\n d\\n\\\\ No newline at end of file' }
-const at = (id, line, side) => ({ id, line, side })
-console.log(JSON.stringify([diff(file, [at('new', 6, 'RIGHT'), at('old', 6, 'LEFT'), at('far', 90, 'RIGHT'), at('gone', null, 'RIGHT')]).join('\\n'),
-  diff({ patch: null }, [])[0], ...JSON.parse(process.argv[1]).map(plain)]))"""
+const at = (author, line, side) => ({ id: author, line, side, comments: [{ author, body: '' }] })
+const threads = [at('new', 6, 'RIGHT'), at('old', 6, 'LEFT'), at('far', 90, 'RIGHT'), at('gone', null, 'RIGHT')]
+const session = { run: {}, fresh: new Set(), unfolded: new Map() }
+const isRow = node => node.tagName === 'TR' && !node.html.includes('<details')
+const rows = node => node.tagName === 'DETAILS' ? [`<${node.childNodes[0].text.split(' · ')[0]}>`]
+  : isRow(node) ? [node.childNodes.map(cell => cell.text).join('|')] : (node.childNodes || []).flatMap(rows)
+console.log(JSON.stringify([diff(file, threads, session).flatMap(rows), textOf(diff({ patch: null })), args[0].map(withoutHtml)]))"""
         cases = {
             "<!-- x --><details><summary><strong>3 issues</strong></summary>\n- <picture><source><img alt=\"High\"></picture> a": "**3 issues**\n\n- **High**  a",
             "`<b>` &lt;T&gt; List<String> <script>x</script> \\[P3\\]": "`<b>` <T> List<String> <script>x</script> [P3]",
             "```\n<b>\n```": "```\n<b>\n```",
         }
-        r = subprocess.run(["node", "-e", code + run, "--", json.dumps(list(cases))], capture_output=True, text=True, timeout=20)
-        self.assertEqual(r.stderr, "")
-        table, binary, *texts = json.loads(r.stdout)
+        table, binary, texts = self.js(run, list(cases))
         # Each thread under its line, on its side; what is no longer in the diff goes first.
-        self.assertEqual(table.split("\n"), ["<far>", "<gone>", "@@ -5,3 +5,3 @@ f", "5|5| a", "6||-b", "<old>", "|6|+c", "<new>", "7|7| d"])
+        self.assertEqual(table, ["<far>", "<gone>", "@@ -5,3 +5,3 @@ f", "5|5| a", "6||-b", "<old>", "|6|+c", "<new>", "7|7| d"])
         self.assertIn("binario", binary)
         self.assertEqual(texts, list(cases.values()))
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_comments_by_verdict(self):
-        html = (ROOT / "scripts/board.html").read_text()
-        code = html[html.index("const ours ="):html.index("function drawTalks(")]
         said = lambda i, team=True, body="x": {"id": i, "team": team, "body": body}
         live = {"threads": [{"id": "new", "resolved": False, "comments": [said("a")]}, {"id": "fixed", "resolved": False, "comments": [said("b"), said("c", body="Done.\n\n<!-- konstruct -->")]},
                             {"id": "again", "resolved": False, "comments": [said("d"), said("e")]}, {"id": "stranger", "resolved": False, "comments": [said("f", team=False)]},
                             {"id": "closed", "resolved": True, "comments": [said("g")]}],
                 "talk": [said("general"), said("empty", body=" "), said("mine", body="Done.\n<!-- konstruct -->")]}
-        known = {"fixed": {"verdict": "applies", "seen": ["b"]}, "again": {"verdict": "rejected", "seen": ["d"]}, "md-1": {"kind": "file", "author": "n.md", "text": "t", "verdict": "scope", "seen": ["md-1"]}}
-        run = "const [d, k] = JSON.parse(process.argv[1]); console.log(JSON.stringify([heardIn(d, k), heardIn({ error: 'network' }, k)].map(x => x.map(([n, l]) => [n, l.map(t => t.id)]))))"
-        r = subprocess.run(["node", "-e", code + run, "--", json.dumps([live, known])], capture_output=True, text=True, timeout=20)
-        self.assertEqual(r.stderr, "")
-        full, offline = json.loads(r.stdout)
-        self.assertEqual(full, [["Por juzgar", ["new", "again", "general"]], ["Proceden", ["fixed"]], ["Necesitan tu decisión", ["md-1"]],
+        known = {"fixed": {"verdict": "applies", "seen": ["b"], "reason": "r"}, "again": {"verdict": "rejected", "seen": ["d"], "reason": "r"},
+                 "md-1": {"kind": "file", "author": "n.md", "text": "t", "verdict": "scope", "seen": ["md-1"], "reason": "r"}}
+        run = """
+const { groupComments } = await import('./model/comments.js'), [pull, judged] = args
+const ids = groups => groups.map(([title, threads]) => [title, threads.map(thread => thread.id)])
+console.log(JSON.stringify([ids(groupComments(pull, judged)), ids(groupComments({ error: 'network' }, judged))]))"""
+        full, offline = self.js(run, live, known)
+        self.assertEqual(full, [["Por revisar", ["new", "again", "general"]], ["Proceden", ["fixed"]], ["Necesitan tu decisión", ["md-1"]],
                                 ["De personas sin acceso de escritura: nadie actúa sobre ellos", ["stranger"]], ["Resueltos en GitHub", ["closed"]]])
-        self.assertEqual(offline, [["Necesitan tu decisión", ["md-1"]]])
+        # Without GitHub, the verdicts the run keeps.
+        self.assertEqual(offline, [["Proceden", ["fixed"]], ["Necesitan tu decisión", ["md-1"]], ["No proceden", ["again"]]])
+
+        # Among all the comments, only what still needs the person starts unfolded; in the code, every open thread does.
+        run = """
+const { threadBox } = await import('./views/threads.js'), [comments, threads] = args
+const isOpen = place => thread => threadBox(thread, { run: { comments }, fresh: new Set(['news']), unfolded: new Map() }, place).open
+console.log(JSON.stringify([threads.map(isOpen('list')), threads.map(isOpen('line'))]))"""
+        thread = lambda i, resolved=False, comment="x": {"id": i, "resolved": resolved, "comments": [said(comment)]}
+        threads = [thread("new"), thread("fixed"), thread("md-1"), thread("fixed", comment="news"), thread("closed", True)]
+        self.assertEqual(self.js(run, known, threads), [[True, False, True, True, False], [True, True, True, True, False]])
 
     @unittest.skipUnless(sys.platform == "darwin", "launchd")
     def test_always_survives_plugin_updates(self):
@@ -1563,10 +1857,10 @@ if sys.argv[1] == "bootstrap":
         self.assertNotIn(str(ROOT), plist.read_text())  # nothing points at the versioned plugin folder
         board("start")
         self.assertEqual(calls(), 1)  # already running and up to date
-        (self.tmp / "home/board/board.html").write_text("old version")
+        (self.tmp / "home/board/web/index.html").write_text("old version")
         board("start")
         self.assertEqual(calls(), 2)
-        self.assertNotEqual((self.tmp / "home/board/board.html").read_text(), "old version")
+        self.assertNotEqual((self.tmp / "home/board/web/index.html").read_text(), "old version")
         self.assertEqual(board("stop"), "stopped")
         self.assertFalse(plist.exists())
         self.assertEqual(board("stop"), "not running")
