@@ -26,7 +26,7 @@ QUERY = """query($owner:String!,$repo:String!,$number:Int!,$after:String){reposi
 SUMMARY = """id state isDraft baseRefName mergeStateStatus reviewDecision commits(last:1){nodes{commit{oid tree{oid} statusCheckRollup{state}}}}
  reviewThreads(first:100){nodes{id isResolved comments(last:10){nodes{id body}}}}"""
 
-cache, closed, counts = {}, {}, {"at": 0, "data": {}}
+cache, merged, counts = {}, {}, {"at": 0, "data": {}}
 locks, count_lock = {}, threading.Lock()
 
 
@@ -183,16 +183,16 @@ def pending(urls, fresh_for=10):
             return counts["data"]
         hosts = {}
         for u in dict.fromkeys(urls):
-            if u not in closed and (m := URL.fullmatch(u)):
+            if u not in merged and (m := URL.fullmatch(u)):
                 hosts.setdefault(m[1], []).append((u, *m.groups()[1:]))
-        data = {**counts["data"], **closed}
+        data = {**counts["data"], **merged}
         for host, prs in hosts.items():
             for i in range(0, len(prs), 40):
                 try:
                     data.update(summaries(host, prs[i:i + 40]))
                 except Unavailable:
                     continue  # the numbers are an extra: keep the last ones
-        closed.update({u: p for u, p in data.items() if p["state"] != "OPEN"})
+        merged.update({u: p for u, p in data.items() if p["state"] == "MERGED"})  # a closed one can be opened again
         counts.update(at=time.monotonic(), data=data)
         return data
 

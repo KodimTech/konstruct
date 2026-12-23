@@ -418,6 +418,19 @@ def adoptable(repo, config, url):
     return pr
 
 
+def need_pr_of_base(s, url):
+    """The pull request a stacked run waits for must be the one of its base: once merged, the board lets this one in."""
+    here = hosted(s["repo"], s["config"])
+    try:
+        if not here or not github.belongs(url, here):
+            raise Refused(f"pr.md: {url} is not of this repo")
+        pr = github.origin(url)
+    except github.Unavailable as e:
+        raise Refused(f"cannot read {url} ({e.kind}): {e.detail}")
+    if pr["fork"] or pr["branch"] != s["base"]:
+        raise Refused(f"pr.md: {url} is not the pull request of `{s['base']}`, the branch this run starts from")
+
+
 def others_pr(repo, config, a):
     """Stops a new run when the ticket has an open PR that no run here delivered. Returns why it could not look, or None."""
     if a.another_pr or not (here := hosted(repo, config)):
@@ -1050,6 +1063,8 @@ def finish(a, run, s, stage):
             url = first and github.canonical(first[1])
             if not first or first[1] not in (url, f"`{s['base']}`"):
                 raise Refused(f"pr.md, and the body of the PR, must start with the line `Depends on <PR URL>`, and nothing else in it: this run starts from `{s['base']}`")
+            if url and url != s.get("depends_on"):  # the one of an earlier round is already checked
+                need_pr_of_base(s, url)
             s["depends_on"] = url  # the board merges this one only after that one
         forced = risk(run, s)
         if a.classification == "safe" and forced:

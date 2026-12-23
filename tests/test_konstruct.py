@@ -335,7 +335,21 @@ case "$*" in *" fetch "*) {real} -C {self.repo} fetch -q origin other;; esac
             self.artifact("pr.md", f"Depends on {wrong}\n\nx")
             self.k("stage", "approve", "done", "--classification", "safe", refused="must start with the line `Depends on <PR URL>`")
         self.artifact("pr.md", "Depends on https://github.com/acme/shop/pull/6\n\nx")
-        self.k("stage", "approve", "done", "--classification", "safe")
+        self.k("stage", "approve", "done", "--classification", "safe", refused="is not of this repo")  # the remote is a folder
+        self.git("remote", "set-url", "origin", "https://github.com/acme/shop.git")
+        self.git("config", f"url.{bare}.insteadOf", "https://github.com/acme/shop.git")
+        gh = self.tmp / "tools/gh"
+        gh.write_text(f"""#!/bin/sh
+case "$*" in *viewerPermission*) cat {self.tmp}/origin.json;; *"repos/acme/shop") echo '{{"full_name": "acme/shop"}}';; *) echo 'gh: Not Found (HTTP 404)' >&2; exit 1;; esac
+""")
+        gh.chmod(0o755)
+        self.artifact("pr.md", "Depends on https://github.com/acme/api/pull/6\n\nx")
+        self.k("stage", "approve", "done", "--classification", "safe", refused="is not of this repo")
+        self.artifact("pr.md", "Depends on https://github.com/acme/shop/pull/6\n\nx")
+        for branch, fork, why in (("feat/other", False, "is not the pull request of `feat/pay`"), ("feat/pay", True, "is not the pull request of `feat/pay`"), (None, False, "cannot read"), ("feat/pay", False, None)):
+            pr = branch and {"title": "Pay", "state": "MERGED", "isCrossRepository": fork, "headRefName": branch, "baseRefName": "main"}
+            (self.tmp / "origin.json").write_text(json.dumps({"data": {"repository": {"viewerPermission": "WRITE", "pullRequest": pr}}}))
+            self.k("stage", "approve", "done", "--classification", "safe", refused=why)
         self.assertEqual(self.k("show")["depends_on"], "https://github.com/acme/shop/pull/6")
 
         self.k("clean")
@@ -1346,6 +1360,14 @@ case "$*" in *pulls/7/files*) cat {answers}/files;; *p0:repository*) cat {answer
         self.assertEqual(ask("show(github.pending([u])); show(github.pending([u]))"), [{url: {"state": "OPEN", "draft": True, "open": 1, "last": {"t1": "c1"},
             "merge": {"id": "PR_7", "head": "abc", "tree": "def", "base": "main", "method": "MERGE", "checks": None, "stop": "draft"}}}] * 2)
         self.assertEqual(calls.read_text().count("graphql"), 1)
+        # One closed can be opened again, so it is asked again. One merged is not.
+        opened = (answers / "counts").read_text()
+        for state, times in (("CLOSED", 2), ("MERGED", 1)):
+            (answers / "counts").write_text(opened.replace('"OPEN"', f'"{state}"'))
+            calls.write_text("")
+            ask("github.pending([u], 0); github.pending([u], 0)")
+            self.assertEqual(calls.read_text().count("graphql"), times, state)
+        (answers / "counts").write_text(opened)
         # Through the board: only a run's own pull request can be read.
         port = "45919"
         self.addCleanup(subprocess.run, [sys.executable, str(BOARD), "stop", "--port", port], env=self.env, capture_output=True)
