@@ -1,0 +1,154 @@
+"""The page of one run: its state, its report, its steps and what it asks of the person."""
+import unittest
+
+from support.page import ATTENDED, DELIVERED, FIRST_ROUND, FIXING, JUDGED, LESSON, SECOND_ROUND, STARTED, PageBase, a_run, stages
+
+LINE = ("Entender el ticket", "Escribir el código", "Revisar el cambio", "Entregar el PR", "Unir el PR")
+FIX = ("Juzgar comentarios", "Corregir el código", "Revisar el cambio", "Dar tu permiso", "Subir al PR", "Unir el PR")
+
+
+def steps(names, statuses):
+    """`>` marks the step where the run is."""
+    return [f"{'>' if status[0] == '>' else ''}{name}:{status.strip('>')}" for name, status in zip(names, statuses.split(), strict=True)]
+
+
+def pull(*open_threads, state="OPEN"):
+    return {"state": state, "open": len(open_threads), "last": dict.fromkeys(open_threads, "a")}
+
+
+class States(PageBase):
+    def each(self, runs):
+        """Each run with all the text of its page."""
+        for run, shown in zip(runs, self.draw("answer(args[0].map(showAll))", runs)):
+            with self.subTest(status=run["status"], events=len(run["events"])):
+                yield run, shown
+
+    def assertShowsOnly(self, shown, when, *texts):
+        for text in texts:
+            self.assertEqual(text in shown, bool(when), text)
+
+    def test_every_state_in_every_round(self):
+        rounds = [], FIRST_ROUND, FIRST_ROUND + SECOND_ROUND
+        for run, shown in self.each([a_run(status, events) for events in rounds for status in ("running", "blocked", "done", "abandoned")]):
+            status, came_back = run["status"], run["round"] == 1
+            self.assertShows(shown, "Resultados por etapa")
+            self.assertShowsOnly(shown, run["pr"], "Cambios en el código")
+            # What happens now, unless the review of a delivered run already says it; and what each stage reached.
+            self.assertShowsOnly(shown, status == "running", "no tienes que hacer nada")
+            self.assertShowsOnly(shown, status == "blocked", "te necesita")
+            self.assertShowsOnly(shown, status == "abandoned", "Abandonada")
+            self.assertShowsOnly(shown, status == "done", "Dejó el ticket escrito como brief")
+            if run["guide"]:
+                self.assertShows(shown, "Te falta 1 de 2" if run["events"] else "2 puntos")
+            self.assertShowsOnly(shown, came_back and status in ("running", "blocked"), "Ver por qué")
+            # The report: how many times it came back and through whom, and each round told as why, what, how it was checked and how it ended.
+            self.assertShowsOnly(shown, run["events"], "Informe", "Los tests notan 1 de 2 errores sembrados", "Primera vuelta",
+                                 "Cobertura   puso 2 errores a propósito en el código: los tests notaron 1.", "Cómo acabó Cobertura pidió cambios")
+            self.assertShowsOnly(shown, came_back, "Volvió atrás 1 vez; la última, por Cobertura", "El trabajo volvió atrás 1 vez: 1 por Cobertura.",
+                                 "Corrección 1: los tests no notaban 1 error", "Por qué a test is missing", "Cómo acabó Entregado")
+
+    def test_the_agents_own_sentence_wins(self):
+        """Over what the script counted; and an introduction gives way to what it announces."""
+        words = {"changes": "Two cases had no test.", "repair": "Must fix (see security.md):\n\n1. `a` hangs\n\n2. b"}
+        [shown] = self.draw("answer(args[0].map(showAll))", [{**DELIVERED, "events": [{**e, "text": words.get(e["kind"], e["text"])} for e in DELIVERED["events"]]}])
+        self.assertShows(shown, "Two cases had no test.", "Por qué")
+        self.assertHides(shown, "a propósito")
+        self.assertEqual(shown.count("Must fix (see security.md)"), 1)  # once, by the clock
+
+    def test_what_it_delivered_in_the_words_of_the_pr(self):
+        """Before there is one, what the brief asks for."""
+        run = {**DELIVERED, "files": ["spec.md", "build.md"], "criteria": {"tested": 1, "manual": 2}, "summary": "It adds **fees**.", "goal": "Charge them.",
+               "stages": stages("done", build={"status": "done", "note": "Orders over 100 pay `10%`."})}
+        after, before = self.draw("answer(args[0].map(showAll))", [run, {**run, "summary": None, "pr": None}])
+        self.assertShows(after, "1 criterio con test, 2 se prueban a mano", "fees")
+        self.assertHides(after, "Qué se busca")
+        self.assertShows(before, "Charge them.")
+        self.assertShows(after, "Escribió el código Orders over 100 pay")  # the stage's own sentence, under what the script knows
+
+    def test_somebody_elses_pull_request(self):
+        """The stages it never went through do not look done."""
+        skipped = {name: {"status": "done", "skipped": True} for name in stages("done")}
+        run = {**ATTENDED, "adopted": True, "classification": None, "stages": {**skipped, "intake": {"status": "done"}}}
+        shown, state = self.draw("const { statusText } = await import('./model/run.js'); answer([show(args), statusText(args[0])])", run)
+        self.assertEqual((shown.count("Fuera de konstruct"), shown.count("Listo"), state), (3, 1, "PR de otros"))
+        self.assertShows(shown, "PR adoptado")
+
+    def test_the_command_each_run_asks_for(self):
+        """Another repo always builds its part."""
+        run = {"ticket": "T-1", "status": "running", "reopened": 0}
+        said = self.draw("""
+const { runCommand, missingRepoText } = await import('./views/pieces.js')
+answer(args[0].map(run => [runCommand(run), textOf(missingRepoText(run, { name: 'web', files: [], note: 'n' }))]))""",
+                         [run, {**run, "status": "blocked"}, {**run, "status": "done"}, {**run, "adopted": True}, {**run, "reopened": 1}])
+        self.assertEqual([command for command, _ in said], ["/konstruct:run T-1"] * 2 + ["/konstruct:fix T-1"] * 3)
+        for _, text in said:
+            self.assertShows(text, "/konstruct:run T-1")
+
+
+class Steps(PageBase):
+    """The steps in the order they happen, with one at most under way, and what each asks of the person."""
+
+    def check(self, run, pull, want, says=(), never=()):
+        got, shown = self.draw("""
+const { stepsOf } = await import('./model/steps.js'), [run, pull] = args
+const text = show([run], pull ? { r: pull } : {})
+answer([stepsOf(run).map(step => `${step.here ? '>' : ''}${step.name}:${step.status}`), text])""", run, pull)
+        self.assertEqual(got, want)
+        self.assertShows(shown, *says)
+        self.assertHides(shown, *never)
+
+    def test_first_time(self):
+        self.check({**STARTED, "stages": stages("pending", intake={"status": "done"})}, None, steps(LINE, "done >running pending pending pending"),
+                   says=["Sigue Spec Writer", "no tienes que hacer nada", "revisar el PR y unirlo"], never=["No hace falta mandar"])
+
+    def test_fixing_the_comments(self):
+        no_code_yet = {**FIXING, "tree": None, "adopted": True, "stages": stages("pending", intake={"status": "done"})}  # nothing is permitted
+        self.check(no_code_yet, pull("T1"), steps(FIX, "done >running pending pending pending pending"), says=["dar tu permiso", "No hace falta mandar comentarios a revisar"])
+        self.check(FIXING, pull("T1"), steps(FIX, "done done >running pending pending pending"), says=["En curso: Retro"])
+        stopped = {**FIXING, "status": "blocked", "stages": {**FIXING["stages"], "review": {"status": "blocked"}}}
+        self.check(stopped, pull("T1"), steps(FIX, "done done >blocked pending pending pending"), says=["te necesita"])
+
+    def test_waiting_for_permission(self):
+        ready = {**FIXING, "lessons": [LESSON], "qa": {"down": "`api` answers 500", "manual": ["AC2", "AC6", "AC7"]}, "stages": {**FIXING["stages"], "qa": {"status": "done"}}}
+        waits = steps(FIX, "done done done >changes pending pending")
+        self.check(ready, pull("T1"), waits, never=["no tienes que hacer nada"],
+                   says=["Paso 4 de 6", "1 comentario corregido", "QA no pudo abrir la app", "AC2, AC6 y AC7", "No hace falta mandar"])
+        self.check(ready, pull("T1", "T2"), waits, says=["1 comentario llegó"], never=["No hace falta mandar"])
+        self.check(ready, None, waits, says=["ya tiene veredicto"], never=["No hace falta mandar"])  # GitHub is silent
+        self.check({**ready, "permit": "b"}, pull("T1"), steps(FIX, "done done done done >running pending"), says=["Sigue Approver", "revisar el PR y unirlo"])
+
+    def test_delivered(self):
+        last = steps(LINE, "done done done done >changes")
+        self.check(ATTENDED, pull("T1", "T2"), last, says=["Hay 2 comentarios sin revisar en el PR", "Mándalos a revisar", "/konstruct:fix T-1"])
+        self.check({**ATTENDED, "comments": {"T1": {**JUDGED, "verdict": None}}}, pull("T1"), steps((FIX[0], *LINE[1:]), ">running pending pending pending pending"),
+                   says=["Revisando los comentarios"], never=["No hace falta mandar"])
+        self.check({**ATTENDED, "classification": "safe", "guide": []}, pull(), last, says=["Listo para unir"])
+        self.check(ATTENDED, pull(state="MERGED"), steps(LINE, "done done done done done"), says=["ya está unido"], never=["Te toca"])
+
+
+class TwoRepos(PageBase):
+    def test_a_card_says_what_is_missing_until_its_pr_exists(self):
+        api = {**DELIVERED, "id": "api", "repo": "/api", "repo_name": "api", "needs": [{"repo": "/web", "name": "web", "branch": "feat/x", "files": ["schema.graphql"], "met": None}]}
+        web = {**STARTED, "id": "web", "repo": "/web", "repo_name": "web", "ticket": "t-1", "stages": stages("running", qa={"status": "running"})}
+        alone, both, met, shown = self.draw("""
+const [api, web] = args, list = (...runs) => show(runs, {}, '')
+answer([list(api), list(api, web), list(api, { ...web, pr: 'https://x' }), show([api, web], {}, '#run=web')])""", api, web)
+        self.assertShows(alone, "En curso (1)", "Falta su PR", "Espera a web", "feat/x", "/konstruct:run T-1")
+        self.assertShows(both, "En curso (1)")
+        self.assertHides(both, "Falta su PR")
+        self.assertShows(met, "Une primero api")
+        self.assertHides(met, "Espera a")
+        self.assertShows(shown, "Prueba la app en un navegador", "También en")
+
+    def test_the_browser_evidence_starts_with_what_fails(self):
+        shown = self.draw("""
+const { evidence } = await import('./views/evidence.js')
+const check = { at: '2026-01-01T00:00:00Z', down: null, tree_changed: false, services: [{ name: 'app', repo: 'web', at: 'main' }], manual: [{ id: 'AC3', why: 'needs a phone' }],
+  results: [{ id: 'AC1', ok: true, video: 'AC1.webm', seconds: 3 }, { id: 'AC2', ok: false, why: 'not there', video: 'AC2.webm', seconds: 3 }] }
+answer(textOf(evidence(args[0], 'check-qa.json', check)))""", STARTED)
+        self.assertShows(shown, "1 de 2 comprobados", "needs a phone", "web @ main")
+        self.assertLess(shown.index("AC2"), shown.index("AC1"))
+
+
+if __name__ == "__main__":
+    unittest.main()

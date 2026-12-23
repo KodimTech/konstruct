@@ -1,0 +1,186 @@
+"""A pull request that no run here delivered: made by hand on a branch of a GitHub repository."""
+import json
+import shutil
+import unittest
+
+from support import github
+from support.base import AC1, PR, TEST, Base
+
+BRANCH = "feat/SHOP-1-fee"
+
+
+class AdoptBase(Base):
+    def setUp(self):
+        super().setUp()
+        self.git("init", "-q", "--bare", "-b", "main", str(self.tmp / "hub.git"))
+        self.git("remote", "add", "origin", "https://github.com/acme/shop.git")
+        self.git("config", f"url.{self.tmp}/hub.git.insteadOf", "https://github.com/acme/shop.git")
+        self.git("push", "-q", "origin", "main")
+        self.git("switch", "-qc", BRANCH)  # the author still has it checked out
+        (self.repo / "calc.py").write_text("def fee(x):\n    return x // 10\n")
+        self.git("commit", "-qam", "by hand")
+        self.git("push", "-q", "origin", BRANCH)
+        self.config["repo"]["remote"] = "origin"
+        self.config["allow"].update(push=True, pr=True)
+        self.save_config()
+        self.tool("gh", f"""#!/bin/sh
+[ -f {self.tmp}/down ] && echo 'error connecting to api.github.com' >&2 && exit 1
+case "$*" in
+  *pulls*state=open*) cat {self.tmp}/open.json;;
+  */files*) echo "[[]]";;
+  *"repos/acme/shop") echo '{{"full_name": "kodim/shop"}}';;
+  *viewerPermission*) cat {self.tmp}/origin.json;;
+  *) cat {self.tmp}/pr.json;;
+esac
+""")
+        self.open_pr()
+        self.origin()
+
+    def open_pr(self, title="Fee", ref=BRANCH, body=None):
+        """The only open pull request of the repo."""
+        (self.tmp / "open.json").write_text(json.dumps([[], [{"html_url": PR, "title": title, "body": body, "head": {"ref": ref}}]]))
+
+    def origin(self, **over):
+        (self.tmp / "origin.json").write_text(github.origin(BRANCH, **over))
+
+
+class OpenPr(AdoptBase):
+    """A ticket somebody already has a pull request for."""
+    TICKET = ("start", "--ticket", "SHOP-1", "--url", "https://tracker.example/SHOP-1")
+
+    def test_stops_before_anything_exists(self):
+        for seen in ({}, {"ref": "x", "title": "[shop-1] Fee"}, {"ref": "x", "body": "Closes SHOP-1"}, {"ref": "x", "body": "See https://tracker.example/SHOP-1."}):
+            self.open_pr(**seen)
+            self.assertIn(PR, self.k(*self.TICKET, refused="already has an open pull request")["refused"])
+        self.assertEqual((self.k("list"), len(self.git("worktree", "list").splitlines())), ([], 1))
+
+    def test_another_ticket_does_not_stop_it(self):
+        for other in ({"ref": "feat/SHOP-12"}, {"ref": "x", "title": "XSHOP-1"}, {"ref": "x", "body": "Unlike SHOP-1, this one"}):
+            self.open_pr(**other)
+            out = self.enter(self.k(*self.TICKET))
+            self.assertEqual((out["mode"], out["prs_not_checked"]), ("new", None))
+            self.k("clean")
+            shutil.rmtree(self.run_dir)
+
+    def test_its_own_run_is_never_stopped(self):
+        (self.tmp / "down").touch()
+        out = self.enter(self.k(*self.TICKET))  # without GitHub it cannot know, and says so
+        self.assertIn("network", out["prs_not_checked"])
+        (self.tmp / "down").unlink()
+        self.assertEqual(self.k(*self.TICKET)["mode"], "resume")
+        self.k("clean")
+        self.k(*self.TICKET, "--restart", refused="already has an open pull request")
+        self.assertTrue((self.run_dir / "state.json").exists())
+        self.assertEqual(self.k(*self.TICKET, "--restart", "--another-pr")["mode"], "new")
+
+
+class Adopt(AdoptBase):
+    def adopt(self, *flags):
+        return self.enter(self.k("start", "--pr", PR, *flags))["state"]
+
+    def intake_pr(self):
+        """What it does is written down; its criteria come with the comments."""
+        self.k("stage", "intake", "start")
+        self.artifact("brief.md", "# Fee\n\nWhat it does.")
+        self.k("stage", "intake", "done")
+
+    def comments(self, *ids):
+        head = self.git("ls-remote", "origin", f"refs/heads/{BRANCH}").split()[0]
+        (self.tmp / "pr.json").write_text(github.pull(head, [github.thread(i, github.comment(f"c-{i}")) for i in ids]))
+
+    def test_what_cannot_be_adopted(self):
+        self.k("start", refused="--ticket or --pr")
+        self.k("start", "--ticket", PR, refused="use --pr")
+        self.k("start", "--ticket", PR, refused=f"/konstruct:fix {PR}")
+        self.k("start", "--ticket", "x", "--url", f"{PR}/files", refused="use --pr")
+        self.k("start", "--pr", "https://example.com/1", refused="is not a pull request")
+        self.k("start", "--pr", "https://github.com/acme/web/pull/7", refused="not of this repo")
+        for case, why in (({"state": "MERGED"}, "is merged"), ({"fork": True}, "from a fork"), ({"permission": "READ"}, "cannot push")):
+            self.origin(**case)
+            self.k("start", "--pr", PR, refused=why)
+        self.origin()
+        self.config["allow"].update(push=False, pr=False)
+        self.save_config()
+        self.k("start", "--pr", PR, refused="needs `push`")
+        self.assertEqual(self.k("list"), [])
+        self.config["allow"].update(push=True)
+        self.save_config()
+        self.k("start", "--pr", PR.replace("acme", "kodim"))  # the repo moved and the remote keeps its old name
+
+    def test_starts_on_the_branch_of_the_pr(self):
+        s = self.enter(self.k("start", "--pr", f"{PR}/files"))["state"]
+        self.assertEqual((s["ticket"], s["title"], s["branch"], s["pr"], s["base_sha"]), ("PR-7", "Fee by hand", BRANCH, PR, self.git("rev-parse", "HEAD")))
+        self.assertIn("x // 10", (self.wt / "calc.py").read_text())
+        self.assertEqual(self.k("start", "--ticket", "PR-7", "--fix")["mode"], "resume")  # adopted, not yet read
+        self.k("start", "--ticket", "PR-7", refused="being corrected: `/konstruct:fix PR-7`")
+        self.k("comments", refused="finish intake first")
+        self.k("stage", "intake", "start")
+        self.assertEqual(self.k("show")["status"], "running")
+        self.artifact("brief.md", "# Fee\n\n- [ ] AC1: from the ticket")
+        self.k("stage", "intake", "done", refused="has no AC yet")
+        self.artifact("brief.md", "# Fee\n\nWhat it does.")
+        self.k("stage", "intake", "done")
+        self.assertEqual((self.k("show")["status"], self.k("start", "--ticket", "SHOP-1", "--pr", PR)["mode"]), ("done", "resume"))  # found by its PR
+
+    def test_its_comments_go_through_the_line(self):
+        head = self.git("rev-parse", "HEAD")
+        self.adopt()
+        self.intake_pr()
+        self.comments("T1", "T2")
+        self.assertEqual([c["id"] for c in self.k("comments")["pending"]], ["T1", "T2"])
+        about = {"reason": "r", "evidence": ["calc.py:2"], "fix": "f", "to": "build", "reply": "no"}
+        self.artifact("verdicts.json", [{"id": "T1", "verdict": "applies", **about}, {"id": "T2", "verdict": "rejected", **about}])
+        self.k("verdicts")
+        self.repair("build", "--pr-comments", refused="--to spec")
+        self.repair("spec", "--pr-comments")
+
+        self.artifact("brief.md", "# Fee\n\n- [ ] AC1: zero is free (T1)")
+        self.k("stage", "spec", "start")
+        (self.wt / "test_fee.py").write_text(TEST.format(expected=11).replace("fee(100)", "fee(105)"))
+        self.artifact("spec.md")
+        self.criteria({**AC1, "red_match": "10 != 11"})
+        self.assertTrue(self.k("check", "red")["ok"])
+        self.k("stage", "spec", "done")
+        self.build_to_verify("def fee(x):\n    return (x + 9) // 10\n")
+        self.approve_verify(old="+ 9", new="+ 0")
+        self.reviews()
+        self.artifact("retro.json", [{"comments": ["T1"], "stage": "outside", "cause": "c"}])
+        self.k("lessons")
+        self.assertTrue(self.decide("yes", "--fix", "T1")["push"])
+
+        self.start_approve()
+        self.commit()
+        self.k("clean", refused="was not pushed")
+        self.git("push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}", cwd=self.wt)
+        self.finish("human", "--pr", "https://github.com/acme/shop/pull/8", refused="never open another")
+        self.finish("safe", "--pr", PR, refused="did not write or review the rest")
+        self.finish("human", "--pr", PR)  # no guide: its review is of who opened it
+        self.assertEqual(self.git("rev-parse", "HEAD"), head)  # the author's checkout was not touched
+
+    def test_the_author_pushes_between_rounds(self):
+        """The next round reviews only what comes after."""
+        self.adopt()
+        self.intake_pr()
+        self.comments("T1")
+        self.k("comments")
+        self.artifact("verdicts.json", [{"id": "T1", "verdict": "nothing", "reason": "r"}])
+        self.k("verdicts")
+        self.decide("ok")
+        self.git("commit", "-q", "--allow-empty", "-m", "more by hand")
+        self.git("push", "-q", "origin", BRANCH)
+        self.git("pull", "-q", "--ff-only", "origin", BRANCH, cwd=self.wt)
+        self.comments("T1", "T3")
+        self.assertEqual([c["id"] for c in self.k("comments")["pending"]], ["T3"])
+        self.assertEqual(self.k("show")["base_sha"], self.git("rev-parse", "HEAD"))
+        self.k("clean")
+        self.assertEqual(self.adopt("--restart", "--fix")["ticket"], "PR-7")
+
+    def test_what_the_users_own_review_asks_for_needs_no_comment(self):
+        self.adopt()
+        self.intake_pr()
+        self.repair("spec", "--pr-comments", decision="round down")
+        self.assertEqual((self.k("show")["ask"], self.k("show")["stages"]["spec"]["status"]), (False, "pending"))
+
+
+if __name__ == "__main__":
+    unittest.main()

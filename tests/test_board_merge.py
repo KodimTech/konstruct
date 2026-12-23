@@ -1,0 +1,139 @@
+"""Merging from the board: only where the user turned it on, only what was reviewed, and never against what GitHub or the review say."""
+import json
+import subprocess
+import sys
+import unittest
+
+from support.base import PR
+from support.board import BOARD, BoardBase
+
+MERGED = ({"error": None, "stop": None}, True)
+HUMAN = {"classification": "human", "guide": [{}, {}], "guide_tree": "t1"}
+YES = {"label": "Yes", "fix": False}
+JUDGED = {"verdict": "rejected", "seen": ["c1"], "approved": False}
+STACKED = {"stacked": True, "base": "feat/pay", "depends_on": "https://github.com/acme/shop/pull/6"}
+
+
+def stops(why, **more):
+    return {"error": None, "stop": why, **more}, False
+
+
+class Merge(BoardBase):
+    def setUp(self):
+        super().setUp()
+        self.start()
+        self.calls, self.says, self.refuses = self.tmp / "gh-calls", self.tmp / "gh-says", self.tmp / "gh-refuses"
+        self.tool("gh", f"""#!/bin/sh
+echo "$@" | tr '\\n' ' ' >> {self.calls}; echo >> {self.calls}
+case "$*" in
+  *mutation*) if [ -f {self.refuses} ]; then cat {self.refuses} >&2; exit 1; fi
+              echo '{{"data":{{"mergePullRequest":{{"pullRequest":{{"state":"MERGED"}}}}}}}}';;
+  *) cat {self.says};;
+esac
+""")
+        self.run_id = f"{self.run_dir.parent.name}/{self.run_dir.name}"
+        self.state = {**self.k("show"), "pr": PR, "status": "done", "classification": "safe", "tree": "t1"}
+        self.k("place", "--client", "Acme", "--project", "Store")
+        self.k("place", "--merge", "on")
+
+    def github_says(self, threads=(), checks="SUCCESS", tree="t1", other="OPEN", into="main", **over):
+        """This pull request, ready to merge but for `over`; and the `other` one it may wait for, which goes `into` a branch."""
+        nodes = [{"id": i, "isResolved": False, "comments": {"nodes": [{"id": last, "body": "x"}]}} for i, last in threads]
+        pr = {"id": "PR_7", "state": "OPEN", "isDraft": False, "baseRefName": "main", "mergeStateStatus": "CLEAN", "reviewDecision": None, "reviewThreads": {"nodes": nodes},
+              "commits": {"nodes": [{"commit": {"oid": "head7", "tree": {"oid": tree}, "statusCheckRollup": checks and {"state": checks}}}]}, **over}
+        both = pr, {**pr, "state": other, "baseRefName": into}
+        self.says.write_text(json.dumps({"data": {f"p{n}": {"viewerDefaultMergeMethod": "SQUASH", "pullRequest": x} for n, x in enumerate(both)}}))
+        self.calls.write_text("")
+
+    def needed_by_api(self, met=None):
+        """The same ticket in another repo, api, whose change needs this one."""
+        run = self.run_dir.parent.parent / "api-1/SHOP-1"
+        run.mkdir(parents=True, exist_ok=True)
+        needs = [{"repo": self.state["repo"], "name": "shop", "files": [], "met": met}]
+        (run / "state.json").write_text(json.dumps({**self.state, "repo": "/api", "repo_name": "api", "pr": "https://github.com/acme/api/pull/3", "updated": "2020-01-01T00:00:00+00:00", "needs": needs}))
+
+    def merge(self, run={}, answers={}, **pr):
+        """What the board answers, and whether it asked GitHub to merge."""
+        self.github_says(**pr)
+        self.artifact("state.json", {**self.state, **run})
+        self.artifact("answers.json", {"t1": answers})
+        code = f"import sys, json; sys.path.insert(0, {str(BOARD.parent)!r}); sys.dont_write_bytecode = True; import board; print(json.dumps(board.merge({self.run_id!r})))"
+        r = subprocess.run([sys.executable, "-c", code], env=self.env, capture_output=True, text=True)
+        self.assertEqual(r.stderr, "")
+        return json.loads(r.stdout), "mutation" in self.calls.read_text()
+
+    def check(self, want, cases):
+        for name, case in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.merge(**case), want)
+
+    def test_off_until_somebody_turns_it_on(self):
+        self.k("place", "--merge", "off")
+        self.assertEqual(self.merge(), (None, False))
+        self.assertEqual(self.k("place", "--merge", "on")["place"], {"client": "Acme", "project": "Store", "merge": True})  # it keeps the other two
+        self.assertEqual(self.merge(), MERGED)
+        for part in ("id=PR_7", "head=head7", "method=SQUASH", "expectedHeadOid:$head"):
+            self.assertIn(part, self.calls.read_text())
+        self.refuses.write_text("gh: Head branch was modified. Review and try the merge again.")
+        self.assertEqual(self.merge()[0]["error"], "other")
+
+    def test_what_can_be_merged(self):
+        self.check(MERGED, {
+            "no CI": {"checks": None},
+            "reviewed": {"run": HUMAN, "answers": {"0": YES, "1": YES}},
+            "attended": {"run": {"comments": {"T": JUDGED}}, "threads": [("T", "c1")]}})
+
+    def test_its_review_stops_it(self):
+        self.check(stops("review"), {
+            "running": {"run": {"status": "running"}},
+            "one step left": {"run": HUMAN, "answers": {"0": YES}},
+            "asked for a change": {"run": HUMAN, "answers": {"0": YES, "1": {**YES, "fix": True}}},
+            "a human review without steps": {"run": {**HUMAN, "guide": []}},
+            "answers about older code": {"run": {**HUMAN, "guide_tree": "t0"}, "answers": {"0": YES, "1": YES}}})
+        self.check(stops("comments"), {
+            "nobody judged it": {"threads": [("T", "c1")]},
+            "a new message": {"run": {"comments": {"T": JUDGED}}, "threads": [("T", "c2")]},
+            "waits for a decision": {"run": {"comments": {"T": {**JUDGED, "approved": None}}}}})
+
+    def test_github_stops_it(self):
+        for name, stop, case in (
+            ("somebody pushed", "changed", {"tree": "t2"}), ("no commits left", "changed", {"commits": {"nodes": []}}),
+            ("closed", "closed", {"state": "CLOSED"}), ("draft", "draft", {"isDraft": True}), ("conflicts", "conflicts", {"mergeStateStatus": "DIRTY"}),
+            ("red", "ci_failed", {"checks": "FAILURE"}), ("CI goes on", "ci_running", {"checks": "PENDING"}),
+            ("asked in GitHub", "changes_requested", {"reviewDecision": "CHANGES_REQUESTED"}), ("rules", "rules", {"mergeStateStatus": "BLOCKED"}),
+            ("behind", "behind", {"mergeStateStatus": "BEHIND"}), ("GitHub does not know yet", "unknown", {"mergeStateStatus": "UNKNOWN"}),
+        ):
+            self.check(stops(stop), {name: case})
+
+    def test_a_stacked_one_waits_for_its_base(self):
+        """Only once that one is merged, and into the same branch."""
+        self.check(stops("stacked", base="feat/pay"), {
+            "into its branch": {"run": STACKED, "baseRefName": "feat/pay"},
+            "still open": {"run": STACKED},
+            "closed without merging": {"run": STACKED, "other": "CLOSED"},
+            "merged, but this one still goes to its branch": {"run": STACKED, "other": "MERGED", "baseRefName": "feat/pay"},
+            "merged somewhere else": {"run": STACKED, "other": "MERGED", "into": "develop"},
+            "nobody knows which one": {"run": {**STACKED, "depends_on": None}, "other": "MERGED"}})
+        self.assertEqual(self.merge(run=STACKED, other="MERGED"), MERGED)
+
+    def test_the_repos_of_a_ticket_in_order(self):
+        self.assertEqual(self.merge(run={"needs": [{"repo": "/web", "name": "web", "files": [], "met": None}]}), stops("missing", repo="web"))
+        self.needed_by_api()
+        self.assertEqual(self.merge(), stops("order", repo="api"))
+        self.assertEqual(self.merge(other="MERGED"), MERGED)
+        self.needed_by_api(met={"waived": "no"})  # nothing was needed
+        self.assertEqual(self.merge(), MERGED)
+
+    def test_only_the_boards_own_page_may_ask(self):
+        self.github_says()
+        self.artifact("state.json", self.state)
+        self.serve()
+        press, offer = f"/api/merge?run={self.run_id}", lambda: self.ask_json("/api/pending")[1][self.run_id]["merge"]
+        self.assertEqual((offer()["stop"], self.ask(press, "POST")[0], self.ask("/api/merge?run=nope", "POST", **self.ours)[0]), (None, 403, 404))
+        self.assertEqual(self.ask_json(press, "POST", **self.ours), (200, {"error": None, "stop": None}))
+        self.k("place", "--merge", "off")
+        self.assertEqual((offer(), self.ask(press, "POST", **self.ours)[0]), (None, 404))
+
+
+if __name__ == "__main__":
+    unittest.main()
