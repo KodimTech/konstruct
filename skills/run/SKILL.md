@@ -33,7 +33,7 @@ Exactly one ticket per run; for several, tell the user to open one session per t
 
 ## The line
 
-For each stage: `K stage <name> start`, dispatch, wait, check the artifact, then `K stage <name> done …` or `K stage <name> blocked --note @<file>` with the exact blocker. All with `--run <run>`.
+For each stage: `K stage <name> start`, dispatch, wait, check the artifact, then `K stage <name> done …` or `K stage <name> blocked --note @<file>` with the exact blocker. Every `done` takes `--note @<file>` with the `result` the agent returned, as it came: the board shows it as what the stage got. Missing or refused → ask that agent for it again; never write it for them. All with `--run <run>`.
 
 | Stage | Subagent | Then |
 | --- | --- | --- |
@@ -56,6 +56,8 @@ Wait for the reviews and QA, then make a single repair with all the findings:
 
 - Code is wrong or insecure, or a criterion is not met in the browser → `repair --to build --reason @<file>`.
 - A test is wrong, weak (a mutation survived) or a criterion is missing → `repair --to spec --reason @<file>`.
+
+The reason starts with one plain sentence, in the user's language: what was found and what it would cause. The board shows it as the history of the run. File names and the detail go below, after a blank line.
 
 Then run the line again from that stage; everything after it is redone, because it was approved for other code. Give the agent the full findings; on re-review, give the round number and the findings the builder disputed, with its reasons.
 

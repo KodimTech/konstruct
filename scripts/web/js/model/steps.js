@@ -1,0 +1,148 @@
+// A run as a person follows it: six steps at most, in the order they happen.
+// The comments open a new round, and the permission comes before the push.
+import { commentsState, isUnanswered } from './comments.js'
+import { STAGES } from './labels.js'
+import { commentsOf, isPermitted, needsPermission, owesRetro, reviewsPassed, wasCorrectedNow } from './run.js'
+import { pullOf } from './state.js'
+
+// `changes` is always the person's turn.
+export const STEP_STATUS = {
+  pending: 'Pendiente',
+  running: 'En curso',
+  changes: 'Te toca',
+  blocked: 'Detenido',
+  done: 'Listo',
+  skipped: 'Fuera de konstruct',
+}
+
+const isOver = step => step.status === 'done' || step.status === 'skipped'
+
+export function stepsOf(run) {
+  const steps = [
+    readStep(run),
+    writeStep(run),
+    reviewStep(run),
+    permissionStep(run),
+    deliverStep(run),
+    mergeStep(run),
+  ]
+  return markCurrent(run, steps.filter(Boolean))
+}
+
+export const currentStep = run => stepsOf(run).find(step => step.here)
+
+function readStep(run) {
+  const comments = commentsOf(run)
+  const judge = comments.length > 0 && {
+    name: 'Juez',
+    does: 'Decide qué comentarios tienen razón',
+    file: 'comments',
+    status: comments.some(comment => !comment.verdict) ? 'running' : 'done',
+  }
+  const isAboutComments = run.adopted || run.ask || comments.some(isUnanswered)
+  return crewStep(isAboutComments ? 'Juzgar comentarios' : 'Entender el ticket', [
+    ...agents(run, 'intake'),
+    judge,
+  ])
+}
+
+const writeStep = run =>
+  crewStep(run.ask ? 'Corregir el código' : 'Escribir el código', agents(run, 'spec', 'build', 'verify'))
+
+function reviewStep(run) {
+  const crew = [...agents(run, 'security', 'review', 'qa'), retro(run)]
+  return { ...crewStep('Revisar el cambio', crew), note: '← Si algo falla, vuelve al paso 2.' }
+}
+
+// It works only when comments were corrected, after the reviews.
+function retro(run) {
+  const hasCorrected = commentsOf(run).some(comment => wasCorrectedNow(run, comment))
+  if (!run.ask || !hasCorrected) return null
+  const pending = reviewsPassed(run) ? 'running' : 'pending'
+  return {
+    name: 'Retro',
+    does: 'Busca cómo evitar estos errores',
+    file: 'retro.json',
+    status: owesRetro(run) ? pending : 'done',
+  }
+}
+
+function permissionStep(run) {
+  if (!run.ask) return null
+  const isGiven = run.status === 'done' || isPermitted(run)
+  const pending = needsPermission(run) ? 'changes' : 'pending'
+  return {
+    name: 'Dar tu permiso',
+    does: 'Ves qué se corrigió y decides si se sube.',
+    status: isGiven ? 'done' : pending,
+  }
+}
+
+const deliverStep = run => crewStep(run.ask ? 'Subir al PR' : 'Entregar el PR', agents(run, 'approve'))
+
+function mergeStep(run) {
+  const step = {
+    name: 'Unir el PR',
+    does: 'Lo revisas y lo unes. konstruct nunca lo hace por ti.',
+    status: 'changes',
+    ...mergeOutcome(run),
+  }
+  return run.status === 'done' ? step : { ...step, status: 'pending' }
+}
+
+// Null while the merge waits for the person.
+function mergeOutcome(run) {
+  const pull = pullOf(run)?.state
+  if (pull === 'MERGED') return { status: 'done', says: 'Unido' }
+  if (pull === 'CLOSED') return { status: 'skipped', says: 'Cerrado sin unir' }
+  const isOfOthers = run.status === 'done' && !run.classification
+  const hasNothingLeft = commentsState(run)?.tone !== 'changes'
+  return isOfOthers && hasNothingLeft ? { status: 'skipped', says: 'Lo une quien lo abrió' } : null
+}
+
+// --- the crew of a step
+
+const agents = (run, ...stages) => stages.filter(stage => run.stages[stage]).map(stage => agent(run, stage))
+
+function agent(run, stage) {
+  const { status, skipped, started, note } = run.stages[stage]
+  return {
+    name: STAGES[stage].name,
+    does: taskOf(run, stage),
+    file: STAGES[stage].doc,
+    status: skipped ? 'skipped' : status,
+    since: status === 'running' && !skipped ? started : null,
+    note,
+    warning: stage === 'qa' && run.qa?.down ? 'No pudo abrir la app' : null,
+  }
+}
+
+function taskOf(run, stage) {
+  if (stage === 'intake' && run.adopted) return 'Lee el PR y qué cambia'
+  if (stage === 'approve' && run.ask) return 'Hace el commit y lo sube al PR'
+  return STAGES[stage].does
+}
+
+function crewStep(name, members) {
+  const crew = members.filter(Boolean)
+  return { name, crew, status: crewStatus(crew.map(member => member.status)) }
+}
+
+function crewStatus(statuses) {
+  if (statuses.every(status => status === 'done')) return 'done'
+  if (statuses.every(status => status === 'skipped')) return 'skipped'
+  if (statuses.includes('blocked')) return 'blocked'
+  return statuses.includes('running') || statuses.includes('changes') ? 'running' : 'pending'
+}
+
+// Only one step is under way. What comes after it belongs to an earlier delivery.
+function markCurrent(run, steps) {
+  const current = run.status === 'abandoned' ? -1 : steps.findIndex(step => !isOver(step))
+  if (current < 0) return steps
+  const asPending = item => ({ ...item, status: item.status === 'skipped' ? 'skipped' : 'pending' })
+  return steps.map((step, i) => {
+    if (i < current) return step
+    if (i > current) return { ...asPending(step), says: null, crew: step.crew?.map(asPending) }
+    return { ...step, here: true, status: step.status === 'pending' ? 'running' : step.status }
+  })
+}

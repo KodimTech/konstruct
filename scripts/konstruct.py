@@ -1069,6 +1069,8 @@ def cmd_stage(a):
                     raise Refused("--note with the exact blocker is required")
                 st["status"] = "blocked"
             else:
+                if not a.note or "\n" in a.note or len(a.note) > 200:  # the board shows it as what the stage got
+                    raise Refused("--note @<file> is required: the `result` its agent returned, one sentence of 200 characters at most")
                 st["status"] = finish(a, run, s, a.stage)
                 if a.stage == "build":
                     run_graph(run, s)  # the reviewers must see the new code in it
