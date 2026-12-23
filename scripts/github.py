@@ -138,7 +138,7 @@ def pull(url, fresh_for=10):
 
 
 def pending(urls, fresh_for=60):
-    """{url: {state, draft, open, last}}, `last` with each unresolved thread and its last message (null: ours), in one request per 40."""
+    """{url: {state, draft, open, last}}, `last` with each unresolved thread and the last message in it that is not ours, in one request per 40."""
     with count_lock:
         if time.monotonic() - counts["at"] < fresh_for and all(u in counts["data"] for u in urls):
             return counts["data"]
@@ -151,7 +151,7 @@ def pending(urls, fresh_for=60):
             for i in range(0, len(prs), 40):
                 some = prs[i:i + 40]
                 heads = ",".join(f"$o{n}:String!,$r{n}:String!,$n{n}:Int!" for n in range(len(some)))
-                body = " ".join(f"p{n}:repository(owner:$o{n},name:$r{n}){{pullRequest(number:$n{n}){{state isDraft reviewThreads(first:100){{nodes{{id isResolved comments(last:1){{nodes{{id body}}}}}}}}}}}}"
+                body = " ".join(f"p{n}:repository(owner:$o{n},name:$r{n}){{pullRequest(number:$n{n}){{state isDraft reviewThreads(first:100){{nodes{{id isResolved comments(last:10){{nodes{{id body}}}}}}}}}}}}"
                                 for n in range(len(some)))
                 args = [x for n, (_, o, r, k) in enumerate(some) for x in ("-f", f"o{n}={o}", "-f", f"r{n}={r}", "-F", f"n{n}={k}")]
                 try:
@@ -160,7 +160,7 @@ def pending(urls, fresh_for=60):
                     continue  # the numbers are an extra: keep the last ones
                 for n, (u, *_) in enumerate(some):
                     if pr := (got.get(f"p{n}") or {}).get("pullRequest"):
-                        last = {t["id"]: next((c["id"] for c in t["comments"]["nodes"] if not c["body"].rstrip().endswith(MARK)), None)
+                        last = {t["id"]: next((c["id"] for c in reversed(t["comments"]["nodes"]) if not c["body"].rstrip().endswith(MARK)), None)
                                 for t in pr["reviewThreads"]["nodes"] if not t["isResolved"]}
                         data[u] = {"state": pr["state"], "draft": pr["isDraft"], "open": len(last), "last": last}
                         if pr["state"] != "OPEN":

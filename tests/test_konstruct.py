@@ -1213,7 +1213,8 @@ case "$*" in *pulls/7/files*) cat {answers}/files;; *p0:repository*) cat {answer
         (answers / "page2").write_text(page([3]))
         (answers / "files").write_text(json.dumps([[{"filename": "calc.py", "status": "modified", "additions": 1, "deletions": 0, "patch": "@@ -1 +1 @@\n+x"}], [{"filename": "logo.png", "status": "added", "additions": 0, "deletions": 0}]]))
         (answers / "counts").write_text(json.dumps({"data": {"p0": {"pullRequest": {"state": "OPEN", "isDraft": True, "reviewThreads": {"nodes": [
-            {"id": "t2", "isResolved": True, "comments": {"nodes": [{"id": "c2", "body": "x"}]}}, {"id": "t1", "isResolved": False, "comments": {"nodes": [{"id": "c1", "body": "x"}]}}]}}}}}))
+            {"id": "t2", "isResolved": True, "comments": {"nodes": [{"id": "c2", "body": "x"}]}}, {"id": "t1", "isResolved": False, "comments": {"nodes": [
+                {"id": "c0", "body": "x"}, {"id": "c1", "body": "written while it was being fixed"}, {"id": "r", "body": "Done.\n<!-- konstruct -->\n"}]}}]}}}}}))
 
         code = f"import sys, json; sys.path.insert(0, {str(ROOT / 'scripts')!r}); sys.dont_write_bytecode = True; import github; u = {url!r}; show = lambda x: print(json.dumps(x));"
 
