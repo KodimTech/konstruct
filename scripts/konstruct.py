@@ -707,48 +707,53 @@ def playwright_home():
     return home() / f"playwright-{PLAYWRIGHT}"
 
 
-def browse(out, url, ids, timeout):
-    """Run checks.js with Playwright's CLI; a result per criterion, with its video and screenshot in `out`."""
-    cli = playwright_home() / "node_modules/.bin/playwright"
+def playwright(out, timeout, *args, url=""):
+    """The report of Playwright's CLI about checks.js."""
+    cli, report = playwright_home() / "node_modules/.bin/playwright", out / "report.json"
     if not cli.is_file():
         raise Refused(f"the browser is not installed: `{browser_install()}`")
-    for old in [*out.glob("*.webm"), *out.glob("*.png"), *out.glob("*.md")]:
-        if old.stem.split("-")[0] in ids:
-            old.unlink()
-    def titled(some):  # by the criterion the title starts with, not one it mentions later
-        return rf"^[^:]*\b(?:{'|'.join(map(re.escape, some))}):"
-
-    results, again = {}, []
-    for alone in (False, True):
-        tests = [titled(ids) + r"[\s\S]*@together", "--grep-invert", "@alone"]
-        if alone:  # all but the ones that Playwright itself sees as @together, and what failed next to others: they may have changed its data
-            again = [i for i, r in results.items() if not r["ok"]] if len(results) > 1 else []
-            tests = ["|".join([titled(ids) + r"(?:[\s\S]*@alone|(?![\s\S]*@together))", *([titled(again)] if again else [])]), "--workers", "1"]
-            for i in again:
-                (out / f"{i}.md").unlink(missing_ok=True)
-        report = out / "report.json"
-        report.unlink(missing_ok=True)
-        code, text = execute(shlex.join([
-            "env", "FORCE_COLOR=0", f"NODE_PATH={RUNNER.parent}:{playwright_home() / 'node_modules'}", f"QA_OUT={out}", f"QA_URL={url}",
-            str(cli), "test", "--config", str(RUNNER), "--pass-with-no-tests", "--grep", *tests]), out, timeout)
-        found = read_json(report) if report.is_file() else {"suites": [], "errors": []}
-        if "Executable doesn't exist" in json.dumps(found):
-            raise Refused(f"the browser is not installed: `{browser_install()}`")
-        if found["errors"] or not report.is_file():
-            raise Refused(f"the browser checks did not finish (exit {code})\n" + ("\n".join(e.get("message", "") for e in found["errors"]) or text)[-3000:])
-        seen = {i for i in results if i not in again}
-        for x in tests_in(found["suites"]):
-            if x["title"].split(":")[0] not in ids:
-                raise Refused(f"checks.js: the title `{x['title']}` must start with its criterion, as in `AC1: …`")
-            result = result_of(x, out)
-            if result["id"] in seen:
-                raise Refused(f"checks.js: {result['id']} has more than one test")
-            seen.add(result["id"])
-            results[result["id"]] = {**result, "only_alone": result["ok"] and result["id"] in again}
-    shutil.rmtree(out / "raw", ignore_errors=True)
+    report.unlink(missing_ok=True)
+    code, text = execute(shlex.join([
+        "env", "FORCE_COLOR=0", f"NODE_PATH={RUNNER.parent}:{playwright_home() / 'node_modules'}", f"QA_OUT={out}", f"QA_URL={url}",
+        str(cli), "test", "--config", str(RUNNER), "--pass-with-no-tests", *args]), out, timeout)
+    found = read_json(report) if report.is_file() else {"suites": [], "errors": []}
+    if "Executable doesn't exist" in json.dumps(found):
+        raise Refused(f"the browser is not installed: `{browser_install()}`")
+    if found["errors"] or not report.is_file():
+        raise Refused(f"the browser checks did not finish (exit {code})\n" + ("\n".join(e.get("message", "") for e in found["errors"]) or text)[-3000:])
     report.unlink()
-    return [results.get(i) or {"id": i, "criterion": "", "ok": False, "why": "its test did not run", "url": None, "seconds": 0, "video": None, "screenshot": None}
-            for i in ids]
+    return list(tests_in(found["suites"]))
+
+
+def tests_of(out, timeout):
+    """The tests of checks.js as Playwright itself reads them, without running any: their criterion, their tags and where they are."""
+    return [{"id": x["title"].split(":")[0], "tags": {*x["tags"]} & {"alone", "together"}, "at": f"checks.js:{x['line']}:{x['column']}"}
+            for x in playwright(out, timeout, "--list")]
+
+
+def browse(out, url, tests, timeout):
+    """Run these tests; a result for each, with its video and screenshot in `out`."""
+    for old in [*out.glob("*.webm"), *out.glob("*.png"), *out.glob("*.md")]:
+        if old.stem.split("-")[0] in [t["id"] for t in tests]:
+            old.unlink()
+    results = {}
+
+    def go(some, *args):
+        found = playwright(out, timeout, *args, *(t["at"] for t in some), url=url) if some else []
+        results.update((r["id"], r) for r in (result_of(x, out) for x in found if x["title"].split(":")[0] in [t["id"] for t in some]))
+
+    together = [t for t in tests if t["tags"] == {"together"}]
+    go(together)
+    # What failed next to others gets a second chance by itself: they may have changed its data.
+    again = [t for t in together if not results.get(t["id"], {}).get("ok")] if len(together) > 1 else []
+    for t in again:
+        results.pop(t["id"], None)
+        (out / f"{t['id']}.md").unlink(missing_ok=True)
+    go([t for t in tests if t not in together or t in again], "--workers", "1")
+    shutil.rmtree(out / "raw", ignore_errors=True)
+    nothing = {"criterion": "", "ok": False, "why": "its test did not run", "url": None, "seconds": 0, "video": None, "screenshot": None}
+    done = [results.get(t["id"]) or {"id": t["id"], **nothing} for t in tests]
+    return [{**r, "only_alone": r["ok"] and t in again} for t, r in zip(tests, done)]
 
 
 def tests_in(suites):
@@ -783,22 +788,22 @@ def in_browser(run):
     return [c["id"] for c in read_json(Path(run) / "spec.json")["criteria"] if c.get("browser")]
 
 
-def checks_of(out, ids):
-    """(criteria with a check, {criterion: why a browser cannot prove it}), read without running the file."""
-    code = (out / "checks.js").read_text() if (out / "checks.js").is_file() else ""
+def checks_of(out, ids, timeout):
+    """(the tests of these criteria, {criterion: why a browser cannot prove it})."""
     manual = read_json(out / "manual.json") if (out / "manual.json").is_file() else {}
     if not isinstance(manual, dict):
         raise Refused("manual.json: an object with the reason of each criterion")
-    named = [i for i in ids if re.search(rf"""\btest\(\s*["'`]{re.escape(i)}:""", code)]
+    tests = [t for t in tests_of(out, timeout) if t["id"] in ids] if (out / "checks.js").is_file() else []
+    named = [t["id"] for t in tests]
     if missing := [i for i in ids if i not in named and not manual.get(i)]:
-        raise Refused(f"no test in checks.js nor reason in manual.json for {', '.join(missing)}")
-    # A reminder to decide it, over the text: what passes without a real tag, `browse` runs by itself.
-    title, tag = r"""\btest\(\s*(["'`]){}:""", r"""(?:\\.|(?!\1).)*\1\s*,\s*\{{[^}}]*?\btag:\s*(?:\[[^\]]*?)?["'`]@(?:alone|together)\b"""
-    if untagged := [i for i in named if len(re.findall(title.format(re.escape(i)), code)) != len(re.findall((title + tag).format(re.escape(i)), code))]:
+        raise Refused(f"no test in checks.js, titled as in `AC1: …`, nor reason in manual.json for {', '.join(missing)}")
+    if twice := sorted({i for i in named if named.count(i) > 1}):
+        raise Refused(f"checks.js: {', '.join(twice)} has more than one test")
+    if untagged := [t["id"] for t in tests if len(t["tags"]) != 1]:
         raise Refused(f"checks.js: tag {', '.join(untagged)}, as in test('AC1: …', {{ tag: '@together' }}, …), with '@alone' if it changes something that another test reads (the user's account or settings, a list that another one counts), or with '@together' if not")
     if extra := [i for i in manual if i not in ids or i in named]:
         raise Refused(f"manual.json has criteria that are not of the browser, or that also have a test: {', '.join(extra)}")
-    return named, manual
+    return sorted(tests, key=lambda t: ids.index(t["id"])), manual
 
 
 def other_repos(s):
@@ -807,13 +812,13 @@ def other_repos(s):
     return {repo: path and tree(path) for repo, path in paths.items()}
 
 
-def results_kept(run, s, ids, only, others):
+def results_kept(run, ids, only, code):
     """The last results of the criteria outside `only`: they hold while the code and the criteria are the same."""
     if extra := [i for i in only if i not in ids]:
         raise Refused(f"--only: no test for {', '.join(extra)}")
     last = read_json(run / "check-qa.json") if (run / "check-qa.json").is_file() else {}
     kept = [r for r in last.get("results", []) if r["id"] in ids and r["id"] not in only]
-    if ((last.get("tree"), last.get("others"), last.get("spec"), last.get("round")) != (tree(s["worktree"]), others, sha(run / "spec.json"), s["round"])
+    if ({k: last.get(k) for k in code} != code
             or last["tree_changed"]  # proven before the app changed the code
             or {*only, *(r["id"] for r in kept)} != set(ids)):
         raise Refused("--only needs a check of all the criteria over this same code: run it without --only")
@@ -826,29 +831,31 @@ def check_qa(a):
     s = read_json(run / "state.json")
     if s["stages"].get("qa", {}).get("status") != "running":
         raise Refused("start the qa stage first")
-    out, wt = run / "qa", s["worktree"]
-    ids, manual = checks_of(out, in_browser(run))
+    out, wt, timeout = run / "qa", s["worktree"], s["config"]["limits"]["command_timeout"]
     use_contracts(s)
     with open(run / ".qa.lock", "w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise Refused("the browser checks of this run are still running; wait for them")
-        others = other_repos(s)
-        kept = results_kept(run, s, ids, a.only, others) if a.only else []
-        before, up, results, down = tree(wt), [], [], None
+        # Read once and before anything else: the results are of this code, whatever changes from here on.
+        code = {"tree": tree(wt), "others": other_repos(s), "spec": sha(run / "spec.json"), "round": s["round"]}
+        tests, manual = checks_of(out, in_browser(run), timeout)
+        ids = [t["id"] for t in tests]
+        kept = results_kept(run, ids, a.only, code) if a.only else []
+        up, results, down = [], [], None
         if ids:
             try:
                 with serving(s["config"]["qa"]["services"], s["repo"], wt, s["ticket"]) as up:
-                    results = kept + browse(out, up[-1]["url"], a.only or ids, s["config"]["limits"]["command_timeout"])
+                    results = kept + browse(out, up[-1]["url"], [t for t in tests if not a.only or t["id"] in a.only], timeout)
                 results.sort(key=lambda r: ids.index(r["id"]))
             except Down as e:
                 down = str(e)
-        after, others_after = tree(wt), other_repos(s)
-        changed = [*(["this repo"] if before != after else []), *(repo for repo in others if others[repo] != others_after[repo])]
+        after, others = tree(wt), other_repos(s)
+        changed = [*(["this repo"] if after != code["tree"] else []), *(repo for repo in others if others[repo] != code["others"][repo])]
         ok = not down and all(r["ok"] for r in results) and not changed
         write_json(run / "check-qa.json", {
-            "ok": ok, "at": now(), "round": s["round"], "tree": after, "others": others_after, "spec": sha(run / "spec.json"), "tree_changed": bool(changed),
+            "ok": ok, "at": now(), **code, "tree": after, "tree_changed": bool(changed),
             "down": down, "services": up, "results": results, "manual": [{"id": i, "why": w} for i, w in manual.items()]})
     passed = sum(r["ok"] for r in results)
     with state_of(run) as st:
@@ -884,8 +891,9 @@ def cmd_trial(a):
                     steps.append({"step": "services", "ok": True, "up": up})
                     if config["qa"].get("enabled"):
                         with tempfile.TemporaryDirectory() as d:
-                            (Path(d) / "checks.js").write_text("import { test, expect } from 'qa'\n\ntest('HOME: opens', async ({ page }) => {\n  await page.goto('')\n  await expect(page.locator('body')).toBeVisible()\n})\n")
-                            home_page = browse(Path(d).resolve(), up[-1]["url"], ["HOME"], config["limits"]["command_timeout"])[0]
+                            d, timeout = Path(d).resolve(), config["limits"]["command_timeout"]
+                            (d / "checks.js").write_text("import { test, expect } from 'qa'\n\ntest('HOME: opens', async ({ page }) => {\n  await page.goto('')\n  await expect(page.locator('body')).toBeVisible()\n})\n")
+                            home_page = browse(d, up[-1]["url"], tests_of(d, timeout), timeout)[0]
                         steps.append({"step": "browser", "ok": home_page["ok"], "output": home_page["why"] or ""})
             except (Refused, OSError) as e:
                 steps.append({"step": "browser" if steps[-1:] and steps[-1]["step"] == "services" else "services", "ok": False, "output": str(e)})

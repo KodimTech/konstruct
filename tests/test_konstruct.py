@@ -46,19 +46,26 @@ FAKE_PLAYWRIGHT = """#!{python}
 import json, os, re, sys, urllib.request
 from pathlib import Path
 out, url, args = Path(os.environ["QA_OUT"]), os.environ["QA_URL"], sys.argv
-page, specs = urllib.request.urlopen(url).read().decode(), []
-for title, body in re.findall(r"test\\('(.+?)'(.*)", (out / "checks.js").read_text()):
-    body = re.sub(r"/\\*.*?\\*/", "", body)  # as Playwright, which sees no tag there
-    if not re.search(args[args.index("--grep") + 1], title + body) or "--grep-invert" in args and "@alone" in body:
+listing, specs = "--list" in args, []
+page = "" if listing else urllib.request.urlopen(url).read().decode()
+for line, code in enumerate((out / "checks.js").read_text().split("\\n"), 1):
+    code = re.sub(r"/\\*.*?\\*/|^\\s*//.*", "", code)  # as Playwright, which sees no test nor tag there
+    if not (m := re.search(r"test\\('(.+?)'(.*)", code)):
+        continue
+    (title, body), at = m.groups(), "checks.js:" + str(line) + ":" + str(m.start() + 5)
+    spec = dict(title=title, tags=re.findall(r"'@(\\w+)'", body), file="checks.js", line=line, column=m.start() + 5, tests=[dict(results=[])])
+    if edited := re.search(("lists" if listing else "runs") + " and edits (.+)", body):
+        Path(edited[1]).write_text("edited")
+    if listing:
+        specs.append(spec)
+    if at not in args or "vanishes" in body:
         continue
     open("{tmp}/browsed", "a").write(title.split(":")[0] + (" alone" if "--workers" in args else "") + "\\n")
-    if edited := re.search("edits (.+)", body):
-        Path(edited[1]).write_text("edited")
     status = "failed" if "fails" in body or "crowded" in body and "--workers" not in args else "skipped" if "skips" in body else "passed"
     video = out / "raw" / title.split(":")[0] / "video.webm"
     video.parent.mkdir(parents=True, exist_ok=True)
     video.write_bytes(b"0123456789")
-    specs.append(dict(title=title, tests=[dict(results=[dict(
+    specs.append(dict(spec, tests=[dict(results=[dict(
         status=status, duration=1000, annotations=[] if "stranger" in body else [dict(type="url", description=url)],
         attachments=[dict(name="video", path=str(video))], **(dict(error=dict(message="\\x1b[31m" + page)) if status == "failed" else {{}}))])]))
 (out / "report.json").write_text(json.dumps(dict(suites=[dict(specs=[], suites=[dict(specs=specs)])], errors=[])))
@@ -607,8 +614,10 @@ class Qa(Base):
         for body, why in (("skips", "ended as skipped"), ("stranger", "import test and expect from 'qa'")):
             self.checks(self.CHECK.replace("passes", body))
             self.assertIn(why, self.k("check", "qa")["failed"][0]["why"])
-        self.checks("// " + self.CHECK.replace("'AC1: the fee shows'", '"AC1: the fee shows"'))
+        self.checks(self.CHECK.replace("passes", "vanishes"))
         self.assertIn("did not run", self.k("check", "qa")["failed"][0]["why"])
+        self.checks("// " + self.CHECK)
+        self.k("check", "qa", refused="no test in checks.js")
         self.checks(self.CHECK * 2)
         self.k("check", "qa", refused="more than one test")
         self.playwright.unlink()
@@ -650,10 +659,13 @@ class Qa(Base):
         (api / "schema.graphql").write_text("type Query { a: String }\n")
         self.k("check", "qa", "--only", "AC2", refused="without --only")
         self.assertTrue(self.k("check", "qa")["ok"])
-        self.checks(self.CHECK + f"test('AC2: b', {{ tag: '@together' }}, passes) // edits {api}/schema.graphql\n")
+        self.checks(self.CHECK + f"test('AC2: b', {{ tag: '@together' }}, passes) // runs and edits {api}/schema.graphql\n")
         out = self.k("check", "qa", "--only", "AC2")
         self.assertEqual((out["ok"], "../api" in out["tree_changed"]), (False, True))  # AC1 was proven with the code before that edit
         self.k("check", "qa", "--only", "AC2", refused="without --only")
+        self.assertTrue(self.k("check", "qa")["ok"])
+        self.checks(self.CHECK + f"test('AC2: b', {{ tag: '@together' }}, passes) // lists and edits {self.wt}/calc.py\n")
+        self.assertIn("this repo", self.k("check", "qa", "--only", "AC2")["tree_changed"])  # an edit right after it starts
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_only_calling_expect_counts(self):
@@ -682,10 +694,11 @@ const proves = (body) => proof({ page }, body, { annotations: [], attachments: [
         self.k("check", "qa", refused="tag AC1, as in")
         self.checks("test('AC1: a', () => {\n  // tag: '@alone'\n  passes })\n" + "test('AC2: b', { tag: ['@slow', '@alone'] }, passes)\n")
         self.k("check", "qa", refused="tag AC1, as in")  # Playwright does not read it there
-        (self.tmp / "browsed").unlink(missing_ok=True)
-        self.checks("test('AC1: a', { /* tag: '@together' */ }, passes)\n" + "test('AC2: b', { tag: '@together' }, passes)\n")
-        self.k("check", "qa")
-        self.assertEqual((self.tmp / "browsed").read_text().split("\n"), ["AC2", "AC1 alone", ""])  # without a real tag, by itself
+        self.checks("test('AC1: a', { /* tag: '@alone' */ }, passes)\n" + "test('AC2: b', { tag: '@together' }, passes)\n")
+        self.k("check", "qa", refused="tag AC1, as in")
+        self.checks("test('AC1: a', { tag: ['@alone', '@together'] }, passes)\n" + "test('AC2: b', { tag: '@together' }, passes)\n")
+        self.k("check", "qa", refused="tag AC1, as in")
+        self.assertFalse((self.tmp / "browsed").exists())  # refused before running any
         self.checks(self.CHECK + "test('AC2: b', { tag: '@together' }, crowded)\n")
         out = self.k("check", "qa")
         self.assertEqual((out["ok"], out["only_alone"]), (True, ["AC2"]))
