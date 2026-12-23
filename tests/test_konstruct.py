@@ -298,6 +298,66 @@ case "$*" in *" fetch "*) {real} -C {self.repo} fetch -q origin other;; esac
         self.assertEqual(self.start()["state"]["base_sha"], main)
         self.assertEqual(self.git("for-each-ref", "refs/konstruct"), "")
 
+    def test_a_run_stacked_on_another_branch(self):
+        start = ("start", "--ticket", "SHOP-1", "--base")
+        self.k(*start, "feat/pay", refused="needs `repo.remote`")
+        bare, other = self.tmp / "origin.git", self.tmp / "other"
+        self.git("clone", "-q", "--bare", str(self.repo), str(bare))
+        self.git("clone", "-q", str(bare), str(other))  # the blocking ticket is only on the remote
+        self.git("checkout", "-qb", "feat/pay", cwd=other)
+        (other / "pay.py").write_text("x = 1\n")
+        self.git("add", "-A", cwd=other)
+        self.git("commit", "-qm", "pay", cwd=other)
+        self.git("push", "-q", "origin", "feat/pay", cwd=other)
+        self.git("remote", "add", "origin", str(bare))
+        self.config["repo"]["remote"] = "origin"
+        self.config["human_review"]["paths"] = ["**/pay.py"]
+        self.save_config()
+        for missing in ("feat/nope", "feat/*", "pay", ""):
+            self.k(*start, missing, refused=f"`{missing}` is not a branch of origin")
+        self.k("start", "--pr", "https://github.com/acme/shop/pull/7", "--base", "feat/pay", refused="--base is for a ticket")
+        self.assertEqual((self.k("list"), self.git("worktree", "list").count("\n"), self.git("for-each-ref", "refs/konstruct")), ([], 0, ""))
+
+        out = self.k(*start, "feat/pay")
+        s, self.run_dir = out["state"], Path(out["run"])
+        self.assertEqual((s["base"], s["base_sha"], s["stacked"]), ("feat/pay", self.git("rev-parse", "HEAD", cwd=other), True))
+        self.assertTrue((Path(s["worktree"]) / "pay.py").exists())
+        self.assertEqual(self.k(*start, "feat/pay")["mode"], "resume")
+        self.k(*start, "main", refused="starts from `feat/pay`, not from `main`")
+        self.artifact("brief.md", "# T\nAC1")
+        self.k("branch", "--name", "feat/pay", refused="is the base of this run")
+
+        self.to_approve()  # resumes it without --base
+        self.assertEqual(self.k("risk")["reasons"], [])  # pay.py is of the other pull request
+        self.commit()
+        self.k("stage", "approve", "done", "--classification", "safe", refused="must start with the line `Depends on <PR URL>`")
+        for wrong in ("[#6](https://github.com/acme/shop/pull/6)", "`main`", "https://github.com/acme/shop/pull/6 and more"):
+            self.artifact("pr.md", f"Depends on {wrong}\n\nx")
+            self.k("stage", "approve", "done", "--classification", "safe", refused="must start with the line `Depends on <PR URL>`")
+        self.artifact("pr.md", "Depends on https://github.com/acme/shop/pull/6\n\nx")
+        self.k("stage", "approve", "done", "--classification", "safe", refused="is not of this repo")  # the remote is a folder
+        self.git("remote", "set-url", "origin", "https://github.com/acme/shop.git")
+        self.git("config", f"url.{bare}.insteadOf", "https://github.com/acme/shop.git")
+        gh = self.tmp / "tools/gh"
+        gh.write_text(f"""#!/bin/sh
+case "$*" in *viewerPermission*) cat {self.tmp}/origin.json;; *"repos/acme/shop") echo '{{"full_name": "acme/shop"}}';; *) echo 'gh: Not Found (HTTP 404)' >&2; exit 1;; esac
+""")
+        gh.chmod(0o755)
+        self.artifact("pr.md", "Depends on https://github.com/acme/api/pull/6\n\nx")
+        self.k("stage", "approve", "done", "--classification", "safe", refused="is not of this repo")
+        self.artifact("pr.md", "Depends on https://github.com/acme/shop/pull/6\n\nx")
+        for branch, fork, why in (("feat/other", False, "is not the pull request of `feat/pay`"), ("feat/pay", True, "is not the pull request of `feat/pay`"), (None, False, "cannot read"), ("feat/pay", False, None)):
+            pr = branch and {"title": "Pay", "state": "MERGED", "isCrossRepository": fork, "headRefName": branch, "baseRefName": "main"}
+            (self.tmp / "origin.json").write_text(json.dumps({"data": {"repository": {"viewerPermission": "WRITE", "pullRequest": pr}}}))
+            self.k("stage", "approve", "done", "--classification", "safe", refused=why)
+        self.assertEqual(self.k("show")["depends_on"], "https://github.com/acme/shop/pull/6")
+
+        self.k("clean")
+        self.k(*start, "feat/nope", "--restart", refused="is not a branch of origin")
+        self.assertEqual(self.k("show")["status"], "done")  # the old run is still in its place
+        s = self.k("start", "--ticket", "SHOP-1", "--restart")["state"]
+        self.assertEqual((s["base"], s["base_sha"], s.get("stacked")), ("main", self.git("rev-parse", "main"), None))
+
     def test_failed_start_leaves_nothing_behind(self):
         self.config["worktree"]["copy"] = ["/etc/hosts"]
         self.save_config()
@@ -1215,6 +1275,11 @@ class Board(Base):
         self.artifact("spec.json", {"criteria": [{"id": "AC1", "run": "x"}, {"id": "AC2", "manual": "by hand"}, {"id": "AC3", "manual": "too"}]})
         run = json.loads(get("/api/runs")[1])["runs"][0]
         self.assertEqual((run["goal"], run["summary"], run["criteria"]), ("Charge a fee,\nonce.", "Orders pay a fee.", {"tested": 1, "manual": 2}))
+        # On another pull request, its first line is not what it delivered.
+        for text, summary in (("Depends on https://github.com/acme/shop/pull/6\n\nOrders pay.\n\n## Changes", "Orders pay."), ("Depends on `feat/pay`\nOrders pay.", "Orders pay."),
+                              ("Depends on `feat/pay`\n", None), ("Depends on the plan, orders pay.", "Depends on the plan, orders pay.")):
+            self.artifact("pr.md", text)
+            self.assertEqual(json.loads(get("/api/runs")[1])["runs"][0]["summary"], summary)
         self.artifact("spec.json", ["not what the script expects"])
         self.assertIsNone(json.loads(get("/api/runs")[1])["runs"][0]["criteria"])
         self.assertIn(b"AC1", get(f"/api/file?run={run['id']}&name=brief.md")[1])
@@ -1295,6 +1360,14 @@ case "$*" in *pulls/7/files*) cat {answers}/files;; *p0:repository*) cat {answer
         self.assertEqual(ask("show(github.pending([u])); show(github.pending([u]))"), [{url: {"state": "OPEN", "draft": True, "open": 1, "last": {"t1": "c1"},
             "merge": {"id": "PR_7", "head": "abc", "tree": "def", "base": "main", "method": "MERGE", "checks": None, "stop": "draft"}}}] * 2)
         self.assertEqual(calls.read_text().count("graphql"), 1)
+        # One closed can be opened again, so it is asked again. One merged is not.
+        opened = (answers / "counts").read_text()
+        for state, times in (("CLOSED", 2), ("MERGED", 1)):
+            (answers / "counts").write_text(opened.replace('"OPEN"', f'"{state}"'))
+            calls.write_text("")
+            ask("github.pending([u], 0); github.pending([u], 0)")
+            self.assertEqual(calls.read_text().count("graphql"), times, state)
+        (answers / "counts").write_text(opened)
         # Through the board: only a run's own pull request can be read.
         port = "45919"
         self.addCleanup(subprocess.run, [sys.executable, str(BOARD), "stop", "--port", port], env=self.env, capture_output=True)
@@ -1381,11 +1454,11 @@ case "$*" in *mutation*) if [ -f {refuses} ]; then cat {refuses} >&2; exit 1; fi
         api = {**state, "repo": "/api", "repo_name": "api", "pr": "https://github.com/acme/api/pull/3", "updated": "2020-01-01T00:00:00+00:00"}
         code = f"import sys, json; sys.path.insert(0, {str(BOARD.parent)!r}); sys.dont_write_bytecode = True; import board; print(json.dumps(board.merge({id!r})))"
 
-        def github_says(threads=(), checks="SUCCESS", merged="OPEN", **over):
+        def github_says(threads=(), checks="SUCCESS", merged="OPEN", into="main", **over):
             nodes = [{"id": i, "isResolved": False, "comments": {"nodes": [{"id": last, "body": "x"}]}} for i, last in threads]
             pr = {"id": "PR_7", "state": "OPEN", "isDraft": False, "baseRefName": "main", "mergeStateStatus": "CLEAN", "reviewDecision": None, "reviewThreads": {"nodes": nodes},
                   "commits": {"nodes": [{"commit": {"oid": "head7", "tree": {"oid": over.pop("tree", "t1")}, "statusCheckRollup": checks and {"state": checks}}}]}, **over}
-            says.write_text(json.dumps({"data": {f"p{n}": {"viewerDefaultMergeMethod": "SQUASH", "pullRequest": x} for n, x in enumerate((pr, {**pr, "state": merged}))}}))
+            says.write_text(json.dumps({"data": {f"p{n}": {"viewerDefaultMergeMethod": "SQUASH", "pullRequest": x} for n, x in enumerate((pr, {**pr, "state": merged, "baseRefName": into}))}}))
 
         def merge(run={}, answers=None, first=None, **pr):
             github_says(**pr)
@@ -1421,6 +1494,16 @@ case "$*" in *mutation*) if [ -f {refuses} ]; then cat {refuses} >&2; exit 1; fi
         ]:
             with self.subTest(name):
                 self.assertEqual(merge(**case), ({"error": None, "stop": stop}, False))
+        # On another pull request: only once that one is merged, and into the same branch.
+        stacked = {"stacked": True, "base": "feat/pay", "depends_on": "https://github.com/acme/shop/pull/6"}
+        waits = ({"error": None, "stop": "stacked", "base": "feat/pay"}, False)
+        for name, case in {
+            "into its branch": {"baseRefName": "feat/pay"}, "still open": {}, "closed without merging": {"merged": "CLOSED"}, "merged, but this one still goes to its branch": {"merged": "MERGED", "baseRefName": "feat/pay"},
+            "merged somewhere else": {"merged": "MERGED", "into": "develop"}, "nobody knows which one": {"run": {**stacked, "depends_on": None}, "merged": "MERGED"},
+        }.items():
+            with self.subTest(name):
+                self.assertEqual(merge(**{"run": stacked, **case}), waits)
+        self.assertEqual(merge(run=stacked, merged="MERGED"), done)
         self.assertEqual(merge(first=need()), ({"error": None, "stop": "order", "repo": "api"}, False))
         self.assertEqual(merge(run={"needs": [{"repo": "/web", "name": "web", "files": [], "met": None}]}), ({"error": None, "stop": "missing", "repo": "web"}, False))
         refuses.write_text("gh: Head branch was modified. Review and try the merge again.")
@@ -1606,6 +1689,16 @@ const { state } = await import('./model/state.js'), { commentsState } = await im
 const after = said => { state.pulls = { r: { state: 'OPEN', open: 1, last: { T1: said } } }; return commentsState(args[0]) }
 console.log(JSON.stringify([after('a'), after(null), after('new')].map(({ tone, text }) => [tone, text])))"""
         self.assertEqual(self.js(run, {**done, "comments": {"T1": {**note, "approved": True}}}), [["done", "Atendidos"], ["done", "Atendidos"], ["changes", "1 sin revisar"]])
+
+        # On another pull request: which one goes first, with the button and without it.
+        run = page + """
+localStorage['review:r:abc'] = JSON.stringify([{ label: 'Yes', fix: false }, { label: 'Works', fix: false }])
+const seen = merge => show(args, { r: { state: 'OPEN', open: 0, last: {}, merge } })
+console.log(JSON.stringify([seen(null), seen({ stop: 'stacked', base: 'feat/pay' })]))"""
+        without, button = self.js(run, {**cases[-2], "stacked": True, "base": "feat/pay"})
+        for text in ("Se une después de  feat/pay", "Une este PR en GitHub después del de feat/pay."):
+            self.assertIn(text, without)
+        self.assertIn("Todavía no se puede unir. Une primero el PR de feat/pay.", button)
 
         # Merging: the reason while it cannot be, and a question before doing it. One Enter too many merges nothing.
         run = page + """

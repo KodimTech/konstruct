@@ -418,6 +418,19 @@ def adoptable(repo, config, url):
     return pr
 
 
+def need_pr_of_base(s, url):
+    """The pull request a stacked run waits for must be the one of its base: once merged, the board lets this one in."""
+    here = hosted(s["repo"], s["config"])
+    try:
+        if not here or not github.belongs(url, here):
+            raise Refused(f"pr.md: {url} is not of this repo")
+        pr = github.origin(url)
+    except github.Unavailable as e:
+        raise Refused(f"cannot read {url} ({e.kind}): {e.detail}")
+    if pr["fork"] or pr["branch"] != s["base"]:
+        raise Refused(f"pr.md: {url} is not the pull request of `{s['base']}`, the branch this run starts from")
+
+
 def others_pr(repo, config, a):
     """Stops a new run when the ticket has an open PR that no run here delivered. Returns why it could not look, or None."""
     if a.another_pr or not (here := hosted(repo, config)):
@@ -446,12 +459,16 @@ def cmd_start(a):
         raise Refused("--ticket or --pr is required")
     elif github.canonical(a.ticket) or github.canonical(a.url):
         raise Refused("that is a pull request, not a ticket: use --pr")
+    if a.pr and a.base is not None:
+        raise Refused("--base is for a ticket: a pull request already has its own")
     run = home() / "runs" / repo_id / slug(a.ticket)
     if (run / "state.json").exists():
         s = read_json(run / "state.json")
         if a.pr and (s["pr"] or "").lower() != a.pr.lower():
             raise Refused(f"{a.ticket} already has a run here, with {s['pr'] or 'no pull request yet'}: adopt this one without --ticket")
         if not a.restart:
+            if a.base not in (None, s["base"]):
+                raise Refused(f"{a.ticket} already has a run here that starts from `{s['base']}`, not from `{a.base}`: go on with it without --base, or `clean` it and use --restart with --base")
             if s["status"] != "done" and not Path(s["worktree"]).is_dir():
                 raise Refused(f"worktree {s['worktree']} is gone; use --restart to begin again")
             setup = None
@@ -464,12 +481,18 @@ def cmd_start(a):
             return {"mode": "resume", "run": str(run), "graph": graph, "setup": setup, "companions": companions(repo, s["config"], a.ticket), "state": s}
         if Path(s["worktree"]).exists():
             raise Refused("the previous worktree still exists; `clean` it before --restart")
+    if a.base is not None:
+        remote, ref = config["repo"].get("remote"), f"refs/heads/{a.base}"
+        if not remote:
+            raise Refused("--base needs `repo.remote`: the pull request goes against a branch there")
+        if ref not in git(repo, "ls-remote", remote, ref).split():
+            raise Refused(f"`{a.base}` is not a branch of {remote}")
     pr, not_checked = (adoptable(repo, config, a.pr), None) if a.pr else (None, others_pr(repo, config, a))
     if (run / "state.json").exists():
         abandon(run, s)
         run.rename(run.with_name(f"{run.name}.{int(time.time())}"))
 
-    wt, base_sha = new_worktree(repo, config, slug(a.ticket), pr and pr["branch"])
+    wt, base_sha = new_worktree(repo, config, slug(a.ticket), pr["branch"] if pr else a.base)
     try:
         copied = copy_ignored(repo, wt, config["worktree"].get("copy", []))
         run.mkdir(parents=True, exist_ok=True)
@@ -480,7 +503,7 @@ def cmd_start(a):
 
     s = {
         "ticket": a.ticket, "url": a.url, "title": a.ticket, "repo": str(repo), "repo_name": repo.name,
-        "worktree": str(wt), "branch": None, "base": config["repo"]["default_branch"], "base_sha": base_sha,
+        "worktree": str(wt), "branch": None, "base": a.base or config["repo"]["default_branch"], "base_sha": base_sha,
         # Snapshot: a run cannot loosen its own gates by editing the config.
         "config": config, "round": 0, "reopened": 0, "status": "running", "created": now(), "updated": now(),
         "stages": stages_for(config), "events": [],
@@ -488,6 +511,8 @@ def cmd_start(a):
     }
     if pr:  # base_sha is its last commit: the line reviews what konstruct changes, not the rest
         s.update(adopted=True, url=a.url or a.pr, pr=a.pr, title=pr["title"], branch=pr["branch"], base=pr["base"], stages=stages_for(config, True))
+    elif s["base"] != config["repo"]["default_branch"]:
+        s["stacked"] = True  # on another pull request, which must be merged first
     event(s, "intake", "created", f"from {s['branch'] or s['base']} {base_sha[:9]}")
     write_json(run / "state.json", s)
     return {"mode": "new", "run": str(run), "graph": graph, "copied": copied, "setup": config["worktree"].get("setup"), "prs_not_checked": not_checked,
@@ -503,6 +528,8 @@ def cmd_branch(a):
     with state_of(a.run) as s:
         if s["branch"]:
             raise Refused(f"already on {s['branch']}")
+        if a.name == s["base"]:  # the push would go to somebody else's pull request
+            raise Refused(f"`{a.name}` is the base of this run: use another name")
         for c in companions(s["repo"], s["config"], s["ticket"]):
             if c.get("same_branch") and (c["run"] or {}).get("branch") not in (None, a.name):
                 raise Refused(f"{c['name']} already works on this ticket in branch {c['run']['branch']}, and both must have the same name")
@@ -1031,6 +1058,14 @@ def finish(a, run, s, stage):
             raise Refused("--pr <url> is required")
         if s.get("adopted") and a.pr != s["pr"]:
             raise Refused(f"this run works on {s['pr']}: push to its branch, never open another")
+        if s.get("stacked"):
+            first = re.match(r"Depends on (\S+)[ \t]*(?:\n|\Z)", artifact.read_text())
+            url = first and github.canonical(first[1])
+            if not first or first[1] not in (url, f"`{s['base']}`"):
+                raise Refused(f"pr.md, and the body of the PR, must start with the line `Depends on <PR URL>`, and nothing else in it: this run starts from `{s['base']}`")
+            if url and url != s.get("depends_on"):  # the one of an earlier round is already checked
+                need_pr_of_base(s, url)
+            s["depends_on"] = url  # the board merges this one only after that one
         forced = risk(run, s)
         if a.classification == "safe" and forced:
             raise Refused("human review is mandatory: " + "; ".join(forced))
@@ -1539,6 +1574,7 @@ def main():
     c.add_argument("--pr", help="adopt this open pull request, which no run here delivered, to attend its comments")
     c.add_argument("--another-pr", action="store_true", help="the user wants to do the ticket although it already has an open pull request")
     c.add_argument("--url")
+    c.add_argument("--base", metavar="BRANCH", help="start from this branch of the remote, and open the PR against it, instead of repo.default_branch")
     c.add_argument("--restart", action="store_true")
     c = add("branch", cmd_branch)
     c.add_argument("--name", required=True)

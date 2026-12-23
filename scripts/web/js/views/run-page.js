@@ -54,6 +54,7 @@ const details = run =>
     run.branch && el('code', run.branch),
     run.round > 0 && el('span', corrections(run.round)),
     run.adopted && el('span', 'PR adoptado'),
+    run.stacked && el('span', 'Se une después de ', el('code', run.base)),
     run.pr && el('span', link(run.pr, 'Ver PR')),
     ...relatedRuns(run).map(relatedLink),
   )

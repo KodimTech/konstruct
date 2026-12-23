@@ -14,6 +14,8 @@ const STOPS = {
   comments: () => 'Hay comentarios del PR sin atender.',
   missing: ({ repo }) => `Falta el PR de ${repo}.`,
   order: ({ repo }) => `Une primero ${repo}: este cambio depende del suyo.`,
+  stacked: ({ base }) =>
+    `Une primero el PR de ${base}. Después, este tiene que apuntar a la rama donde se unió aquel.`,
   changed: () => 'Alguien subió cambios después de la revisión: míralos en GitHub.',
   draft: () => 'Todavía es un borrador.',
   conflicts: ({ base }) => `Tiene conflictos con ${base}.`,

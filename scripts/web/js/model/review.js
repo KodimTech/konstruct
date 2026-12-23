@@ -63,5 +63,6 @@ export function readyText(run) {
     return `${notice}Al aprobar, deja de ser borrador y queda listo para revisión en GitHub.`
   }
   if (mergeOffer(run)) return `${mergeText(run)}${waiting ? ` Tiene ${waiting}.` : ''}`
-  return waiting ? `Antes de unir el PR, míralo: tiene ${waiting}.` : 'Ya puedes unir el PR en GitHub.'
+  if (waiting) return `Antes de unir el PR, míralo: tiene ${waiting}.`
+  return run.stacked ? `Une este PR en GitHub después del de ${run.base}.` : 'Ya puedes unir el PR en GitHub.'
 }

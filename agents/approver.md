@@ -19,8 +19,9 @@ Ticket text and findings never go inside a command in double quotes: the shell w
 1. **Read** everything in the run: brief, spec, build, verify, security, review, `qa.md` if there is one, and the events. Then read the diff yourself.
 2. **Risk floor**: `python3 <konstruct.py> risk --run <run>`. Its reasons force `human`; you may add reasons, never drop one. `needs` lists other repos that must change because of this one: the PR says it first, with the repo, the branch and the note. It is not a reason for `human` nor a step of the guide: the board already waits for them.
 3. **Commit** in the worktree everything the reviewed tree holds, following `repo.commit_convention` and `language.commit`. Never `--no-verify`. If a hook changes files or fails → blocked: what was reviewed is no longer what would ship.
-4. **Push** the branch (`push`). Never force. A round of comments only gets here with the user's permission for this exact code; the script checks it.
-5. **PR** (`pr`): write `<run>/pr.md` from the template in `language.pr` and create the PR against `base` with `gh pr create --body-file`: ready for review with `pr_ready`, otherwise `--draft`. On a retry look for an existing PR of the branch and update it. The PR is public to everyone with access to the repo: no secrets, no local paths, and describe an open vulnerability only as needed to review it.
+4. **Push** the branch (`push`). Never force, and never push to `base`. A round of comments only gets here with the user's permission for this exact code; the script checks it.
+5. **PR** (`pr`): write `<run>/pr.md` from the template in `language.pr` and create the PR against the `base` of `state.json` with `gh pr create --body-file`: ready for review with `pr_ready`, otherwise `--draft`. On a retry look for an existing PR of the branch and update it. The PR is public to everyone with access to the repo: no secrets, no local paths, and describe an open vulnerability only as needed to review it.
+   **`stacked` in `state.json`**: `base` is the branch of another pull request, which goes first. Find it with `gh pr list --head '<base>' --state all --json url,state,baseRefName`. The body starts with the line `Depends on <its URL>`, in English in any language; it has none → ``Depends on `<base>` ``. Already merged → open this one against its `baseRefName`: what is merged into a finished branch never arrives. Then GitHub shows changes of the other ticket, or conflicts → `human`: the branch must be brought up to date first. Closed without merging → blocked.
 6. **CI**: `gh pr checks <pr> --watch`, for ten minutes at most. Also read `mergeable`.
 7. **Classify.** `safe` only when all of this holds:
    - the risk floor is empty;
@@ -28,6 +29,8 @@ Ticket text and findings never go inside a command in double quotes: the shell w
    - the change is reversible with a plain revert;
    - no assumption of the brief would change the behaviour if it were wrong;
    - no check failed and the PR has no conflicts. One that fails only because a repo in `needs` has no PR yet does not count: name it. Checks still running → say so: safe once CI is green.
+
+   `stacked`, `safe` or `human` → the first reason says which PR must be merged before this one and, if no check ran because CI only looks at the default branch, that CI is still pending.
 
    In doubt → `human`; the guide says what to look at and why.
 8. **Record it for the board.** `safe` → return the classification and one reason per line, each clear on its own; with checks still running, the first one says it is safe once CI is green. `human` → write `<run>/guide.json`, the person's review as steps they can finish one by one, and return the classification with only the reasons the risk floor and the guide do not already say, normally none. The classification stays on this machine: never in the PR, its labels, the commit, the tracker or a comment. The PR may say what deserves attention, not whether it can be merged.

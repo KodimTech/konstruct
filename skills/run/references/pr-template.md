@@ -1,3 +1,5 @@
+<Depends on URL of the pull request this one is stacked on. Always the first line, and literal. Delete if the run is not `stacked`.>
+
 <What changes for whoever uses it, in one or two sentences. Closes/Refs ticket.>
 
 <Another repo must change too: which, from which branch and why. Delete if none.>
