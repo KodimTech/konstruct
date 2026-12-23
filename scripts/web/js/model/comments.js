@@ -5,10 +5,14 @@ import { pullOf } from './state.js'
 
 const isPullOpen = run => pullOf(run)?.state === 'OPEN'
 
-// Comments in GitHub that nobody has sent to the judge. The threads still open there may be answered already.
+// Threads still open in GitHub that nobody has sent to the judge, or with a new message since it read them.
 export function unseenCount(run) {
   if (!isPullOpen(run)) return 0
-  return (pullOf(run).ids || []).filter(id => !run.comments?.[id]).length
+  const isUnseen = ([id, lastMessage]) => {
+    const judged = run.comments?.[id]
+    return !judged || (lastMessage && !judged.seen.includes(lastMessage))
+  }
+  return Object.entries(pullOf(run).last || {}).filter(isUnseen).length
 }
 
 export function waitingText(run) {

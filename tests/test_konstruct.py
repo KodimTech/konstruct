@@ -278,6 +278,26 @@ class Flow(Base):
         self.k("stage", "approve", "done", "--classification", "safe", refused="--pr <url>")
         self.k("stage", "approve", "done", "--classification", "safe", "--pr", "https://example.com/pr/1")
 
+    def test_another_fetch_does_not_change_the_base(self):
+        """Another session fetches its own branch right after ours."""
+        bare, main = self.tmp / "origin.git", self.git("rev-parse", "HEAD")
+        self.git("clone", "-q", "--bare", str(self.repo), str(bare))
+        self.git("remote", "add", "origin", str(bare))
+        self.git("checkout", "-qb", "other")
+        self.git("commit", "-q", "--allow-empty", "-m", "theirs")
+        self.git("push", "-q", "origin", "other")
+        self.git("checkout", "-q", "main")
+        self.config["repo"]["remote"] = "origin"
+        self.save_config()
+        real = shutil.which("git")
+        (self.tmp / "tools/git").write_text(f"""#!/bin/sh
+{real} "$@" || exit
+case "$*" in *" fetch "*) {real} -C {self.repo} fetch -q origin other;; esac
+""")
+        (self.tmp / "tools/git").chmod(0o755)
+        self.assertEqual(self.start()["state"]["base_sha"], main)
+        self.assertEqual(self.git("for-each-ref", "refs/konstruct"), "")
+
     def test_failed_start_leaves_nothing_behind(self):
         self.config["worktree"]["copy"] = ["/etc/hosts"]
         self.save_config()
@@ -818,6 +838,8 @@ case "$*" in */files*) echo "[[]]";; *resolveReviewThread*) echo "$6" >> {self.t
         pr()
         self.assertEqual(self.k("resolve")["skipped"], {"T2": "somebody wrote in it after it was judged"})
         self.assertEqual((self.tmp / "closed").read_text().split(), ["id=T1"])  # once, and nothing else
+        self.k(*close("T1"))  # somebody opened it again, without a word
+        self.assertEqual((self.k("resolve")["resolved"], (self.tmp / "closed").read_text().split()), (["T1"], ["id=T1"] * 2))
         del threads["T2"][-2:]
         threads["T2"].append(note("h", body="and a test"))
         pr()
@@ -914,6 +936,11 @@ case "$*" in */files*) echo "[[]]";; *resolveReviewThread*) echo "$6" >> {self.t
         out = self.k(*yes, "1", "2")
         self.assertEqual((out["push"], len(out["learned"]), out["answer_only"]), (True, 2, []))
         self.assertEqual(conventions.read_text(), "# Conventions\n\n## Money\n\n- Use whole cents.\n- Round down.\n\n## Git\n")
+        s = self.k("start", "--ticket", "SHOP-1")["state"]  # resumed here: the yes still holds
+        self.assertEqual((s["ask"], s["permit"]), (True, s["tree"]))
+        (self.wt / "calc.py").write_text("late\n")
+        self.k("stage", "approve", "start", refused="not the code they approved")
+        (self.wt / "calc.py").write_text("def fee(x):\n    return x * 10 // 100  # first and third\n")
         self.k("stage", "approve", "start")
         self.artifact("pr.md")
         self.commit()
@@ -932,6 +959,15 @@ case "$*" in */files*) echo "[[]]";; *resolveReviewThread*) echo "$6" >> {self.t
         self.rebuild("def fee(x):\n    return x * 10 // 100\n")
         self.assertTrue(self.k("decide", "--user-decision", self.text("now yes"))["push"])
         self.k("stage", "approve", "start")
+
+    def test_only_a_scope_goes_back_to_the_line(self):
+        [one] = self.judged("scope")
+        out = self.k("decide", "--user-decision", self.text("do it"), "--fix", one)
+        self.assertEqual((out["push"], out["add"]), (False, [one]))
+        again = ("repair", "--to", "build", "--reason", self.text("x"), "--user-decision", self.text("do it"))
+        self.k(*again, refused="--pr-comments reopens it")  # nothing was fixed yet: it is still delivered
+        self.k(*again, "--pr-comments")
+        self.assertEqual(self.k("show")["comments"][one]["round"], 1)
 
     def test_reopening_a_review_needs_the_user(self):
         self.to_verify()
@@ -1225,7 +1261,9 @@ case "$*" in *pulls/7/files*) cat {answers}/files;; *p0:repository*) cat {answer
         (answers / "page1").write_text(page([1, 2], after="next"))
         (answers / "page2").write_text(page([3]))
         (answers / "files").write_text(json.dumps([[{"filename": "calc.py", "status": "modified", "additions": 1, "deletions": 0, "patch": "@@ -1 +1 @@\n+x"}], [{"filename": "logo.png", "status": "added", "additions": 0, "deletions": 0}]]))
-        (answers / "counts").write_text(json.dumps({"data": {"p0": {"pullRequest": {"state": "OPEN", "isDraft": True, "reviewThreads": {"nodes": [{"id": "t2", "isResolved": True}, {"id": "t1", "isResolved": False}]}}}}}))
+        (answers / "counts").write_text(json.dumps({"data": {"p0": {"pullRequest": {"state": "OPEN", "isDraft": True, "reviewThreads": {"nodes": [
+            {"id": "t2", "isResolved": True, "comments": {"nodes": [{"id": "c2", "body": "x"}]}}, {"id": "t1", "isResolved": False, "comments": {"nodes": [
+                {"id": "c0", "body": "x"}, {"id": "c1", "body": "written while it was being fixed"}, {"id": "r", "body": "Done.\n<!-- konstruct -->\n"}]}}]}}}}}))
 
         code = f"import sys, json; sys.path.insert(0, {str(ROOT / 'scripts')!r}); sys.dont_write_bytecode = True; import github; u = {url!r}; show = lambda x: print(json.dumps(x));"
 
@@ -1253,7 +1291,7 @@ case "$*" in *pulls/7/files*) cat {answers}/files;; *p0:repository*) cat {answer
         (self.tmp / "gh-away").rename(self.tmp / "tools/gh")
         (answers / "error").unlink()
         calls.write_text("")
-        self.assertEqual(ask("show(github.pending([u])); show(github.pending([u]))"), [{url: {"state": "OPEN", "draft": True, "open": 1, "ids": ["t1"]}}] * 2)
+        self.assertEqual(ask("show(github.pending([u])); show(github.pending([u]))"), [{url: {"state": "OPEN", "draft": True, "open": 1, "last": {"t1": "c1"}}}] * 2)
         self.assertEqual(calls.read_text().count("graphql"), 1)
         # Through the board: only a run's own pull request can be read.
         port = "45919"
@@ -1268,7 +1306,7 @@ case "$*" in *pulls/7/files*) cat {answers}/files;; *p0:repository*) cat {answer
 
         run = get("/api/runs")[1]["runs"][0]["id"]
         self.assertEqual(get(f"/api/pr?run={run}")[1]["name"], "acme/shop#7")
-        self.assertEqual(get("/api/pending")[1], {run: {"state": "OPEN", "draft": True, "open": 1, "ids": ["t1"]}})
+        self.assertEqual(get("/api/pending")[1], {run: {"state": "OPEN", "draft": True, "open": 1, "last": {"t1": "c1"}}})
         self.assertEqual(get("/api/pr?run=" + url)[0], 404)
         # Approving takes it out of draft, once, and only when the board's own page asks.
         draft = lambda is_draft: (answers / "draft").write_text(json.dumps({"data": {"repository": {"pullRequest": {"id": "PR_7", "isDraft": is_draft}}}}))
@@ -1282,7 +1320,7 @@ case "$*" in *pulls/7/files*) cat {answers}/files;; *p0:repository*) cat {answer
         self.assertEqual(calls.read_text(), "")
         self.assertEqual(get(press, "POST", **ours), (200, {"error": None}))
         self.assertIn("id=PR_7", calls.read_text())
-        self.assertEqual(get("/api/pending")[1], {run: {"state": "OPEN", "draft": False, "open": 1, "ids": ["t1"]}})
+        self.assertEqual(get("/api/pending")[1], {run: {"state": "OPEN", "draft": False, "open": 1, "last": {"t1": "c1"}}})
         draft(False)
         self.assertEqual(get(press, "POST", **ours), (200, {"error": None}))
         self.assertEqual(calls.read_text().count("mutation"), 1)
@@ -1420,7 +1458,7 @@ const showAll = run => [show([run]), textOf(results(run)), textOf(report(run))].
         lesson = [{"round": 1, "comments": ["T1"], "stage": "review", "cause": "c", "approved": None}]
         run = page + """
 const { commentsState } = await import('./model/comments.js'), { statusText } = await import('./model/run.js')
-const pulls = { r: { state: 'OPEN', open: 1, ids: ['T1'] } }
+const pulls = { r: { state: 'OPEN', open: 1, last: { T1: 'a' } } }
 console.log(JSON.stringify(args[0].map(([run, isLive]) => {
   show([run], isLive ? pulls : {})
   const { tone, text } = commentsState(run) || {}
@@ -1441,7 +1479,7 @@ console.log(JSON.stringify(args[0].map(([run, pull]) => {
   const text = show([run], pull ? { r: pull } : {})
   return [stepsOf(run).map(step => `${step.here ? '>' : ''}${step.name}:${step.status}`), text]
 })))"""
-        live = lambda *ids, state="OPEN": {"state": state, "open": len(ids), "ids": ids}
+        live = lambda *ids, state="OPEN": {"state": state, "open": len(ids), "last": dict.fromkeys(ids, "a")}
         early = {**fixing, "tree": None, "adopted": True, "stages": {**stages("pending"), "intake": {"status": "done"}}}  # no code yet: nothing is permitted
         cases_ = [("nothing sent yet", {**cases[0], "stages": {**stages("pending"), "intake": {"status": "done"}}}, None, "Entender el ticket:done >Escribir el código:running Revisar el cambio:pending Entregar el PR:pending Unir el PR:pending", ["Sigue Spec Writer", "no tienes que hacer nada", "revisar el PR y unirlo"], ["No hace falta mandar"]),
                   ("fixing", early, live("T1"), "Juzgar comentarios:done >Corregir el código:running Revisar el cambio:pending Dar tu permiso:pending Subir al PR:pending Unir el PR:pending", ["dar tu permiso", "No hace falta mandar comentarios a revisar"], []),
@@ -1480,6 +1518,13 @@ console.log(JSON.stringify(args[0].map(run => [show([run]), textOf(results(run))
         self.assertIn("1 criterio con test, 2 se prueban a mano", after)
         self.assertEqual(("fees" in after, "Qué se busca" in after, "Charge them." in before), (True, False, True))
         self.assertIn("Escribió el código Orders over 100 pay", after)  # the stage's own sentence, under what the script knows
+
+        # A new message in a thread already attended counts; our own answer does not.
+        run = """
+const { state } = await import('./model/state.js'), { commentsState } = await import('./model/comments.js')
+const after = said => { state.pulls = { r: { state: 'OPEN', open: 1, last: { T1: said } } }; return commentsState(args[0]) }
+console.log(JSON.stringify([after('a'), after(null), after('new')].map(({ tone, text }) => [tone, text])))"""
+        self.assertEqual(self.js(run, {**done, "comments": {"T1": {**note, "approved": True}}}), [["done", "Atendidos"], ["done", "Atendidos"], ["changes", "1 sin revisar"]])
 
         # Somebody else's pull request: the stages it never went through do not look done.
         adopted = {**done, "adopted": True, "classification": None, "stages": {**{k: {"status": "done", "skipped": True} for k in stages("done")}, "intake": {"status": "done"}}}
