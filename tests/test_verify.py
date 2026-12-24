@@ -110,6 +110,40 @@ class Mutations(Base):
         p.send_signal(signal.SIGTERM)
         p.wait(timeout=10)
 
+    def test_code_that_does_not_load_is_not_noticed(self):
+        out = self.mutate(old="def fee", new="import nowhere\ndef fee")
+        self.assertIn("before running any test", out["failed"][0]["why"])
+
+    def side_by_side(self, kind):
+        self.edit_state(config={**self.k("show")["config"], "limits": {"repair_rounds": 1, "command_timeout": 60, "parallel": 2}})
+        return subprocess.Popen([sys.executable, str(CLI), "check", kind, "--run", str(self.run_dir)], env=self.env, stdout=subprocess.DEVNULL)
+
+    def wait_for(self, condition):
+        for _ in range(300):
+            if condition():
+                return
+            time.sleep(0.05)
+        self.fail("it never happened")
+
+    def test_nothing_starts_after_stopping(self):
+        self.criteria({**AC1, "run": f"[ -f {self.tmp}/on ] && sleep 50; touch {self.tmp}/on; exit 127"})
+        p = self.side_by_side("green")
+        self.wait_for((self.tmp / "on").exists)
+        time.sleep(0.5)  # now it waits to try again
+        p.send_signal(signal.SIGTERM)
+        p.wait(timeout=10)
+
+    def test_what_finishes_first_is_kept_first(self):
+        slow = {"ac": "AC1", "file": "calc.py", "old": "return", "new": "__import__('time').sleep(40)\n    return"}
+        self.artifact("mutations.json", [slow, {"ac": "AC1", "file": "calc.py", "old": "* 10", "new": "* 11"}])
+        p = self.side_by_side("mutate")
+        try:
+            self.wait_for((self.run_dir / "check-mutate.json").exists)
+            self.assertIn("* 11", (self.run_dir / "check-mutate.json").read_text())
+        finally:
+            p.send_signal(signal.SIGTERM)
+            p.wait(timeout=10)
+
     def test_a_killed_check_goes_on_where_it_was(self):
         slow = {"ac": "AC1", "file": "calc.py", "old": "return", "new": "__import__('time').sleep(9)\n    return"}
         fast = {"ac": "AC1", "file": "calc.py", "old": "* 10", "new": "* 11"}
@@ -128,7 +162,8 @@ class Mutations(Base):
                     "\x1b[1mTests:\x1b[22m  \x1b[31m1 failed\x1b[39m, 3 total", "=== 2 failed in 0.1s ===", " Tests  1 failed | 2 passed (3)", "Tests:       2 passed, 2 total"):
             self.assertTrue(konstruct.tests_ran(out), out)
         for out in ("0 runs, 0 assertions", "0 examples, 0 failures, 1 error occurred outside of examples", "Rails is not currently installed",
-                    "Test Suites: 1 failed, 1 total\nTests:       0 total", "Tests:       1 skipped, 1 total", " Test Files  1 failed (1)\n      Tests  no tests", "1 error in 0.1s"):
+                    "Test Suites: 1 failed, 1 total\nTests:       0 total", "Tests:       1 skipped, 1 total", " Test Files  1 failed (1)\n      Tests  no tests", "1 error in 0.1s",
+                    "ERROR: calc (unittest.loader._FailedTest.calc)\nRan 1 test in 0.000s"):
             self.assertFalse(konstruct.tests_ran(out), out)
 
     # --- while the file is broken

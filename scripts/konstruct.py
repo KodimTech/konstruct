@@ -23,6 +23,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -60,6 +61,8 @@ PLAYWRIGHT = "1.64.1"
 TESTS_RAN = re.compile(  # the summary of a runner that ran at least one test; jest and vitest also count files, which may not even load, and jest a total with the skipped ones
     r"(?m)^(?!\s*Test (?:Suites|Files)\b).*\b[1-9]\d* (?:passed|failed|examples?|runs|tests?)\b")
 LIVE = set()  # process groups of the commands under way, to stop them all with the check
+STOPPED = threading.Event()  # from then on no command starts
+LAUNCH = threading.Lock()  # a command starts and joins LIVE, or finds STOPPED: nothing in between
 LANGUAGES = {"chat", "artifacts", "pr", "commit", "code", "tracker"}
 
 
@@ -603,9 +606,12 @@ def spec_of(run, s):
 def execute(command, wt, timeout):
     """Run a shell command in its own process group; (exit code, output). 124 = timeout."""
     with tempfile.TemporaryFile() as out:
-        p = subprocess.Popen(command, shell=True, cwd=wt, stdout=out, stderr=subprocess.STDOUT,
-                             stdin=subprocess.DEVNULL, start_new_session=True)
-        LIVE.add(p.pid)
+        with LAUNCH:
+            if STOPPED.is_set():
+                raise Refused("the check was stopped")
+            p = subprocess.Popen(command, shell=True, cwd=wt, stdout=out, stderr=subprocess.STDOUT,
+                                 stdin=subprocess.DEVNULL, start_new_session=True)
+            LIVE.add(p.pid)
         try:
             code = p.wait(timeout=timeout or None)
         except subprocess.TimeoutExpired:
@@ -936,6 +942,8 @@ def failed_for_real(code):
 
 
 def tests_ran(out):
+    if "unittest.loader._FailedTest" in out:  # it counts a module that could not be imported as one more test
+        return False
     return bool(TESTS_RAN.search(re.sub(r"\x1b\[[\d;]*m", "", out)))
 
 
@@ -949,25 +957,27 @@ def run_tests(command, wt, timeout, has_summary=True):
 
 
 def side_by_side(jobs, parallel, each=lambda result: None):
-    """The result of every job, in order. `each` gets them as they come."""
-    results = []
+    """The result of every job, in order. `each` gets them as they finish."""
     if parallel == 1:
+        results = []
         for job in jobs:
             results.append(job())
             each(results[-1])
         return results
     with concurrent.futures.ThreadPoolExecutor(parallel) as pool:
         try:
-            for result in pool.map(lambda job: job(), jobs):
-                results.append(result)
-                each(result)
+            futures = [pool.submit(job) for job in jobs]
+            for done in concurrent.futures.as_completed(futures):
+                each(done.result())
         except BaseException:  # also a signal: without this, the check would wait for the commands under way
+            with LAUNCH:
+                STOPPED.set()
             pool.shutdown(wait=False, cancel_futures=True)
             for pid in list(LIVE):
                 with contextlib.suppress(ProcessLookupError, PermissionError):
                     os.killpg(pid, signal.SIGKILL)
             raise
-    return results
+    return [done.result() for done in futures]
 
 
 @contextlib.contextmanager
