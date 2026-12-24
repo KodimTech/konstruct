@@ -179,11 +179,13 @@ nav {
     padding: 12px;
   }
   .toggle .panel,
-  .closed .cross,
-  .app:not(.closed) .lines {
+  .toggle[aria-expanded='false'] .cross,
+  .toggle[aria-expanded='true'] .lines,
+  .brand:has(.toggle[aria-expanded='false']) ~ nav {
     display: none;
   }
-  /* The menu comes down over the page, which stays where it was under a shade. */
+  /* The menu comes down over the page, which stays where it was under a shade. The button says if it is open: the page
+     brings it closed, so it does not show while the scripts load. */
   nav {
     position: absolute;
     top: 100%;
@@ -195,7 +197,7 @@ nav {
     background: var(--bg);
     border-bottom: 1px solid var(--rule);
   }
-  .app:not(.closed) aside::after {
+  aside:has(.toggle[aria-expanded='true'])::after {
     content: '';
     position: absolute;
     z-index: -1;
