@@ -29,11 +29,12 @@ export function missingRepos(run) {
 
 // Lists of runs, one for each ticket, with the oldest run first.
 export function groupByTicket(runs) {
-  const groups = []
+  let groups = []
   for (const run of runs) {
-    const group = groups.find(group => group.some(other => goTogether(other, run)))
-    if (group) group.push(run)
+    const [first, ...rest] = groups.filter(group => group.some(other => goTogether(other, run)))
+    if (first) first.push(run, ...rest.flat()) // a run may join groups that had nothing in common until now
     else groups.push([run])
+    groups = groups.filter(group => !rest.includes(group))
   }
   const startOf = run => run.created || run.updated
   return groups.map(group => group.sort((a, b) => startOf(a).localeCompare(startOf(b))))

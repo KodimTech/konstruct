@@ -270,15 +270,16 @@ def delete(id):
         return None
     try:
         with konstruct.no_check_running(folder):
-            worktree = konstruct.read_json(folder / "state.json")["worktree"]
-            if Path(worktree).exists():
+            state = konstruct.read_json(folder / "state.json")
+            if konstruct.has_worktree(folder, state):
+                worktree = state["worktree"]
                 status = subprocess.run(["git", "-C", worktree, "status", "--porcelain"], capture_output=True, text=True, timeout=GIT_SECONDS)
                 if status.stdout:
                     return {"error": "unsaved", "worktree": worktree, "files": [line[3:] for line in status.stdout.splitlines()]}
             konstruct.cmd_clean(argparse.Namespace(run=folder))
             shutil.rmtree(folder)
         return {"error": None}
-    except subprocess.TimeoutExpired:
+    except (subprocess.TimeoutExpired, konstruct.Stuck):
         return {"error": "stuck"}
     except (konstruct.Refused, OSError) as e:
         return {"error": "other", "detail": str(e)}

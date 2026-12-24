@@ -155,6 +155,14 @@ answer([show(args, pulls, ''), show(args, pulls, '#client=Acme&project=Store'), 
         self.assertHides(inside, "Acme / Store")
         self.assertEqual(page.count("También en"), 1)
 
+    def test_a_run_joins_the_groups_it_connects(self):
+        place = {**ATTENDED, "client": "Acme", "project": "Store"}
+        web = {**place, "id": "web", "repo": "/web", "ticket": "PR-7", "url": "https://t/LAW-1"}
+        api = {**place, "id": "api", "repo": "/api", "ticket": "LAW-1", "url": None}
+        groups = self.js("const { groupByTicket } = await import('./model/related.js'); answer(groupByTicket(args).map(group => group.map(run => run.id).sort()))",
+                         web, api, {**place, "id": "other", "ticket": "LAW-2"}, {**api, "id": "old", "url": "https://t/LAW-1"})
+        self.assertEqual(groups, [["api", "old", "web"], ["other"]])
+
     def test_the_menu_skips_levels_with_one_thing(self):
         """And marks the line that stands for the page on screen."""
         place = lambda repo, client, project: {"repo": f"/{repo}", "name": repo, "client": client, "project": project}

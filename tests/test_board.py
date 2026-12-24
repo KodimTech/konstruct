@@ -127,6 +127,14 @@ class Deletes(BoardBase):
         self.assertEqual(self.ask_json(self.path, "POST", **self.ours)[1], {"error": "unsaved", "worktree": str(self.wt), "files": ["calc.py"]})
         self.assertEqual((self.shown()["status"], (self.wt / "calc.py").read_text()), ("running", "mine"))
 
+    def test_an_archived_run_leaves_the_worktree_to_the_new_one(self):
+        self.k("clean")
+        self.k("start", "--ticket", "SHOP-1", "--restart")
+        [old] = [p for p in self.run_dir.parent.iterdir() if p != self.run_dir]
+        (self.wt / "calc.py").write_text("mine")  # the new run is at work
+        self.assertEqual(self.ask_json(f"/api/delete?run={old.parent.name}/{old.name}", "POST", **self.ours)[1], {"error": None})
+        self.assertEqual((old.exists(), self.run_dir.exists(), (self.wt / "calc.py").read_text()), (False, True, "mine"))
+
     def test_never_waits_forever(self):
         self.tool("git", "#!/bin/sh\nexec sleep 30\n")
         id = f"{self.run_dir.parent.name}/{self.run_dir.name}"

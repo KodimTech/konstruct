@@ -175,6 +175,15 @@ class Adopt(AdoptBase):
         self.k("clean")
         self.assertEqual(self.adopt("--restart", "--fix")["ticket"], "PR-7")
 
+    def test_clean_keeps_a_commit_that_is_nowhere_else(self):
+        self.adopt()
+        self.intake_pr()  # nothing to fix: its approval counts as done
+        self.git("commit", "-q", "--allow-empty", "-m", "by hand", cwd=self.wt)
+        self.k("clean", refused="was not pushed")
+        self.git("push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}", cwd=self.wt)
+        self.k("clean")
+        self.assertFalse(self.wt.exists())
+
     def test_what_the_users_own_review_asks_for_needs_no_comment(self):
         self.adopt()
         self.intake_pr()
