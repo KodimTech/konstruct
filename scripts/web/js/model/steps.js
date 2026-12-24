@@ -53,10 +53,10 @@ function readStep(run) {
 }
 
 const writeStep = run =>
-  crewStep(run.ask ? 'Corregir el código' : 'Escribir el código', agents(run, 'spec', 'build', 'verify'))
+  crewStep(run.ask ? 'Corregir el código' : 'Escribir el código', agents(run, 'spec', 'build'))
 
 function reviewStep(run) {
-  const crew = [...agents(run, 'security', 'review', 'qa'), retro(run)]
+  const crew = [...agents(run, 'security', 'review', 'verify', 'qa'), retro(run)]
   return { ...crewStep('Revisar el cambio', crew), note: '← Si algo falla, vuelve al paso 2.' }
 }
 

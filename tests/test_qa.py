@@ -41,7 +41,6 @@ class QaBase(Base):
         self.k("stage", "qa", "done", "--verdict", "approved")
 
     def deliver(self):
-        self.reviews()
         self.start_approve()
         self.commit()
 

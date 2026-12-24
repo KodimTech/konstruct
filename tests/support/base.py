@@ -202,6 +202,7 @@ class Base(unittest.TestCase):
     def build_to_verify(self, *code):
         self.assertTrue(self.build(*code)["ok"])
         self.k("stage", "build", "done")
+        self.reviews()
         self.k("stage", "verify", "start")
         self.artifact("verify.md")
 
@@ -210,10 +211,9 @@ class Base(unittest.TestCase):
         self.build_to_verify()
 
     def rebuild(self, code):
-        """The line again after a repair, up to the reviews."""
+        """The line again after a repair, up to the last check."""
         self.build_to_verify(code)
         self.approve_verify()
-        self.reviews()
 
     def start_approve(self):
         self.k("stage", "approve", "start")
@@ -222,7 +222,6 @@ class Base(unittest.TestCase):
     def to_approve(self):
         self.to_verify()
         self.approve_verify()
-        self.reviews()
         self.start_approve()
 
     def to_delivered(self):

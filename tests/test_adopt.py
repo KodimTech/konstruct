@@ -145,7 +145,6 @@ class Adopt(AdoptBase):
         self.k("stage", "spec", "done")
         self.build_to_verify("def fee(x):\n    return (x + 9) // 10\n")
         self.approve_verify(old="+ 9", new="+ 0")
-        self.reviews()
         self.artifact("retro.json", [{"comments": ["T1"], "stage": "outside", "cause": "c"}])
         self.k("lessons")
         self.assertTrue(self.decide("yes", "--fix", "T1")["push"])

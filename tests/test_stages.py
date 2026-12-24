@@ -88,6 +88,12 @@ class Build(Base):
 
 
 class Review(Base):
+    def test_the_reviews_go_before_breaking_the_code(self):
+        self.to_build()
+        self.build()
+        self.k("stage", "build", "done")
+        self.k("stage", "verify", "start", refused="needs security, review done first")
+
     def test_reviewers_cannot_touch_the_code(self):
         self.to_verify()
         (self.wt / "calc.py").write_text("def fee(x):\n    return 10\n")
@@ -96,7 +102,7 @@ class Review(Base):
     def test_changes_go_back_until_the_limit(self):
         self.to_verify()
         self.k("stage", "verify", "done", "--verdict", "changes")
-        self.k("stage", "security", "start", refused="needs verify")
+        self.k("stage", "approve", "start", refused="needs verify")
         self.assertEqual(self.repair("build", reason="bug")["round"], 1)
         self.assertEqual(self.k("show")["stages"]["verify"]["status"], "pending")
         self.repair("build", reason="again", refused="ask the user")

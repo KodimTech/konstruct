@@ -11,7 +11,7 @@ export const wasCorrectedNow = (run, comment) => comment.round >= run.reopened
 // --- the permission: what was fixed for the comments is reviewed, and only the user can let it out.
 
 export const reviewsPassed = run =>
-  ['security', 'review', 'qa'].every(stage => !run.stages[stage] || run.stages[stage].status === 'done')
+  ['security', 'review', 'verify', 'qa'].every(stage => !run.stages[stage] || run.stages[stage].status === 'done')
 
 export const isPermitted = run => Boolean(run.permit) && run.permit === run.tree
 

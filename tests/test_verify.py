@@ -5,7 +5,10 @@ import sys
 import time
 import unittest
 
-from support.base import CLI, Base
+from support.base import AC1, CLI, ROOT, Base
+
+sys.path.insert(0, str(ROOT / "scripts"))
+import konstruct
 
 
 class Mutations(Base):
@@ -32,6 +35,136 @@ class Mutations(Base):
         self.k("check", "mutate", refused="not UTF-8")
         self.artifact("mutations.json", [{"ac": "AC1", "file": "calc.py"}])
         self.k("check", "mutate", refused="needs `file`")
+
+    # --- without running anything twice
+
+    def count_runs(self, script=""):
+        """The criterion's command leaves a line per run. `script`: what it does before the tests."""
+        log = self.tmp / "runs"
+        self.criteria({**AC1, "run": f"echo x >> {log}; {script} {AC1['run']}"})
+        return lambda: len(log.read_text().splitlines())
+
+    def test_noticed_mutations_are_not_repeated(self):
+        runs = self.count_runs()
+        self.assertEqual(self.mutate()["reused"], 0)
+        first = runs()
+        self.assertEqual(self.mutate()["reused"], 1)
+        self.assertEqual(runs(), first)
+        test = self.wt / "test_fee.py"
+        test.write_text(test.read_text() + "# changed\n")
+        self.assertEqual(self.mutate()["reused"], 0)
+        self.calc.write_text(self.before + "# changed\n")
+        self.assertEqual(self.mutate()["reused"], 0)
+
+    def test_survivors_are_repeated(self):
+        self.mutate(old="// 100", new="/ 100")
+        self.assertEqual(self.mutate(old="// 100", new="/ 100")["reused"], 0)
+
+    def test_failing_before_any_test_is_not_noticing(self):
+        self.count_runs("grep -q 'x \\* 10 ' calc.py || exit 1;")  # the app does not start with the code broken
+        out = self.mutate()
+        self.assertFalse(out["ok"])
+        self.assertIn("before running any test", out["failed"][0]["why"])
+
+    def test_fresh_green_leaves_one_run_before_mutating(self):
+        log = self.tmp / "runs"
+        two = [{**AC1, "id": i, "run": f"echo {i} >> {log}; {AC1['run']}"} for i in ("AC1", "AC2")]
+        self.criteria(*two)
+        self.artifact("mutations.json", [{"ac": i, "file": "calc.py", "old": "* 10", "new": "* 11"} for i in ("AC1", "AC2")])
+        self.assertTrue(self.k("check", "green")["ok"])
+        log.unlink()
+        self.assertTrue(self.k("check", "mutate")["ok"])
+        self.assertEqual(log.read_text().split(), ["AC1", "AC1", "AC2"])
+        self.calc.write_text(self.before + "# changed\n")
+        log.unlink()
+        self.assertTrue(self.k("check", "mutate")["ok"])
+        self.assertEqual(log.read_text().split(), ["AC1", "AC2", "AC1", "AC2"])
+
+    def test_a_command_that_vanished_for_a_moment_is_tried_again(self):
+        self.criteria({**AC1, "run": f"[ -f {self.tmp}/there ] || {{ touch {self.tmp}/there; exit 127; }}; {AC1['run']}"})
+        self.assertTrue(self.k("check", "green")["ok"])
+        (self.tmp / "there").unlink()
+        self.assertTrue(self.mutate()["ok"])
+
+    def test_side_by_side_breaks_copies(self):
+        self.edit_state(config={**self.k("show")["config"], "limits": {"repair_rounds": 1, "command_timeout": 20, "parallel": 3}})
+        marks = self.tmp / "marks"
+        marks.mkdir()  # each command waits for another one: alone it would never end well
+        wait = f"touch {marks}/$$; for i in $(seq 100); do [ $(ls {marks} | wc -l) -gt 1 ] && break; sleep 0.1; done; [ $(ls {marks} | wc -l) -gt 1 ] || exit 3"
+        self.criteria(*({**AC1, "id": i, "run": f"{wait}; {AC1['run']}"} for i in ("AC1", "AC2")))
+        self.assertTrue(self.k("check", "green")["ok"])
+        for mark in marks.iterdir():
+            mark.unlink()
+        self.artifact("mutations.json", [{"ac": i, "file": "calc.py", "old": old, "new": new} for i, old, new in (("AC1", "* 10", "* 11"), ("AC2", "// 100", "/ 100"), ("AC2", "* 10", "* 12"))])
+        (marks / "first").touch()  # the run with the code intact goes alone
+        out = self.k("check", "mutate")
+        self.assertEqual((out["passed"], out["total"], out["failed"][0]["old"]), (2, 3, "// 100"))
+        self.assertEqual(self.calc.read_text(), self.before)
+
+    def test_killed_side_by_side_stops_at_once(self):
+        self.edit_state(config={**self.k("show")["config"], "limits": {"repair_rounds": 1, "command_timeout": 60, "parallel": 2}})
+        self.criteria({**AC1, "run": f"touch {self.tmp}/on; sleep 50"})
+        p = subprocess.Popen([sys.executable, str(CLI), "check", "green", "--run", str(self.run_dir)], env=self.env, stdout=subprocess.DEVNULL)
+        while not (self.tmp / "on").exists():
+            time.sleep(0.05)
+        p.send_signal(signal.SIGTERM)
+        p.wait(timeout=10)
+
+    def test_code_that_does_not_load_is_not_noticed(self):
+        out = self.mutate(old="def fee", new="import nowhere\ndef fee")
+        self.assertIn("before running any test", out["failed"][0]["why"])
+
+    def side_by_side(self, kind):
+        self.edit_state(config={**self.k("show")["config"], "limits": {"repair_rounds": 1, "command_timeout": 60, "parallel": 2}})
+        return subprocess.Popen([sys.executable, str(CLI), "check", kind, "--run", str(self.run_dir)], env=self.env, stdout=subprocess.DEVNULL)
+
+    def wait_for(self, condition):
+        for _ in range(300):
+            if condition():
+                return
+            time.sleep(0.05)
+        self.fail("it never happened")
+
+    def test_nothing_starts_after_stopping(self):
+        self.criteria({**AC1, "run": f"[ -f {self.tmp}/on ] && sleep 50; touch {self.tmp}/on; exit 127"})
+        p = self.side_by_side("green")
+        self.wait_for((self.tmp / "on").exists)
+        time.sleep(0.5)  # now it waits to try again
+        p.send_signal(signal.SIGTERM)
+        p.wait(timeout=10)
+
+    def test_what_finishes_first_is_kept_first(self):
+        slow = {"ac": "AC1", "file": "calc.py", "old": "return", "new": "__import__('time').sleep(40)\n    return"}
+        self.artifact("mutations.json", [slow, {"ac": "AC1", "file": "calc.py", "old": "* 10", "new": "* 11"}])
+        p = self.side_by_side("mutate")
+        try:
+            self.wait_for((self.run_dir / "check-mutate.json").exists)
+            self.assertIn("* 11", (self.run_dir / "check-mutate.json").read_text())
+        finally:
+            p.send_signal(signal.SIGTERM)
+            p.wait(timeout=10)
+
+    def test_a_killed_check_goes_on_where_it_was(self):
+        slow = {"ac": "AC1", "file": "calc.py", "old": "return", "new": "__import__('time').sleep(9)\n    return"}
+        fast = {"ac": "AC1", "file": "calc.py", "old": "* 10", "new": "* 11"}
+        self.artifact("mutations.json", [fast, slow])
+        p = subprocess.Popen([sys.executable, str(CLI), "check", "mutate", "--run", str(self.run_dir)], env=self.env, stdout=subprocess.DEVNULL)
+        while "sleep" not in self.calc.read_text():
+            time.sleep(0.05)
+        p.send_signal(signal.SIGTERM)
+        p.wait()
+        self.k("stage", "verify", "done", "--verdict", "approved", refused="did not pass")
+        self.artifact("mutations.json", [fast])
+        self.assertEqual(self.k("check", "mutate")["reused"], 1)
+
+    def test_knows_when_a_runner_ran_tests(self):
+        for out in ("77 runs, 470 assertions, 1 failures, 0 errors", "49 examples, 1 failure", "Ran 1 test in 0.1s",
+                    "\x1b[1mTests:\x1b[22m  \x1b[31m1 failed\x1b[39m, 3 total", "=== 2 failed in 0.1s ===", " Tests  1 failed | 2 passed (3)", "Tests:       2 passed, 2 total"):
+            self.assertTrue(konstruct.tests_ran(out), out)
+        for out in ("0 runs, 0 assertions", "0 examples, 0 failures, 1 error occurred outside of examples", "Rails is not currently installed",
+                    "Test Suites: 1 failed, 1 total\nTests:       0 total", "Tests:       1 skipped, 1 total", " Test Files  1 failed (1)\n      Tests  no tests", "1 error in 0.1s",
+                    "ERROR: calc (unittest.loader._FailedTest.calc)\nRan 1 test in 0.000s"):
+            self.assertFalse(konstruct.tests_ran(out), out)
 
     # --- while the file is broken
 
