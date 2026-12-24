@@ -138,7 +138,7 @@ class Deletes(BoardBase):
     def test_never_waits_forever(self):
         self.tool("git", "#!/bin/sh\nexec sleep 30\n")
         id = f"{self.run_dir.parent.name}/{self.run_dir.name}"
-        code = f"import sys; sys.path.insert(0, {str(ROOT / 'scripts')!r}); sys.dont_write_bytecode = True; import board; board.GIT_SECONDS = 0.2; print(board.delete({id!r}))"
+        code = f"import sys; sys.path.insert(0, {str(ROOT / 'scripts')!r}); sys.dont_write_bytecode = True; import board; board.konstruct.GIT_SECONDS = 0.2; print(board.delete({id!r}))"
         r = subprocess.run([sys.executable, "-c", code], env=self.env, capture_output=True, text=True, timeout=20)
         self.assertEqual((r.stdout.strip(), r.stderr, self.wt.exists()), ("{'error': 'stuck'}", "", True))
 

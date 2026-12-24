@@ -51,7 +51,8 @@ FIXES = ("applies", "other_fix")  # verdicts that change the code without asking
 LESSON_FILES = ("conventions.md", "testing.md")  # what every agent reads before it writes or reviews
 MARK = github.MARK
 LOCAL_ONLY = (".konstruct", ".kickoff")  # folders a team may not want in its repository
-CLEAN_SECONDS = 300  # for each git call that cleans a worktree: removing a big one takes a while
+GIT_SECONDS = 20  # to look before cleaning: macOS stops a login service at the door of ~/Desktop until somebody answers its question on that screen
+REMOVE_SECONDS = 300  # a big worktree takes a while
 READY_SECONDS = 300  # a cold boot: the first bundle of a big front takes minutes
 RUNNER = Path(__file__).with_name("qa.config.js")
 PLAYWRIGHT = "1.64.1"
@@ -1201,6 +1202,7 @@ def finish(a, run, s, stage):
         s["guide"] = []
         if a.classification == "human" and not s.get("adopted"):  # its review belongs to who opened it
             need_guide(run, s)
+        s["delivered"] = git(wt, "rev-parse", "HEAD")  # a squash may leave it in no branch
         s.update(pr=a.pr, classification=a.classification, reasons=forced + (a.reason or "").splitlines())
     return "done"
 
@@ -1618,17 +1620,15 @@ def has_worktree(run, s):
 
 def is_kept(s):
     """Whether the last commit of an adopted run, which has no branch of its own, is somewhere else than in its worktree."""
-    ask = lambda *args: git(s["worktree"], *args, timeout=CLEAN_SECONDS)
-    approve = s["stages"]["approve"]
-    is_delivered = approve["status"] == "done" and not approve.get("skipped") and ask("rev-parse", "HEAD^{tree}") == s["tree"]
-    return is_delivered or ask("rev-parse", "HEAD") == s["base_sha"] or bool(ask("for-each-ref", "--count=1", "--contains", "HEAD"))
+    ask = lambda *args: git(s["worktree"], *args, timeout=GIT_SECONDS)
+    return ask("rev-parse", "HEAD") in (s["base_sha"], s.get("delivered")) or bool(ask("for-each-ref", "--count=1", "--contains", "HEAD"))
 
 
 def cmd_clean(a):
     s = read_json(Path(a.run) / "state.json")
     has = has_worktree(a.run, s)
     if has:
-        if git(s["worktree"], "status", "--porcelain", timeout=CLEAN_SECONDS):
+        if git(s["worktree"], "status", "--porcelain", timeout=GIT_SECONDS):
             raise Refused(f"there is uncommitted work in {s['worktree']}")
         if s.get("adopted") and not is_kept(s):
             raise Refused(f"there is a commit in {s['worktree']} that was not pushed, and no branch keeps it")
@@ -1638,7 +1638,7 @@ def cmd_clean(a):
             code, out = execute(teardown, s["worktree"], s["config"]["limits"]["command_timeout"])
             if code:
                 raise Refused(f"worktree.teardown ended with {code}, so the worktree stays: {out[-600:]}")
-        git(s["repo"], "worktree", "remove", s["worktree"], timeout=CLEAN_SECONDS)
+        git(s["repo"], "worktree", "remove", s["worktree"], timeout=REMOVE_SECONDS)
     shutil.rmtree(Path(a.run) / "graph", ignore_errors=True)
     abandon(Path(a.run), s)
     return {"removed": s["worktree"] if has else None, "kept": "branch and run history"}

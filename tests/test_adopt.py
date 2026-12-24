@@ -155,6 +155,11 @@ class Adopt(AdoptBase):
         self.finish("human", "--pr", "https://github.com/acme/shop/pull/8", refused="never open another")
         self.finish("safe", "--pr", PR, refused="did not write or review the rest")
         self.finish("human", "--pr", PR)  # no guide: its review is of who opened it
+        self.git("push", "-q", "origin", f"+{head}:refs/heads/{BRANCH}", cwd=self.wt)  # merged with a squash: no branch has it
+        self.git("commit", "-q", "--amend", "-m", "another message", cwd=self.wt)
+        self.k("clean", refused="was not pushed")
+        self.git("reset", "-q", "--hard", "HEAD@{1}", cwd=self.wt)
+        self.k("clean")
         self.assertEqual(self.git("rev-parse", "HEAD"), head)  # the author's checkout was not touched
 
     def test_the_author_pushes_between_rounds(self):

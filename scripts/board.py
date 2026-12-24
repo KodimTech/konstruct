@@ -261,8 +261,6 @@ def merge(id):
 
 # --- deleting a run
 
-GIT_SECONDS = 20  # macOS stops a login service at the door of ~/Desktop until somebody answers its question on that screen
-
 def delete(id):
     """Delete a run and its worktree, unless work would be lost. None: there is no such run."""
     folder = run_folders().get(id)
@@ -273,7 +271,7 @@ def delete(id):
             state = konstruct.read_json(folder / "state.json")
             if konstruct.has_worktree(folder, state):
                 worktree = state["worktree"]
-                status = subprocess.run(["git", "-C", worktree, "status", "--porcelain"], capture_output=True, text=True, timeout=GIT_SECONDS)
+                status = subprocess.run(["git", "-C", worktree, "status", "--porcelain"], capture_output=True, text=True, timeout=konstruct.GIT_SECONDS)
                 if status.stdout:
                     return {"error": "unsaved", "worktree": worktree, "files": [line[3:] for line in status.stdout.splitlines()]}
             konstruct.cmd_clean(argparse.Namespace(run=folder))
