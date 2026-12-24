@@ -47,7 +47,7 @@ All of them live in the run directory. Prose follows `language.artifacts`.
 [{ "ac": "AC1", "file": "src/orders.py", "old": "if total > limit:", "new": "if total >= limit:", "why": "limit off by one" }]
 ```
 
-`old` must appear exactly once in the file; include neighbouring text if needed. Every automated criterion needs at least one.
+`old` must appear exactly once in the file; include neighbouring text if needed. Every automated criterion needs at least one. One already noticed is not run again while its file, the criterion's `tests` and its `run` are the same: list in `tests` every test file that `run` uses.
 
 ## Checks
 

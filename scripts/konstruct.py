@@ -56,6 +56,8 @@ REMOVE_SECONDS = 300  # a big worktree takes a while
 READY_SECONDS = 300  # a cold boot: the first bundle of a big front takes minutes
 RUNNER = Path(__file__).with_name("qa.config.js")
 PLAYWRIGHT = "1.64.1"
+TESTS_RAN = re.compile(  # the summary of a runner that ran at least one test; jest and vitest also count files, which may not even load
+    r"(?m)^(?!\s*Test (?:Suites|Files)\b).*\b[1-9]\d* (?:passed|failed|examples?|runs|tests?|total)\b")
 LANGUAGES = {"chat", "artifacts", "pr", "commit", "code", "tracker"}
 
 
@@ -927,6 +929,10 @@ def failed_for_real(code):
     return code not in (0, 124, 126, 127)  # timeout or command not found prove nothing
 
 
+def tests_ran(out):
+    return bool(TESTS_RAN.search(re.sub(r"\x1b\[[\d;]*m", "", out)))
+
+
 @contextlib.contextmanager
 def no_check_running(run):
     """Hold the run's check lock, after undoing a mutation left behind by a killed check."""
@@ -969,11 +975,25 @@ def check_green(criteria, wt, timeout, commands):
     results = []
     for name, command in jobs:
         code, out = execute(command, wt, timeout)
-        results.append({"id": name, "run": command, "exit": code, "ok": code == 0, "output": out[-3000:]})
+        results.append({"id": name, "run": command, "exit": code, "ok": code == 0, "ran": tests_ran(out),
+                        "output": out[-3000:]})
     return results
 
 
-def check_mutate(criteria, wt, timeout, run, locked):
+def last_check(run, kind):
+    path = run / f"check-{kind}.json"
+    return read_json(path) if path.exists() else {"ok": False, "results": []}
+
+
+def proof_of(m, criterion, wt):
+    """What a mutation's result depends on. The same proof does not have to be run again."""
+    # shortcut: a helper of the tests or another code file may change the result too; add them if a stale one ever slips through
+    files = [m["file"], *criterion["tests"]]
+    parts = [m["ac"], m["old"], m["new"], criterion["run"], *(x for f in files for x in (f, sha(inside(wt, f))))]
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
+
+
+def check_mutate(criteria, wt, timeout, run, locked, tree_now):
     """Break the code on purpose, once per mutation; the criterion's test must notice."""
     auto = {c["id"]: c for c in criteria if not c.get("manual")}
     mutations = read_json(run / "mutations.json") if auto else []
@@ -995,13 +1015,24 @@ def check_mutate(criteria, wt, timeout, run, locked):
             raise Refused(f"{m['file']}: `old` must appear exactly once")
         if m["old"] == m["new"]:
             raise Refused(f"{m['file']}: mutation changes nothing")
-    results = []
-    for ac in dict.fromkeys(m["ac"] for m in mutations):  # a failing test would "detect" anything
+    noticed = {r["proof"]: r for r in last_check(run, "mutate")["results"] if r["ok"] and r.get("proof")}
+    proofs = [proof_of(m, auto[m["ac"]], wt) for m in mutations]
+    pending = list(dict.fromkeys(m["ac"] for m, p in zip(mutations, proofs) if p not in noticed))
+    green = last_check(run, "green")
+    fresh = green["ok"] and green["tree"] == tree_now and green["spec"] == sha(run / "spec.json")
+    ran = {r["id"]: r["ran"] for r in green["results"] if "ran" in r} if fresh else {}
+    # A failing test would "detect" anything. After a fresh `check green`, one is enough: it says that the environment still works.
+    for ac in dict.fromkeys(pending[:1] + [ac for ac in pending if ac not in ran]):
         code, out = execute(auto[ac]["run"], wt, timeout)
         if code:
             raise Refused(f"{ac} is not green before mutating (exit {code}): {out[-800:]}")
+        ran[ac] = tests_ran(out)
+    results = []
     stamp = int(time.time())
-    for n, m in enumerate(mutations):
+    for n, (m, proof) in enumerate(zip(mutations, proofs)):
+        if proof in noticed:
+            results.append({**noticed[proof], "reused": True})
+            continue
         path = inside(wt, m["file"])
         original = path.read_bytes()
         mutated = original.decode().replace(m["old"], m["new"]).encode()
@@ -1016,10 +1047,12 @@ def check_mutate(criteria, wt, timeout, run, locked):
             path.write_bytes(original)
             os.utime(path, (stamp + 2 * n + 2,) * 2)
             (run / "mutating.json").unlink()
-        ok = failed_for_real(code)
-        results.append({"id": m["ac"], "file": m["file"], "old": m["old"], "new": m["new"], "exit": code, "ok": ok,
+        no_test = ran[m["ac"]] and not tests_ran(out)  # the app did not even start: no test noticed anything
+        ok = failed_for_real(code) and not no_test
+        results.append({"id": m["ac"], "proof": proof, "file": m["file"], "old": m["old"], "new": m["new"], "exit": code, "ok": ok,
                         "why": None if ok else "survived: the test does not notice this change" if code == 0
-                        else "inconclusive: timeout or command not found", "output": out[-3000:]})
+                        else "inconclusive: timeout or command not found" if not failed_for_real(code)
+                        else "inconclusive: it failed before running any test", "output": out[-3000:]})
     return results
 
 
@@ -1045,7 +1078,7 @@ def run_check(a):
     elif a.kind == "green":
         results = check_green(criteria, wt, timeout, config["commands"])
     else:
-        results = check_mutate(criteria, wt, timeout, run, s["locked"])
+        results = check_mutate(criteria, wt, timeout, run, s["locked"], before)
     after = tree(wt)
     ok = all(r["ok"] for r in results) and before == after
     write_json(run / f"check-{a.kind}.json",
@@ -1057,6 +1090,7 @@ def run_check(a):
         event(st, stage, f"check:{a.kind}", f"{passed}/{len(results)} {'ok' if ok else 'FAILED'}")
     return {
         "ok": ok, "passed": passed, "total": len(results), "details": str(run / f"check-{a.kind}.json"),
+        **({"reused": sum("reused" in r for r in results)} if a.kind == "mutate" else {}),
         "failed": [{**r, "output": r["output"][-1200:]} for r in results if not r["ok"]],
         **({"tree_changed": "the commands left files behind; ignore or remove them"} if before != after else {}),
     }
