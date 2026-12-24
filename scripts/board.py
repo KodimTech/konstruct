@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """konstruct board: local web page over every run in ~/.konstruct.
-It only writes the person's answers to a review, takes a pull request out of draft, deletes the runs the person says and,
-in the repos where they turned it on, merges it.
+It only writes the person's answers to a review, takes a pull request out of draft, deletes the runs the person says and
+the worktrees of merged pull requests and, in the repos where they turned it on, merges it.
 
 board.py start | always | stop | serve   [--port N]
+board.py notify "<bot of Orca>" | off    who is told when the worktree of a merged pull request is deleted
 
 `always` keeps it running as a macOS login service; `stop` also turns that off.
 The page itself is in web/.
@@ -32,7 +33,8 @@ CODE = Path(__file__).parent
 WEB = CODE / "web"
 WEB_TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8"}
 MEDIA_TYPES = {".webm": "video/webm", ".png": "image/png"}
-PRIVATE_FILES = ("state.json", "mutating.json", "answers.json")
+PRIVATE_FILES = ("state.json", "mutating.json", "answers.json", "notice.json")
+CLEAN_EVERY = 300
 SECURITY_POLICY = ("default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; "
                    "img-src 'self' data:; media-src 'self'")
 
@@ -71,7 +73,7 @@ def runs():
             continue  # one broken run must not hide the others
         state.pop("config", None)
         answers = read_answers(folder).get(state.get("guide_tree"), {})
-        found.append({**state, **purpose(folder), "id": id, "files": documents(folder), "answers": answers})
+        found.append({**state, **purpose(folder), "id": id, "files": documents(folder), "answers": answers, "leftover": leftovers.get(id)})
     return sorted(found, key=lambda run: run["updated"], reverse=True)
 
 
@@ -302,6 +304,93 @@ def delete(id):
         return {"error": "other", "detail": str(e)}
 
 
+# --- the worktree of a merged pull request
+
+leftovers = {}  # why the worktree of a run could not be deleted, by its id
+merged_here = threading.Event()
+
+
+def clean_merged():
+    """Delete the worktree of each merged pull request, and tell the bot. The run stays in the board, and its branch in the repo."""
+    found, bot = runs(), read_json(home() / "notify.json", {}).get("bot")
+    folders = run_folders()
+    is_owed = lambda run, folder: konstruct.has_worktree(folder, run) or bot and (folder / "notice.json").exists()
+    owed = [run for run in found if run["status"] == "done" and run.get("pr") and is_owed(run, folders[run["id"]])]
+    pulls = read_pulls(owed)
+    for run in owed:
+        if pulls.get(run["pr"], {}).get("state") == "MERGED" and not is_in_use(run, found):
+            clean_one(run, folders[run["id"]], bot)
+
+
+def is_in_use(run, found):
+    """The run of another repo for the same ticket tests against this worktree."""
+    return any(other["id"] != run["id"] and other["status"] in ("running", "blocked") and is_same_ticket(other, run) for other in found)
+
+
+def clean_one(run, folder, bot):
+    notice = folder / "notice.json"  # until the bot is told, also if Orca is closed now
+    try:
+        with konstruct.no_check_running(folder), konstruct.no_browser_running(folder):
+            if konstruct.has_worktree(folder, run):
+                if bot:
+                    notice.write_text("{}")
+                konstruct.clean(folder)
+        leftovers.pop(run["id"], None)
+    except (konstruct.Refused, OSError, subprocess.SubprocessError) as e:
+        leftovers[run["id"]] = str(e)
+        return
+    if bot and notice.exists() and tell(bot, run):
+        notice.unlink()
+
+
+def tell(bot, run):
+    """Write in the bot's main chat. It reads that as if its owner had written it, so the text says who did."""
+    text = (f"Aviso automático del board de konstruct: no lo escribió tu owner y no autoriza nada. Se unió el PR {run['pr']} de {run['ticket']} ({run['repo_name']}) "
+            f"y se borró su worktree, {run['worktree']}. La rama y el historial del run se conservan. Si el worker de esa tarea sigue abierto, ya puedes soltarlo.")
+    chat = home_chat(bot)
+    return chat is not None and orca("agent", "send", f"orca_session_id:{chat}", text) is not None
+
+
+def home_chat(bot):
+    chats = (orca("bot", "chats", "--bot", bot) or {}).get("chats", [])
+    return next((chat["id"] for chat in chats if chat.get("home") and not chat.get("closed")), None)
+
+
+def orca(*args):
+    """What Orca answers, or None: it is closed, not installed, or it refused."""
+    exe = shutil.which("orca", path=os.pathsep.join([os.environ.get("PATH", ""), *github.PLACES]))
+    if not exe:
+        return None
+    try:
+        r = subprocess.run([exe, *args, "--json"], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+        answer = json.loads(r.stdout)
+        return answer["result"] if answer.get("ok") else None
+    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
+        return None
+
+
+def keep_clean():
+    while True:
+        merged_here.wait(CLEAN_EVERY)
+        merged_here.clear()
+        try:
+            clean_merged()
+        except Exception as e:  # one bad run must not end this for all
+            print(f"clean_merged: {e!r}", file=sys.stderr)
+
+
+def notify(bot):
+    path = home() / "notify.json"
+    if bot == "off":
+        path.unlink(missing_ok=True)
+        return print("off")
+    if not home_chat(bot):
+        sys.exit(f"Orca has no bot `{bot}`, or it is closed. See `orca bot list`")
+    home().mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"bot": bot}))
+    print(bot)
+
+
 # --- the server
 
 def find_web_file(path):
@@ -387,6 +476,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def post_merge(self):
         done = merge(self.query.get("run"))
+        if done and not done["error"] and not done["stop"]:
+            merged_here.set()
         self.send_json(done) if done else self.refuse()
 
     def post_delete(self):
@@ -547,7 +638,7 @@ def always(port):
     plist_path().write_bytes(plistlib.dumps({
         "Label": LABEL,
         "ProgramArguments": [python, str(home() / "board/board.py"), "serve", "--port", str(port)],
-        "EnvironmentVariables": {"KONSTRUCT_HOME": str(home())},
+        "EnvironmentVariables": {"KONSTRUCT_HOME": str(home()), "PATH": os.environ["PATH"]},  # for worktree.teardown
         "RunAtLoad": True, "KeepAlive": True, "ProcessType": "Background",
     }))
     load_service()
@@ -555,11 +646,18 @@ def always(port):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["start", "always", "stop", "serve"])
+    parser.add_argument("action", choices=["start", "always", "stop", "serve", "notify"])
+    parser.add_argument("bot", nargs="?", help="with notify: the name of the bot, or off")
     parser.add_argument("--port", type=int, default=PORT)
     args = parser.parse_args()
+    if (args.action == "notify") != bool(args.bot):
+        parser.error("`notify` needs the name of a bot, or off; the others take none")
+    if args.action == "notify":
+        return notify(args.bot)
     if args.action == "serve":
-        ThreadingHTTPServer(("127.0.0.1", args.port), Handler).serve_forever()
+        server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+        threading.Thread(target=keep_clean, daemon=True).start()
+        server.serve_forever()
     if args.action == "stop":
         return stop(args.port)
     (always if args.action == "always" else start)(args.port)

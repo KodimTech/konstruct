@@ -158,5 +158,82 @@ esac
         self.assertEqual((offer(), self.ask(press, "POST", **self.ours)[0]), (None, 404))
 
 
+class Merged(BoardBase):
+    """What the board does with the worktree once its pull request is merged."""
+
+    def setUp(self):
+        super().setUp()
+        self.intake()
+        self.says, self.sent, self.closed = self.tmp / "gh-says", self.tmp / "sent", self.tmp / "orca-closed"
+        self.tool("gh", f"#!/bin/sh\ncat {self.says}\n")
+        self.tool("orca", f"""#!{sys.executable}
+import json, os, sys
+if os.path.exists({str(self.closed)!r}): sys.exit(1)
+if sys.argv[1:3] == ["bot", "chats"]:
+    print(json.dumps({{"ok": sys.argv[4] == "Engineer", "result": {{"chats": [{{"id": "old", "home": False}}, {{"id": "home-1", "home": True, "closed": False}}]}}}}))
+else:
+    open({str(self.sent)!r}, "a").write(" ".join(sys.argv[1:]) + "\\n")
+    print(json.dumps({{"ok": True, "result": {{}}}}))
+""")
+        self.state = {**self.k("show"), "pr": PR, "status": "done"}
+        self.artifact("state.json", self.state)
+        (self.tmp / "home/notify.json").write_text('{"bot": "Engineer"}')
+
+    def sweep(self, state="MERGED"):
+        """Whether the worktree is still there, why, and what the bot was told."""
+        self.says.write_text(json.dumps({"data": {"p0": {"viewerDefaultMergeMethod": "SQUASH", "pullRequest": {
+            "id": "PR_7", "state": state, "isDraft": False, "baseRefName": "main", "mergeStateStatus": "CLEAN", "reviewDecision": None,
+            "reviewThreads": {"nodes": []}, "commits": {"nodes": []}}}}}))
+        code = f"import sys, json; sys.path.insert(0, {str(BOARD.parent)!r}); sys.dont_write_bytecode = True; import board; board.clean_merged(); print(json.dumps([r['leftover'] for r in board.runs()]))"
+        r = subprocess.run([sys.executable, "-c", code], env=self.env, capture_output=True, text=True)
+        self.assertEqual(r.stderr, "")
+        return self.wt.exists(), json.loads(r.stdout)[0], self.sent.read_text().splitlines() if self.sent.exists() else []
+
+    def test_its_worktree_goes_and_the_bot_knows_once(self):
+        self.assertEqual(self.sweep("OPEN"), (True, None, []))
+        self.assertEqual(self.sweep("CLOSED"), (True, None, []))
+        exists, why, [told] = self.sweep()
+        self.assertEqual((exists, why, self.run_dir.exists()), (False, None, True))
+        self.assertIn("feat/fee", self.git("branch"))
+        self.assertTrue(told.startswith("agent send orca_session_id:home-1 Aviso automático"), told)
+        for part in (PR, "SHOP-1", str(self.wt), "no autoriza nada"):
+            self.assertIn(part, told)
+        self.assertEqual(self.sweep()[2], [told])
+
+    def test_the_notice_waits_for_orca(self):
+        self.closed.touch()
+        self.assertEqual(self.sweep(), (False, None, []))
+        self.closed.unlink()
+        self.assertEqual(len(self.sweep()[2]), 1)
+
+    def test_without_a_bot_nobody_is_told(self):
+        (self.tmp / "home/notify.json").unlink()
+        self.assertEqual(self.sweep(), (False, None, []))
+
+    def test_nothing_that_would_be_lost(self):
+        (self.wt / "calc.py").write_text("mine")
+        exists, why, told = self.sweep()
+        self.assertEqual((exists, told, (self.wt / "calc.py").read_text()), (True, [], "mine"))
+        self.assertIn("uncommitted work", why)
+
+    def test_not_while_it_is_in_use(self):
+        self.artifact("state.json", {**self.state, "status": "running"})
+        self.assertEqual(self.sweep(), (True, None, []))
+        self.artifact("state.json", self.state)
+        web = self.run_dir.parent.parent / "web-1/SHOP-1/state.json"
+        web.parent.mkdir(parents=True)
+        other = {**self.state, "repo": "/web", "repo_name": "web", "pr": None, "worktree": "/gone", "status": "running", "updated": "2020-01-01T00:00:00+00:00"}
+        web.write_text(json.dumps(other))
+        self.assertEqual(self.sweep(), (True, None, []))
+        web.write_text(json.dumps({**other, "status": "done"}))
+        self.assertFalse(self.sweep()[0])
+
+    def test_only_a_bot_that_exists(self):
+        ask = lambda *args: subprocess.run([sys.executable, str(BOARD), "notify", *args], env=self.env, capture_output=True, text=True)
+        self.assertEqual((ask("Engineer").returncode, ask("Nobody").returncode, ask().returncode), (0, 1, 2))
+        self.assertEqual(json.loads((self.tmp / "home/notify.json").read_text()), {"bot": "Engineer"})
+        self.assertEqual((ask("off").returncode, (self.tmp / "home/notify.json").exists()), (0, False))
+
+
 if __name__ == "__main__":
     unittest.main()

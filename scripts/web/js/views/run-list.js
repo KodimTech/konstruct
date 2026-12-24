@@ -225,6 +225,7 @@ function row(run, heading, ticket) {
       'span',
       { class: 'facts-line' },
       unseenCount(run) > 0 && !text.includes(waitingText(run)) && el('span', { class: 'waiting' }, waitingText(run)),
+      run.leftover && el('span', { class: 'waiting', title: run.leftover }, 'Worktree sin borrar'),
       run.status === 'done' && run.pr && !pullOf(run) && el('span', 'Sin datos de GitHub'),
       run.round > 0 && el('span', corrections(run.round)),
       tone === 'running'
