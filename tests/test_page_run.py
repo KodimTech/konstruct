@@ -155,6 +155,20 @@ answer([show(args, pulls, ''), show(args, pulls, '#client=Acme&project=Store'), 
         self.assertHides(inside, "Acme / Store")
         self.assertEqual(page.count("También en"), 1)
 
+    def test_the_comments_of_a_delivered_pr_are_work_in_progress(self):
+        adopted = {**ATTENDED, "adopted": True, "classification": None, "round": 0}
+        judged = lambda **over: {**adopted, "comments": {"T1": {**JUDGED, "round": None, **over}}}
+        runs = [adopted, judged(verdict=None), judged(verdict="scope"), judged(approved=False)]
+        nobody, judge, person, over, merged = self.draw("""
+const list = (run, state = 'OPEN') => show([run], { r: { state, open: 0, last: {} } }, '')
+answer([...args.map(run => list(run)), list(args[2], 'MERGED')])""", *runs)
+        self.assertShows(nobody, "Historial (1)", "PR de otros")
+        self.assertShows(judge, "En curso (1)", "Revisando los comentarios", "Paso 1 de 5: Juzgar comentarios")
+        self.assertShows(person, "En curso (1)", "Falta tu respuesta")
+        self.assertHides(person, "Paso")
+        self.assertShows(over, "Historial (1)", "PR de otros")
+        self.assertShows(merged, "Historial (1)", "PR unido")
+
     def test_a_run_joins_the_groups_it_connects(self):
         place = {**ATTENDED, "client": "Acme", "project": "Store"}
         web = {**place, "id": "web", "repo": "/web", "ticket": "PR-7", "url": "https://t/LAW-1"}

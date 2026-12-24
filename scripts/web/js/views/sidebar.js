@@ -1,7 +1,7 @@
 // The clients, their projects and their repos, each with its number of runs.
 import { el } from '../lib/dom.js'
 import { goTo, isInside } from '../model/address.js'
-import { isOpen } from '../model/run.js'
+import { isUnderWay } from '../model/situation.js'
 import { state } from '../model/state.js'
 
 const CHEVRON =
@@ -91,7 +91,7 @@ const group = (current, item, inside) => [
 
 function node(current, { kind, label, owner, place }, isGroup = false) {
   const runs = state.runs.filter(run => isInside(run, place))
-  const open = runs.filter(isOpen)
+  const open = runs.filter(isUnderWay)
   const isCurrent = isSamePlace(place, current)
   // A folded group stands in for what it hides: it is highlighted when you are inside it.
   const isHere = isCurrent || (folded.has(keyOf(place)) && isInside(current, place))

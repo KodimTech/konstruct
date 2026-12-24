@@ -5,7 +5,8 @@ import { goTo, isInside } from '../model/address.js'
 import { unseenCount, waitingText } from '../model/comments.js'
 import { groupByTicket, missingRepos } from '../model/related.js'
 import { askRemoval, removalOf, removeRun } from '../model/remove.js'
-import { currentStatus, isOpen } from '../model/run.js'
+import { isOpen } from '../model/run.js'
+import { currentStatus, isUnderWay } from '../model/situation.js'
 import { state } from '../model/state.js'
 import { stepText, stepsOf } from '../model/steps.js'
 import { missingRepoText } from './pieces.js'
@@ -13,7 +14,7 @@ import { missingRepoText } from './pieces.js'
 export function drawRunList(place) {
   const runs = state.runs.filter(run => isInside(run, place))
   const groups = groupByTicket(runs)
-  const isBusy = group => group.some(run => isOpen(run) || missingRepos(run).length)
+  const isBusy = group => group.some(run => isUnderWay(run) || missingRepos(run).length)
   refill(
     document.getElementById('main'),
     el('h1', { class: 'spaced' }, titleOf(place)),
@@ -121,7 +122,7 @@ function row(run, heading, ticket) {
     { class: 'run', 'data-key': `run-${run.id}`, onclick: () => goTo({ run: run.id }) },
     heading,
     el('span', { class: 'repo-name' }, run.repo_name, ticket && el('small', ticket)),
-    el('span', { class: 'standing' }, chip(text, tone), isOpen(run) && progress(run)),
+    el('span', { class: 'standing' }, chip(text, tone), (isOpen(run) || tone === 'running') && progress(run)),
     el(
       'span',
       { class: 'facts-line' },
@@ -152,7 +153,7 @@ function removalQuestion(run) {
       'p',
       'Se borran de esta máquina su historial, sus informes, sus videos y su worktree. La rama y el PR se quedan. No se puede deshacer.',
     ),
-    isOpen(run) &&
+    isUnderWay(run) &&
       el('p', 'No ha terminado: si una sesión de Claude Code trabaja en esta tarea, ciérrala antes.'),
     el(
       'div',
