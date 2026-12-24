@@ -1,5 +1,6 @@
 // Deleting a run from this machine. The server refuses while its worktree has work that would be lost.
 import { count, list } from '../lib/format.js'
+import { githubError } from './labels.js'
 import { change, state } from './state.js'
 
 const SHOWN_FILES = 3
@@ -12,6 +13,8 @@ const TROUBLES = {
   },
   order: ({ repo }) =>
     `Su PR se une antes que el de ${repo}, y ese orden está escrito en esta tarea. Une o cierra primero este PR, o elimina antes la tarea de ${repo}.`,
+  github: ({ kind }) =>
+    `Hay que saber si su PR sigue abierto, porque otro se une después. ${githubError(kind)}`,
   stuck: () =>
     'El worktree no responde. Si está en el Escritorio o en Documentos, macOS puede estar esperando tu permiso: acéptalo en la pantalla del Mac, o en Ajustes del Sistema, Privacidad y seguridad, Archivos y carpetas. Después vuelve a intentarlo.',
   missing: () => 'El board no encontró esta tarea.',

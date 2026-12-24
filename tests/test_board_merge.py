@@ -134,14 +134,14 @@ esac
         self.artifact("state.json", self.state)
         api = self.run_dir.parent.parent / "api-1/SHOP-1"
         code = f"import sys, json; sys.path.insert(0, {str(BOARD.parent)!r}); sys.dont_write_bytecode = True; import board; print(json.dumps(board.delete('api-1/SHOP-1')))"
-        def delete(**says):
-            self.github_says(**says)
-            return json.loads(subprocess.run([sys.executable, "-c", code], env=self.env, capture_output=True, text=True, check=True).stdout)
-        for waits in ("OPEN", "MERGED"):
-            state = json.loads((api / "state.json").read_text())
-            (api / "state.json").write_text(json.dumps({**state, "worktree": "/nonexistent"}))
-            # `other` is the second pull request the board asks about: the one that waits.
-            self.assertEqual(delete(other=waits), {"error": "order", "repo": "shop"} if waits == "OPEN" else {"error": None})
+        (api / "state.json").write_text(json.dumps({**json.loads((api / "state.json").read_text()), "worktree": "/nonexistent"}))
+        delete = lambda: json.loads(subprocess.run([sys.executable, "-c", code], env=self.env, capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(delete()["error"], "github")  # it does not answer: nobody knows
+        self.github_says()
+        self.assertEqual(delete(), {"error": "order", "repo": "shop"})
+        self.assertTrue(api.exists())
+        self.github_says(state="MERGED")
+        self.assertEqual(delete(), {"error": None})
         self.assertFalse(api.exists())
 
     def test_only_the_boards_own_page_may_ask(self):
