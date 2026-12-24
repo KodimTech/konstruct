@@ -1,7 +1,7 @@
 """The board, running for one test."""
 import http.client
 import json
-import os
+import socket
 import subprocess
 import sys
 
@@ -12,7 +12,24 @@ WEB = ROOT / "scripts/web"
 
 
 class BoardBase(Base):
-    port = str(45000 + os.getpid() % 4000)  # the tests run side by side, each in its process
+    def setUp(self):
+        super().setUp()
+        self.port = self.reserve_port()
+
+    def reserve_port(self):
+        """The tests run side by side: each holds its port over UDP until it ends, and its board listens there over TCP."""
+        for port in range(45000, 49000):
+            held = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                held.bind(("127.0.0.1", port))
+            except OSError:  # another test has it
+                held.close()
+                continue
+            self.addCleanup(held.close)
+            with socket.socket() as probe:
+                if probe.connect_ex(("127.0.0.1", port)):  # nobody else listens there
+                    return str(port)
+        self.fail("no free port for the board")
 
     def board(self, action):
         r = subprocess.run([sys.executable, str(BOARD), action, "--port", self.port], env=self.env, capture_output=True, text=True)
