@@ -1,6 +1,5 @@
 // What the state of a run means.
-import { list } from '../lib/format.js'
-import { STAGES, STATUS, stageName } from './labels.js'
+import { STAGES } from './labels.js'
 import { missingRepos } from './related.js'
 
 export const stagesOf = run => Object.keys(STAGES).filter(stage => run.stages[stage]) // not every repo has QA
@@ -28,36 +27,5 @@ export const needsPermission = run =>
   run.stages.approve.status === 'pending' &&
   reviewsPassed(run) &&
   !owesRetro(run)
-
-// --- the run in a few words
-
-function activeStage(run) {
-  const withStatus = status => stagesOf(run).filter(stage => run.stages[stage].status === status)
-  return (
-    withStatus('blocked')[0] ||
-    withStatus('running')[0] ||
-    withStatus('changes')[0] ||
-    withStatus('done').at(-1) ||
-    'intake'
-  )
-}
-
-export function statusText(run) {
-  if (run.status === 'abandoned') return 'Abandonada'
-  if (run.status === 'done') {
-    if (run.adopted && !run.classification) return 'PR de otros'
-    const missing = missingRepos(run)
-    if (missing.length) return `Espera a ${list(missing.map(need => need.name))}`
-    return run.classification === 'safe' ? 'Seguro para merge' : 'Revisión humana'
-  }
-  if (needsPermission(run)) return 'Espera tu permiso para el push'
-  const stage = activeStage(run)
-  return `${stageName(stage)}: ${STATUS[run.stages[stage].status].toLowerCase()}`
-}
-
-export function statusTone(run) {
-  if (run.status === 'done') return isSafe(run) ? 'done' : 'changes'
-  return needsPermission(run) ? 'changes' : run.status
-}
 
 export const isSafe = run => run.classification === 'safe' && !missingRepos(run).length

@@ -1,33 +1,136 @@
-// The runs of a place: what is under way and what ended, by project. The repos of one ticket go together in a card.
-import { chip, el, refill } from '../lib/dom.js'
-import { corrections, dateAndHour } from '../lib/format.js'
+// The runs of a place, by who has to do something with them, and the filters. The repos of one ticket go together in a card.
+import { chip, el, foldable, refill } from '../lib/dom.js'
+import { corrections, count, dateAndHour, list, timeSince } from '../lib/format.js'
 import { goTo, isInside } from '../model/address.js'
 import { unseenCount, waitingText } from '../model/comments.js'
 import { groupByTicket, missingRepos } from '../model/related.js'
 import { askRemoval, removalOf, removeRun } from '../model/remove.js'
 import { isOpen } from '../model/run.js'
-import { currentStatus, isUnderWay } from '../model/situation.js'
-import { state } from '../model/state.js'
+import { currentStatus, isUnderWay, PHASES, phaseOf } from '../model/situation.js'
+import { pullOf, state, unfolded } from '../model/state.js'
 import { stepText, stepsOf } from '../model/steps.js'
 import { missingRepoText } from './pieces.js'
 
-export function drawRunList(place) {
-  const runs = state.runs.filter(run => isInside(run, place))
-  const groups = groupByTicket(runs)
-  const isBusy = group => group.some(run => isUnderWay(run) || missingRepos(run).length)
+// `status`: the phases to show, separated by commas, or nothing for all.
+export function drawRunList(place, status) {
+  const chosen = Object.keys(PHASES).filter(phase => status?.split(',').includes(phase))
+  const phases = chosen.length ? chosen : Object.keys(PHASES)
+  const groups = groupsIn(place)
+  const shown = groups.filter(group => phaseOf(group, phases))
   refill(
     document.getElementById('main'),
-    el('h1', { class: 'spaced' }, titleOf(place)),
+    el('h1', titleOf(place)),
     place.client === '' && el('p', HOW_TO_PLACE),
-    ...section(place, 'En curso', groups.filter(isBusy)),
-    ...section(
-      place,
-      'Historial',
-      groups.filter(group => !isBusy(group)),
+    el('div', { class: 'filters' }, phaseFilter(place, chosen, groups), projectFilter(place, chosen, phases)),
+    ...phases.flatMap(phase =>
+      section(
+        place,
+        PHASES[phase],
+        shown.filter(group => phaseOf(group, phases) === phase),
+      ),
     ),
-    !runs.length && emptyText(),
+    !groups.length && emptyText(),
+    groups.length > 0 && !shown.length && nothingFound(place),
   )
 }
+
+const groupsIn = place => groupByTicket(state.runs.filter(run => isInside(run, place)))
+
+const nothingFound = place =>
+  el(
+    'p',
+    { class: 'empty' },
+    'Ninguna tarea está en los estados elegidos. ',
+    el('button', { class: 'open', onclick: () => goTo(place) }, 'Ver todos los estados'),
+  )
+
+// --- the filters. They are in the address, so the browser goes back to them.
+
+// A menu stays open when the list is drawn again. It closes with Escape, with a click outside or by choosing a project.
+export function setUpFilters() {
+  const close = menu => {
+    unfolded.delete(menu.dataset.menu)
+    menu.open = false
+  }
+  const openMenus = () => document.querySelectorAll('.menu-filter[open]')
+  document.addEventListener('click', ({ target }) => {
+    for (const menu of openMenus()) {
+      const isInMenu = menu.contains(target)
+      if (isInMenu && !target.closest('.closes button')) continue
+      close(menu)
+      if (isInMenu) menu.querySelector('summary').focus()
+    }
+  })
+  document.addEventListener('keydown', ({ key }) => {
+    if (key !== 'Escape') return
+    for (const menu of openMenus()) {
+      close(menu)
+      menu.querySelector('summary').focus()
+    }
+  })
+}
+
+const PHASE_TONES = { turn: 'changes', working: 'running', ready: 'done', over: '' }
+
+// Several at once: each one is added or taken away.
+function phaseFilter(place, chosen, groups) {
+  const options = Object.entries(PHASES).map(([phase, label]) => {
+    const isOn = chosen.includes(phase)
+    const next = isOn ? chosen.filter(other => other !== phase) : [...chosen, phase]
+    const n = groups.filter(group => phaseOf(group, [phase])).length
+    const dot = el('span', { class: `dot ${PHASE_TONES[phase]}` })
+    return filterButton({ key: phase, isOn, to: { ...place, ...statusOf(next) } }, dot, label, el('small', n))
+  })
+  const all = filterButton({ key: 'phase-all', isOn: !chosen.length, to: place }, 'Todos', el('small', groups.length))
+  const names = chosen.map(phase => PHASES[phase])
+  const value = names.length > 2 ? count(names.length, 'elegido', 'elegidos') : list(names) || 'Todos'
+  return filterMenu('Estado', value, '', all, ...options)
+}
+
+const statusOf = phases => phases.length > 0 && { status: phases.join() }
+
+// Only the projects with tasks, each with how many it has in the chosen phases. A client on screen marks all of its projects.
+function projectFilter(place, chosen, phases) {
+  const projects = [...new Map(state.runs.map(run => [projectOf(run), run]))]
+    .map(([title, { client, project }]) => ({
+      title,
+      name: project || title,
+      client,
+      place: client ? { client, project: project ?? '' } : { client: '' },
+    }))
+    .sort((a, b) => !a.client - !b.client || a.name.localeCompare(b.name))
+  if (projects.length < 2) return null
+  const countIn = place => el('small', groupsIn(place).filter(group => phaseOf(group, phases)).length)
+  const isRepeated = ({ name }) => projects.filter(other => other.name === name).length > 1
+  const options = projects.map(project => {
+    const isOn = 'client' in place && isInside({ ...project.place, repo: place.repo }, place)
+    const to = { ...project.place, ...statusOf(chosen) }
+    const label = isRepeated(project) ? project.title : project.name
+    return filterButton({ key: project.title, isOn, to, title: project.title }, label, countIn(project.place))
+  })
+  const all = { key: 'project-all', isOn: !('client' in place), to: { ...statusOf(chosen) } }
+  const value = 'client' in place ? place.project || place.client || 'Sin clasificar' : 'Todos'
+  return filterMenu('Proyecto', value, 'closes', filterButton(all, 'Todos', countIn({})), ...options)
+}
+
+function filterMenu(name, value, className, ...buttons) {
+  const key = `menu-${name}`
+  const props = { class: `menu-filter ${value === 'Todos' ? '' : 'on'}`, 'data-menu': key }
+  const summary = el('summary', { 'data-key': key }, el('span', name), el('b', value))
+  const options = el(
+    'div',
+    { class: `options ${className}`, role: 'group', 'aria-label': `Filtrar por ${name.toLowerCase()}` },
+    ...buttons,
+  )
+  return foldable(unfolded, key, false, el('details', props, summary, options))
+}
+
+const filterButton = ({ key, isOn, to, title }, ...content) =>
+  el(
+    'button',
+    { 'data-key': `filter-${key}`, 'aria-pressed': isOn, title, onclick: () => goTo(to) },
+    ...content,
+  )
 
 const HOW_TO_PLACE =
   'Estos repositorios no tienen cliente ni proyecto. Pídelo en Claude Code, desde cualquier carpeta: ' +
@@ -49,31 +152,26 @@ const emptyText = () =>
     ' en el repositorio y el recorrido aparecerá en esta lista.',
   )
 
-const projectOf = ([run]) => [run.client, run.project].filter(Boolean).join(' / ') || 'Sin clasificar'
+const projectOf = run => [run.client, run.project].filter(Boolean).join(' / ') || 'Sin clasificar'
 
 function section(place, title, groups) {
   if (!groups.length) return []
-  const heading = el('h2', { class: 'group' }, `${title} (${groups.length})`)
-  const cards = groups => el('div', { class: 'runs' }, ...groups.map(card))
-  if ('project' in place || place.client === '') return [heading, cards(groups)] // the title already says it
-  const projects = [...new Set(groups.map(projectOf))]
+  const isKnown = 'project' in place || place.client === '' // the title already says the project
   return [
-    heading,
-    ...projects.flatMap(project => [
-      el('h3', { class: 'place' }, project),
-      cards(groups.filter(group => projectOf(group) === project)),
-    ]),
+    el('h2', { class: 'group' }, title),
+    el('div', { class: 'runs' }, ...groups.map(runs => card(runs, !isKnown && projectOf(runs[0])))),
   ]
 }
 
 // A run alone is one button with its title; several share the title and have a button each.
-function card(runs) {
+function card(runs, project) {
   const [first] = runs
   const missing = runs.flatMap(run => missingRepos(run).map(need => ({ run, need })))
   const { title } = runs.find(run => run.title !== run.ticket) || first // until intake reads it, a run has no title
   const isOneName = runs.every(run => run.ticket === first.ticket)
   const ticket = isOneName ? first.ticket : runs.find(run => !run.adopted)?.ticket
-  const heading = el('span', { class: 'heading' }, ticket && el('small', ticket), el('b', title))
+  const about = [ticket, project].filter(Boolean).join(' · ')
+  const heading = el('span', { class: 'heading' }, about && el('small', about), el('b', title))
   if (runs.length === 1 && !missing.length) return el('div', { class: 'card' }, entry(first, heading))
   const isListed = need => runs.some(run => run.repo === need.repo)
   const needed = !missing.length && runs.find(run => run.needs?.length)
@@ -126,9 +224,12 @@ function row(run, heading, ticket) {
     el(
       'span',
       { class: 'facts-line' },
-      unseenCount(run) > 0 && el('span', { class: 'waiting' }, waitingText(run)),
+      unseenCount(run) > 0 && !text.includes(waitingText(run)) && el('span', { class: 'waiting' }, waitingText(run)),
+      run.status === 'done' && run.pr && !pullOf(run) && el('span', 'Sin datos de GitHub'),
       run.round > 0 && el('span', corrections(run.round)),
-      el('span', dateAndHour(run.updated)),
+      tone === 'running'
+        ? el('span', 'Última novedad: hace ', el('time', { 'data-since': run.updated }, timeSince(run.updated)))
+        : el('span', dateAndHour(run.updated)),
     ),
   )
 }

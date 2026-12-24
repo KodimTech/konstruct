@@ -7,11 +7,11 @@ import { drawRunPage, placeOf } from './views/run-page.js'
 import { drawSidebar } from './views/sidebar.js'
 
 export function draw() {
-  const { run: id, file, ...place } = address()
+  const { run: id, file, status, ...place } = address()
   const run = state.runs.find(run => run.id === id)
   const current = run ? placeOf(run) : place
-  drawSidebar(current)
+  drawSidebar(current, status)
   showInReader(run, file)
   if (run) drawRunPage(run)
-  else drawRunList(current)
+  else drawRunList(current, status)
 }

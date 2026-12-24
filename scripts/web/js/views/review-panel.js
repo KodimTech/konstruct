@@ -6,9 +6,9 @@ import { githubError } from '../model/labels.js'
 import { reasonsInWords } from '../model/reasons.js'
 import { canMerge, mergeOffer, questionOf } from '../model/merge.js'
 import { readPulls } from '../model/pulls.js'
-import { missingRepos } from '../model/related.js'
+import { missingRepos, missingText } from '../model/related.js'
 import { answerTone, hasAnswer, isDraft, isMerged, readyText, reviewProgress } from '../model/review.js'
-import { isSafe, statusText } from '../model/run.js'
+import { isSafe } from '../model/run.js'
 import { situationOf } from '../model/situation.js'
 import { change, pullOf, state, unfolded } from '../model/state.js'
 import { mergeButton, mergeQuestion } from './merge.js'
@@ -48,7 +48,7 @@ function plainText(run) {
   if (isMerged(run)) return { title: 'El PR ya está unido', about: 'No queda nada por hacer.' }
   if (missingRepos(run).length) {
     return {
-      title: statusText(run),
+      title: missingText(run),
       about: 'Este cambio necesita otro en ese repositorio antes de unirse.',
     }
   }

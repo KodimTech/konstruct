@@ -1,9 +1,12 @@
 // What happens now with a run, and whether the person has something to do.
-import { list } from '../lib/format.js'
+import { corrections, count, list, uncapitalize } from '../lib/format.js'
+import { answersOf } from './answers.js'
 import { commentsState, isUnanswered, unseenCount, waitingText } from './comments.js'
 import { stageName } from './labels.js'
-import { missingRepos } from './related.js'
-import { commentsOf, isOpen, needsPermission, stagesOf, statusText, statusTone } from './run.js'
+import { stopText } from './merge.js'
+import { missingRepos, missingText, relatedRuns } from './related.js'
+import { isDraft, reviewProgress } from './review.js'
+import { commentsOf, isOpen, isSafe, needsPermission, stagesOf } from './run.js'
 import { pullOf } from './state.js'
 import { currentStep } from './steps.js'
 
@@ -39,25 +42,61 @@ export function situationOf(run) {
   return null
 }
 
+// --- the lists: every run is in one phase, by who has to do something with it
+
+export const PHASES = { turn: 'Te toca', working: 'En curso', ready: 'Por unir', over: 'Terminadas' }
+
+const PHASE_OF = {
+  abandoned: 'over',
+  blocked: 'turn',
+  permission: 'turn',
+  working: 'working',
+  judging: 'working',
+  unsent: 'turn',
+  unanswered: 'turn',
+}
+
 const ENDED = {
-  MERGED: { text: 'PR unido', tone: 'done' },
-  CLOSED: { text: 'PR cerrado sin unir', tone: 'abandoned' },
+  MERGED: { phase: 'over', text: 'PR unido', tone: 'done' },
+  CLOSED: { phase: 'over', text: 'PR cerrado sin unir', tone: 'abandoned' },
 }
-const endOf = run => run.status === 'done' && ENDED[pullOf(run)?.state]
 
-// The comments of a pull request are attended while its run counts as delivered, by us or by who opened it.
-const ON_COMMENTS = { judging: 'Revisando los comentarios', unanswered: 'Falta tu respuesta' }
-
-// Where the run is now, in a few words for the lists.
+// { phase, text, tone }: where the run is now.
 export function currentStatus(run) {
-  if (endOf(run) && !missingRepos(run).length) return endOf(run)
-  const { kind, tone } = situationOf(run) || {}
-  if (ON_COMMENTS[kind]) return { text: ON_COMMENTS[kind], tone }
-  return { text: statusText(run), tone: kind === 'nothing' ? 'abandoned' : statusTone(run) }
+  const missing = missingRepos(run)
+  const ended = run.status === 'done' && ENDED[pullOf(run)?.state]
+  if (ended && !missing.length) return ended
+  const { kind, tone, title } = situationOf(run) || {}
+  if (kind in PHASE_OF) return { phase: PHASE_OF[kind], text: title, tone }
+  if (missing.length) {
+    const isStarted = need => relatedRuns(run).some(other => other.repo === need.repo)
+    return { phase: missing.every(isStarted) ? 'working' : 'turn', text: missingText(run), tone: 'changes' }
+  }
+  return kind === 'nothing' ? { phase: 'over', text: 'PR de otros', tone } : reviewStatus(run)
 }
 
-// Somebody has something to do with it: the agents, or the person.
-export const isUnderWay = run => isOpen(run) || (!endOf(run) && situationOf(run)?.kind in ON_COMMENTS)
+function reviewStatus(run) {
+  if (!isSafe(run)) {
+    const total = run.guide?.length
+    if (!total) return { phase: 'turn', text: 'Falta tu revisión', tone: 'changes' }
+    const { left, fixes } = reviewProgress(run, answersOf(run))
+    if (left) {
+      const points = left === total ? count(total, 'punto', 'puntos') : `${left} de ${total} puntos`
+      return { phase: 'turn', text: `Falta tu revisión: ${points}`, tone: 'changes' }
+    }
+    if (fixes) return { phase: 'turn', text: `Falta pedir ${corrections(fixes)}`, tone: 'changes' }
+  }
+  const stop = stopText(run) || (isDraft(run) && 'Todavía es un borrador.')
+  if (stop) return { phase: 'ready', text: `Por unir: ${uncapitalize(stop).slice(0, -1)}`, tone: 'changes' }
+  return { phase: 'ready', text: 'Listo para unir', tone: 'done' }
+}
+
+// The phase of a ticket is the first one among its runs. With only some phases on screen, the first of those.
+export const phaseOf = (runs, phases = Object.keys(PHASES)) =>
+  phases.find(phase => runs.some(run => currentStatus(run).phase === phase))
+
+// A session of Claude Code may be working on it.
+export const isUnderWay = run => isOpen(run) || currentStatus(run).tone === 'running'
 
 export const blockedStage = run => stagesOf(run).find(stage => run.stages[stage].status === 'blocked')
 
