@@ -1,0 +1,99 @@
+"""The comments of a pull request on the page: where they are, what each came to, and the diff they talk about."""
+import unittest
+
+from support.page import ATTENDED, FIXING, JUDGED, LESSON, PageBase, stages
+
+
+def said(id, team=True, body="x"):
+    return {"id": id, "team": team, "body": body}
+
+
+def thread(id, *comments, resolved=False):
+    return {"id": id, "resolved": resolved, "comments": list(comments)}
+
+
+KNOWN = {"fixed": {"verdict": "applies", "seen": ["b"], "reason": "r"}, "again": {"verdict": "rejected", "seen": ["d"], "reason": "r"},
+         "md-1": {"kind": "file", "author": "n.md", "text": "t", "verdict": "scope", "seen": ["md-1"], "reason": "r"}}
+
+
+class State(PageBase):
+    def test_as_a_stop_of_the_line(self):
+        """From what gh reads to the permission."""
+        attended = lambda **over: {**ATTENDED, "comments": {"T1": {**JUDGED, **over}}}
+        cases = [
+            (ATTENDED, False, ["pending", "En vivo"]), (ATTENDED, True, ["changes", "1 sin revisar"]), (attended(verdict=None), True, ["running", "Revisando"]),
+            (attended(round=None), True, ["changes", "Espera tu respuesta"]), ({**FIXING, "stages": stages("pending")}, True, ["running", "Corrigiendo"]),
+            (FIXING, True, ["running", "Corrigiendo"]), ({**FIXING, "lessons": [LESSON]}, True, ["changes", "Espera tu permiso"]),
+            ({**FIXING, "lessons": [LESSON], "permit": "b"}, True, ["running", "Respondiendo"]), (attended(approved=True), True, ["done", "Atendidos"]),
+            ({**ATTENDED, "pr": None}, False, None)]
+        got = self.draw("""
+const { commentsState } = await import('./model/comments.js'), { statusText } = await import('./model/run.js')
+const pulls = { r: { state: 'OPEN', open: 1, last: { T1: 'a' } } }
+answer(args[0].map(([run, isLive]) => {
+  show([run], isLive ? pulls : {})
+  const { tone, text } = commentsState(run) || {}
+  return [tone ? [tone, text] : null, statusText(run) === 'Espera tu permiso para el push']
+}))""", [[run, is_live] for run, is_live, _ in cases])
+        self.assertEqual(got, [[want, want == ["changes", "Espera tu permiso"]] for _, _, want in cases])
+
+    def test_a_new_message_in_an_attended_thread_counts(self):
+        """Our own answer does not."""
+        got = self.js("""
+const { state } = await import('./model/state.js'), { commentsState } = await import('./model/comments.js')
+const after = said => { state.pulls = { r: { state: 'OPEN', open: 1, last: { T1: said } } }; return commentsState(args[0]) }
+answer([after('a'), after(null), after('new')].map(({ tone, text }) => [tone, text]))""", {**ATTENDED, "comments": {"T1": {**JUDGED, "approved": True}}})
+        self.assertEqual(got, [["done", "Atendidos"], ["done", "Atendidos"], ["changes", "1 sin revisar"]])
+
+    def test_one_row_for_all_and_what_it_opens(self):
+        """What each came to and what it taught."""
+        run = {**FIXING, "comments": {"T1": {**JUDGED, "kind": "copilot", "path": "calc.py", "line": 2, "evidence": ["calc.py:2"], "fix": "check it"},
+                                      "T2": {"verdict": "nothing", "approved": None, "seen": [], "reason": "thanks"}}}
+        before, after = self.draw("""
+const { lessonBox, rulingBox } = await import('./views/threads.js')
+answer(args[0].map(run => [show([run]), textOf(results(run)), textOf(Object.values(run.comments).map(rulingBox)), textOf((run.lessons || []).map(lessonBox))].join(' ')))""",
+                                  [run, {**run, "lessons": [{**LESSON, "cause": "nobody tried zero"}]}])
+        self.assertShows(before, "2 leídos: 1 procede y 1 no pide cambios", "check it", "corregido en la corrección 1; falta tu permiso")
+        self.assertShows(after, "nobody tried zero")
+
+
+class Threads(PageBase):
+    def test_grouped_by_verdict(self):
+        live = {"threads": [thread("new", said("a")), thread("fixed", said("b"), said("c", body="Done.\n\n<!-- konstruct -->")), thread("again", said("d"), said("e")),
+                            thread("stranger", said("f", team=False)), thread("closed", said("g"), resolved=True)],
+                "talk": [said("general"), said("empty", body=" "), said("mine", body="Done.\n<!-- konstruct -->")]}
+        full, offline = self.js("""
+const { groupComments } = await import('./model/comments.js'), [pull, judged] = args
+const ids = groups => groups.map(([title, threads]) => [title, threads.map(thread => thread.id)])
+answer([ids(groupComments(pull, judged)), ids(groupComments({ error: 'network' }, judged))])""", live, KNOWN)
+        self.assertEqual(full, [["Por revisar", ["new", "again", "general"]], ["Proceden", ["fixed"]], ["Necesitan tu decisión", ["md-1"]],
+                                ["De personas sin acceso de escritura: nadie actúa sobre ellos", ["stranger"]], ["Resueltos en GitHub", ["closed"]]])
+        # Without GitHub, the verdicts the run keeps.
+        self.assertEqual(offline, [["Proceden", ["fixed"]], ["Necesitan tu decisión", ["md-1"]], ["No proceden", ["again"]]])
+
+    def test_which_start_unfolded(self):
+        """Among all the comments, only what still needs the person; in the code, every open thread."""
+        threads = [thread("new", said("x")), thread("fixed", said("x")), thread("md-1", said("x")), thread("fixed", said("news")), thread("closed", said("x"), resolved=True)]
+        in_list, in_code = self.js("""
+const { threadBox } = await import('./views/threads.js'), [comments, threads] = args
+const isOpen = place => thread => threadBox(thread, { run: { comments }, fresh: new Set(['news']), unfolded: new Map() }, place).open
+answer([threads.map(isOpen('list')), threads.map(isOpen('line'))])""", KNOWN, threads)
+        self.assertEqual((in_list, in_code), ([True, False, True, True, False], [True, True, True, True, False]))
+
+    def test_each_under_its_line_of_the_diff(self):
+        table, binary = self.js(r"""
+const { diff } = await import('./views/diff.js')
+const file = { patch: '@@ -5,3 +5,3 @@ f\n a\n-b\n+c\n d\n\\ No newline at end of file' }
+const at = (author, line, side) => ({ id: author, line, side, comments: [{ author, body: '' }] })
+const threads = [at('new', 6, 'RIGHT'), at('old', 6, 'LEFT'), at('far', 90, 'RIGHT'), at('gone', null, 'RIGHT')]
+const session = { run: {}, fresh: new Set(), unfolded: new Map() }
+const isRow = node => node.tagName === 'TR' && !node.html.includes('<details')
+const rows = node => node.tagName === 'DETAILS' ? [`<${node.childNodes[0].text.split(' · ')[0]}>`]
+  : isRow(node) ? [node.childNodes.map(cell => cell.text).join('|')] : (node.childNodes || []).flatMap(rows)
+answer([diff(file, threads, session).flatMap(rows), textOf(diff({ patch: null }))])""")
+        # On its side; what is no longer in the diff goes first.
+        self.assertEqual(table, ["<far>", "<gone>", "@@ -5,3 +5,3 @@ f", "5|5| a", "6||-b", "<old>", "|6|+c", "<new>", "7|7| d"])
+        self.assertIn("binario", binary)
+
+
+if __name__ == "__main__":
+    unittest.main()
