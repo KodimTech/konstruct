@@ -58,4 +58,4 @@ python3 <konstruct.py> check mutate --run <run>   # breaks the code, runs the te
 python3 <konstruct.py> check qa --run <run>       # opens the app and runs QA's checks.js in a browser; --only AC3 AC9 repeats just those
 ```
 
-They print `ok`, the failures and the path with the details. Slow suites outlast a foreground command: run them in the background and wait. One check at a time. Never edit files while `mutate` runs, and never write a `check-*.json` by hand.
+They print `ok`, the failures and the path with the details. Slow suites outlast a foreground command: run them in the background and wait. One check at a time. A command that fails before running any test is tried once more by itself. A check that was killed goes on where it was. Never edit files while `mutate` runs, and never write a `check-*.json` by hand.

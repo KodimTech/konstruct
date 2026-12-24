@@ -80,12 +80,55 @@ class Mutations(Base):
         self.assertTrue(self.k("check", "mutate")["ok"])
         self.assertEqual(log.read_text().split(), ["AC1", "AC2", "AC1", "AC2"])
 
+    def test_a_command_that_vanished_for_a_moment_is_tried_again(self):
+        self.criteria({**AC1, "run": f"[ -f {self.tmp}/there ] || {{ touch {self.tmp}/there; exit 127; }}; {AC1['run']}"})
+        self.assertTrue(self.k("check", "green")["ok"])
+        (self.tmp / "there").unlink()
+        self.assertTrue(self.mutate()["ok"])
+
+    def test_side_by_side_breaks_copies(self):
+        self.edit_state(config={**self.k("show")["config"], "limits": {"repair_rounds": 1, "command_timeout": 20, "parallel": 3}})
+        marks = self.tmp / "marks"
+        marks.mkdir()  # each command waits for another one: alone it would never end well
+        wait = f"touch {marks}/$$; for i in $(seq 100); do [ $(ls {marks} | wc -l) -gt 1 ] && break; sleep 0.1; done; [ $(ls {marks} | wc -l) -gt 1 ] || exit 3"
+        self.criteria(*({**AC1, "id": i, "run": f"{wait}; {AC1['run']}"} for i in ("AC1", "AC2")))
+        self.assertTrue(self.k("check", "green")["ok"])
+        for mark in marks.iterdir():
+            mark.unlink()
+        self.artifact("mutations.json", [{"ac": i, "file": "calc.py", "old": old, "new": new} for i, old, new in (("AC1", "* 10", "* 11"), ("AC2", "// 100", "/ 100"), ("AC2", "* 10", "* 12"))])
+        (marks / "first").touch()  # the run with the code intact goes alone
+        out = self.k("check", "mutate")
+        self.assertEqual((out["passed"], out["total"], out["failed"][0]["old"]), (2, 3, "// 100"))
+        self.assertEqual(self.calc.read_text(), self.before)
+
+    def test_killed_side_by_side_stops_at_once(self):
+        self.edit_state(config={**self.k("show")["config"], "limits": {"repair_rounds": 1, "command_timeout": 60, "parallel": 2}})
+        self.criteria({**AC1, "run": f"touch {self.tmp}/on; sleep 50"})
+        p = subprocess.Popen([sys.executable, str(CLI), "check", "green", "--run", str(self.run_dir)], env=self.env, stdout=subprocess.DEVNULL)
+        while not (self.tmp / "on").exists():
+            time.sleep(0.05)
+        p.send_signal(signal.SIGTERM)
+        p.wait(timeout=10)
+
+    def test_a_killed_check_goes_on_where_it_was(self):
+        slow = {"ac": "AC1", "file": "calc.py", "old": "return", "new": "__import__('time').sleep(9)\n    return"}
+        fast = {"ac": "AC1", "file": "calc.py", "old": "* 10", "new": "* 11"}
+        self.artifact("mutations.json", [fast, slow])
+        p = subprocess.Popen([sys.executable, str(CLI), "check", "mutate", "--run", str(self.run_dir)], env=self.env, stdout=subprocess.DEVNULL)
+        while "sleep" not in self.calc.read_text():
+            time.sleep(0.05)
+        p.send_signal(signal.SIGTERM)
+        p.wait()
+        self.k("stage", "verify", "done", "--verdict", "approved", refused="did not pass")
+        self.artifact("mutations.json", [fast])
+        self.assertEqual(self.k("check", "mutate")["reused"], 1)
+
     def test_knows_when_a_runner_ran_tests(self):
         for out in ("77 runs, 470 assertions, 1 failures, 0 errors", "49 examples, 1 failure", "Ran 1 test in 0.1s",
-                    "\x1b[1mTests:\x1b[22m  \x1b[31m1 failed\x1b[39m, 3 total", "=== 2 failed in 0.1s ===", " Tests  1 failed | 2 passed (3)"):
+                    "\x1b[1mTests:\x1b[22m  \x1b[31m1 failed\x1b[39m, 3 total", "=== 2 failed in 0.1s ===", " Tests  1 failed | 2 passed (3)", "Tests:       2 passed, 2 total"):
             self.assertTrue(konstruct.tests_ran(out), out)
         for out in ("0 runs, 0 assertions", "0 examples, 0 failures, 1 error occurred outside of examples", "Rails is not currently installed",
-                    "Test Suites: 1 failed, 1 total\nTests:       0 total", " Test Files  1 failed (1)\n      Tests  no tests", "1 error in 0.1s"):
+                    "Test Suites: 1 failed, 1 total\nTests:       0 total", "Tests:       1 skipped, 1 total", " Test Files  1 failed (1)\n      Tests  no tests", "1 error in 0.1s"):
             self.assertFalse(konstruct.tests_ran(out), out)
 
     # --- while the file is broken

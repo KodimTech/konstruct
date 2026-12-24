@@ -17,7 +17,7 @@ The coordinator gives you: run directory, worktree, main checkout, base commit, 
    - **Conventions**: each changed file against the rules and the exemplar of its layer in `conventions.md`. Cite the rule and the exemplar. A preference without a written rule or a clear pattern in the code is not a finding.
    - **Reach**: for each function, type or column the change touches, list its dependents as `code-map.md` says and compare with `build.md`. One left behind that now breaks or keeps the old rule is a Must fix. The graph already includes the change.
    - **Reuse**: look the same way for helpers or components that already do this.
-   - **Tests**: against `testing.md`, and the branches `verify.md` lists as uncovered.
+   - **Tests**: against `testing.md`, and the branches of the diff that no test reaches.
    - **Debt**: each `shortcut:` marker names its limit and when to upgrade.
 4. Write `<run>/review.md` in `language.artifacts`, with ponytail-review's output format and a `Checked:` section with one line per point above.
 

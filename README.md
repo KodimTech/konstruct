@@ -3,9 +3,8 @@
 Lleva un ticket hasta un pull request revisado y clasificado, con una línea fija de subagentes. Solo código: sin PRD, MVP ni diseño. Nace de [Shipit](https://github.com/lbarroeta/shipit) y usa [Ponytail](https://github.com/DietrichGebert/ponytail) para construir y revisar.
 
 ```
-Intake → Spec Writer → Builder → Cobertura → Security Review ┐→ Approver → PR
-                                           ├→ Code Review ───┤
-                                           └→ QA (opcional) ─┘
+Intake → Spec Writer → Builder → Security Review ┐→ Cobertura → QA (opcional) → Approver → PR
+                              └→ Code Review ────┘
 ```
 
 | Etapa | Qué hace | Qué se comprueba por script |
@@ -13,9 +12,9 @@ Intake → Spec Writer → Builder → Cobertura → Security Review ┐→ Appr
 | Intake | Lee el ticket y el código, y escribe el brief en el formato de `/shipit:task-create` | Hay criterios de aceptación y rama |
 | Spec Writer | Escribe el spec y sus tests antes que el código | Cada criterio tiene test, y cada test falla con el mensaje previsto |
 | Builder | Escribe el cambio mínimo que pasa los tests | Ni los tests ni `spec.json` cambiaron; pasan ellos y los comandos del repo |
-| Cobertura | El Spec Writer rompe el código a propósito | Cada mutación hace fallar su test y el código queda restaurado |
 | Security Review | Audita el cambio y lo que conecta con él | El código revisado es el construido |
 | Code Review | `ponytail-review` más las convenciones del repo | Igual |
+| Cobertura | El Spec Writer rompe el código a propósito, cuando ya pasó las revisiones | Cada mutación hace fallar un test que sí corrió, y el código queda restaurado. Lo ya detectado no se repite si no cambian ni su archivo ni sus tests |
 | QA | Solo si el repo lo pide: usa la app con Playwright, sin abrir nada en pantalla, y graba un video por criterio | Cada criterio que se ve en pantalla se comprobó o dice por qué no; lo que falla vuelve al Builder |
 | Approver | Commit, PR, y la etiqueta "Seguro para merge" o "Revisión humana", que solo aparece en el board | El commit es exactamente lo revisado; hay riesgos que obligan a revisión humana |
 
@@ -81,7 +80,7 @@ Ponytail se instala como dependencia. Para probar sin instalar: `claude --plugin
 | `rules` | Dependencias nuevas y migraciones: `ask`, `allowed` o `never` |
 | `commands.gate` | Comandos que deben pasar antes de revisar |
 | `human_review` | Rutas sensibles y tamaño máximo que obligan a revisión humana |
-| `limits` | Rondas de corrección y tiempo máximo por comando |
+| `limits` | Rondas de corrección, tiempo máximo por comando y, con `parallel`, cuántos tests corren a la vez: solo si cada ejecución usa su propia base de datos y sus puertos |
 | `worktree` | Carpeta, preparación (`setup`), limpieza (`teardown`, por ejemplo borrar su base de datos) y archivos ignorados que se copian |
 | `qa` | Si los tickets se revisan en el navegador, y qué servicios levantan la app: uno, API y front, o el front con la API de otro repo |
 | `companions` | Los otros repos del producto: qué cambio de aquí obliga a un PR allí (`when`), o qué archivo dice lo que ofrecen (`provides`) |

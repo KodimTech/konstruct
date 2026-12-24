@@ -7,6 +7,7 @@ decides whether a stage may advance. Python 3.10+, macOS or Linux.
 """
 import argparse
 import base64
+import concurrent.futures
 import contextlib
 import fcntl
 import fnmatch
@@ -33,11 +34,11 @@ STAGES = {  # stage: (stages that must be done first, artifact it must write)
     "intake": ([], "brief.md"),
     "spec": (["intake"], "spec.md"),
     "build": (["spec"], "build.md"),
-    "verify": (["build"], "verify.md"),
-    "security": (["verify"], "security.md"),
-    "review": (["verify"], "review.md"),
+    "security": (["build"], "security.md"),
+    "review": (["build"], "review.md"),
+    "verify": (["security", "review"], "verify.md"),  # the reviews take minutes and often change the code: they go first
     "qa": (["verify"], "qa.md"),  # only in runs of a repo with `qa.enabled`
-    "approve": (["security", "review", "qa"], "pr.md"),
+    "approve": (["security", "review", "verify", "qa"], "pr.md"),
 }
 ALLOW = {  # permission: the one it depends on
     "push": None, "pr": "push", "pr_ready": "pr", "thread_replies": "pr", "thread_resolve": "pr",
@@ -56,8 +57,9 @@ REMOVE_SECONDS = 300  # a big worktree takes a while
 READY_SECONDS = 300  # a cold boot: the first bundle of a big front takes minutes
 RUNNER = Path(__file__).with_name("qa.config.js")
 PLAYWRIGHT = "1.64.1"
-TESTS_RAN = re.compile(  # the summary of a runner that ran at least one test; jest and vitest also count files, which may not even load
-    r"(?m)^(?!\s*Test (?:Suites|Files)\b).*\b[1-9]\d* (?:passed|failed|examples?|runs|tests?|total)\b")
+TESTS_RAN = re.compile(  # the summary of a runner that ran at least one test; jest and vitest also count files, which may not even load, and jest a total with the skipped ones
+    r"(?m)^(?!\s*Test (?:Suites|Files)\b).*\b[1-9]\d* (?:passed|failed|examples?|runs|tests?)\b")
+LIVE = set()  # process groups of the commands under way, to stop them all with the check
 LANGUAGES = {"chat", "artifacts", "pr", "commit", "code", "tracker"}
 
 
@@ -168,6 +170,8 @@ def load_config(repo):
         for key in ("repair_rounds", "command_timeout"):
             if not isinstance(c["limits"].get(key), int) or c["limits"][key] < 0:
                 bad.append(f"limits.{key} must be a non-negative integer")
+        if not isinstance(c["limits"].get("parallel", 1), int) or c["limits"].get("parallel", 1) < 1:
+            bad.append("limits.parallel must be a positive integer")
         if not isinstance(c["human_review"].get("paths"), list):
             bad.append("human_review.paths must be a list")
         if not isinstance(c["human_review"].get("max_lines"), int):
@@ -601,6 +605,7 @@ def execute(command, wt, timeout):
     with tempfile.TemporaryFile() as out:
         p = subprocess.Popen(command, shell=True, cwd=wt, stdout=out, stderr=subprocess.STDOUT,
                              stdin=subprocess.DEVNULL, start_new_session=True)
+        LIVE.add(p.pid)
         try:
             code = p.wait(timeout=timeout or None)
         except subprocess.TimeoutExpired:
@@ -609,6 +614,7 @@ def execute(command, wt, timeout):
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(p.pid, signal.SIGKILL)
             p.wait()
+            LIVE.discard(p.pid)
         out.seek(0)
         return code, out.read().decode(errors="replace")
 
@@ -933,6 +939,37 @@ def tests_ran(out):
     return bool(TESTS_RAN.search(re.sub(r"\x1b\[[\d;]*m", "", out)))
 
 
+def run_tests(command, wt, timeout, has_summary=True):
+    """`execute`, and once more if it failed before any test: asdf, for one, removes `ruby` for a moment when another run installs gems."""
+    code, out = execute(command, wt, timeout)
+    if code in (126, 127) or has_summary and code > 0 and code != 124 and not tests_ran(out):
+        time.sleep(2)
+        code, out = execute(command, wt, timeout)
+    return code, out
+
+
+def side_by_side(jobs, parallel, each=lambda result: None):
+    """The result of every job, in order. `each` gets them as they come."""
+    results = []
+    if parallel == 1:
+        for job in jobs:
+            results.append(job())
+            each(results[-1])
+        return results
+    with concurrent.futures.ThreadPoolExecutor(parallel) as pool:
+        try:
+            for result in pool.map(lambda job: job(), jobs):
+                results.append(result)
+                each(result)
+        except BaseException:  # also a signal: without this, the check would wait for the commands under way
+            pool.shutdown(wait=False, cancel_futures=True)
+            for pid in list(LIVE):
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.killpg(pid, signal.SIGKILL)
+            raise
+    return results
+
+
 @contextlib.contextmanager
 def no_check_running(run):
     """Hold the run's check lock, after undoing a mutation left behind by a killed check."""
@@ -954,30 +991,24 @@ def no_check_running(run):
         yield
 
 
-def check_red(criteria, wt, timeout):
-    results = []
-    for c in criteria:
-        if c.get("manual"):
-            continue
-        code, out = execute(c["run"], wt, timeout)
+def check_red(criteria, wt, timeout, parallel):
+    def one(c):
+        code, out = run_tests(c["run"], wt, timeout, has_summary=False)
         if c.get("guard"):
             ok, why = code == 0, "guard must already pass"
         else:
             ok, why = failed_for_real(code) and c["red_match"] in out, "must fail showing `red_match`"
-        results.append({"id": c["id"], "run": c["run"], "exit": code, "ok": ok,
-                        "why": None if ok else why, "output": out[-3000:]})
-    return results
+        return {"id": c["id"], "run": c["run"], "exit": code, "ok": ok, "why": None if ok else why, "output": out[-3000:]}
+    return side_by_side([lambda c=c: one(c) for c in criteria if not c.get("manual")], parallel)
 
 
-def check_green(criteria, wt, timeout, commands):
-    jobs = [(c["id"], c["run"]) for c in criteria if not c.get("manual")]
-    jobs += [(n, commands[n]) for n in commands.get("gate", [])]
-    results = []
-    for name, command in jobs:
-        code, out = execute(command, wt, timeout)
-        results.append({"id": name, "run": command, "exit": code, "ok": code == 0, "ran": tests_ran(out),
-                        "output": out[-3000:]})
-    return results
+def check_green(criteria, wt, timeout, commands, parallel):
+    def one(name, command, is_test):
+        code, out = run_tests(command, wt, timeout, has_summary=is_test)
+        return {"id": name, "run": command, "exit": code, "ok": code == 0, "ran": tests_ran(out), "output": out[-3000:]}
+    jobs = [(c["id"], c["run"], True) for c in criteria if not c.get("manual")]
+    jobs += [(n, commands[n], False) for n in commands.get("gate", [])]
+    return side_by_side([lambda job=job: one(*job) for job in jobs], parallel)
 
 
 def last_check(run, kind):
@@ -993,7 +1024,44 @@ def proof_of(m, criterion, wt):
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
 
 
-def check_mutate(criteria, wt, timeout, run, locked, tree_now):
+@contextlib.contextmanager
+def broken_in_place(m, wt, run, stamp):
+    path = inside(wt, m["file"])
+    original = path.read_bytes()
+    mutated = original.decode().replace(m["old"], m["new"]).encode()
+    write_json(run / "mutating.json", {"path": str(path), "original": base64.b64encode(original).decode(),
+                                       "mutated": hashlib.sha256(mutated).hexdigest()})
+    try:
+        path.write_bytes(mutated)
+        # Distinct mtimes: caches keyed by mtime+size (.pyc) would run the wrong version.
+        os.utime(path, (stamp + 1,) * 2)
+        yield wt
+    finally:
+        path.write_bytes(original)
+        os.utime(path, (stamp + 2,) * 2)
+        (run / "mutating.json").unlink()
+
+
+@contextlib.contextmanager
+def copy_of(wt):
+    """The worktree without its .git, which would still be the one of the original."""
+    # shortcut: copies every file, node_modules too; clone them (`cp -c`) when a big repo needs `limits.parallel`
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        copy = Path(d).resolve() / Path(wt).name
+        shutil.copytree(wt, copy, symlinks=True, ignore=lambda at, _: {".git"} if Path(at) == Path(wt) else set())
+        yield copy
+
+
+@contextlib.contextmanager
+def broken_copy(m, wt):
+    with copy_of(wt) as copy:
+        path = inside(copy, m["file"])
+        path.write_bytes(path.read_bytes().decode().replace(m["old"], m["new"]).encode())
+        os.utime(path, (time.time() + 1,) * 2)
+        yield copy
+
+
+def check_mutate(criteria, wt, timeout, run, locked, tree_now, parallel):
     """Break the code on purpose, once per mutation; the criterion's test must notice."""
     auto = {c["id"]: c for c in criteria if not c.get("manual")}
     mutations = read_json(run / "mutations.json") if auto else []
@@ -1022,38 +1090,34 @@ def check_mutate(criteria, wt, timeout, run, locked, tree_now):
     fresh = green["ok"] and green["tree"] == tree_now and green["spec"] == sha(run / "spec.json")
     ran = {r["id"]: r["ran"] for r in green["results"] if "ran" in r} if fresh else {}
     # A failing test would "detect" anything. After a fresh `check green`, one is enough: it says that the environment still works.
-    for ac in dict.fromkeys(pending[:1] + [ac for ac in pending if ac not in ran]):
-        code, out = execute(auto[ac]["run"], wt, timeout)
+    def intact(ac):
+        with copy_of(wt) if parallel > 1 else contextlib.nullcontext(wt) as where:
+            return ac, *run_tests(auto[ac]["run"], where, timeout)
+    first = dict.fromkeys(pending[:1] + [ac for ac in pending if ac not in ran])
+    for ac, code, out in side_by_side([lambda ac=ac: intact(ac) for ac in first], parallel):
         if code:
             raise Refused(f"{ac} is not green before mutating (exit {code}): {out[-800:]}")
         ran[ac] = tests_ran(out)
-    results = []
+    results = {n: {**noticed[p], "reused": True} for n, p in enumerate(proofs) if p in noticed}
     stamp = int(time.time())
-    for n, (m, proof) in enumerate(zip(mutations, proofs)):
-        if proof in noticed:
-            results.append({**noticed[proof], "reused": True})
-            continue
-        path = inside(wt, m["file"])
-        original = path.read_bytes()
-        mutated = original.decode().replace(m["old"], m["new"]).encode()
-        write_json(run / "mutating.json", {"path": str(path), "original": base64.b64encode(original).decode(),
-                                           "mutated": hashlib.sha256(mutated).hexdigest()})
-        try:
-            path.write_bytes(mutated)
-            # Distinct mtimes: caches keyed by mtime+size (.pyc) would run the wrong version.
-            os.utime(path, (stamp + 2 * n + 1,) * 2)
-            code, out = execute(auto[m["ac"]]["run"], wt, timeout)
-        finally:
-            path.write_bytes(original)
-            os.utime(path, (stamp + 2 * n + 2,) * 2)
-            (run / "mutating.json").unlink()
+
+    def attempt(n):
+        m = mutations[n]
+        with broken_copy(m, wt) if parallel > 1 else broken_in_place(m, wt, run, stamp + 2 * n) as where:
+            code, out = run_tests(auto[m["ac"]]["run"], where, timeout, ran[m["ac"]])
         no_test = ran[m["ac"]] and not tests_ran(out)  # the app did not even start: no test noticed anything
         ok = failed_for_real(code) and not no_test
-        results.append({"id": m["ac"], "proof": proof, "file": m["file"], "old": m["old"], "new": m["new"], "exit": code, "ok": ok,
-                        "why": None if ok else "survived: the test does not notice this change" if code == 0
-                        else "inconclusive: timeout or command not found" if not failed_for_real(code)
-                        else "inconclusive: it failed before running any test", "output": out[-3000:]})
-    return results
+        return n, {"id": m["ac"], "proof": proofs[n], "file": m["file"], "old": m["old"], "new": m["new"], "exit": code, "ok": ok,
+                   "why": None if ok else "survived: the test does not notice this change" if code == 0
+                   else "inconclusive: timeout or command not found" if not failed_for_real(code)
+                   else "inconclusive: it failed before running any test", "output": out[-3000:]}
+
+    def keep(done):  # a check that is killed goes on from here
+        results[done[0]] = done[1]
+        write_json(run / "check-mutate.json", {"ok": False, "unfinished": True, "results": [results[n] for n in sorted(results)]})
+
+    side_by_side([lambda n=n: attempt(n) for n in range(len(mutations)) if n not in results], parallel, keep)
+    return [results[n] for n in sorted(results)]
 
 
 def cmd_check(a):
@@ -1070,15 +1134,16 @@ def run_check(a):
     s = read_json(run / "state.json")
     wt, config = s["worktree"], s["config"]
     timeout = config["limits"]["command_timeout"]
+    parallel = config["limits"].get("parallel", 1)
     criteria = spec_of(run, s)
     use_contracts(s)
     before = tree(wt)
     if a.kind == "red":
-        results = check_red(criteria, wt, timeout)
+        results = check_red(criteria, wt, timeout, parallel)
     elif a.kind == "green":
-        results = check_green(criteria, wt, timeout, config["commands"])
+        results = check_green(criteria, wt, timeout, config["commands"], parallel)
     else:
-        results = check_mutate(criteria, wt, timeout, run, s["locked"], before)
+        results = check_mutate(criteria, wt, timeout, run, s["locked"], before, parallel)
     after = tree(wt)
     ok = all(r["ok"] for r in results) and before == after
     write_json(run / f"check-{a.kind}.json",

@@ -15,14 +15,14 @@ export const STAGES = {
     doc: 'build.md',
     extra: ['check-green.json'],
   },
+  security: { name: 'Security Review', does: 'Busca fallos de seguridad', doc: 'security.md', extra: [] },
+  review: { name: 'Code Review', does: 'Revisa la calidad del código', doc: 'review.md', extra: [] },
   verify: {
     name: 'Cobertura',
     does: 'Comprueba que los tests detecten errores',
     doc: 'verify.md',
     extra: ['check-mutate.json', 'mutations.json'],
   },
-  security: { name: 'Security Review', does: 'Busca fallos de seguridad', doc: 'security.md', extra: [] },
-  review: { name: 'Code Review', does: 'Revisa la calidad del código', doc: 'review.md', extra: [] },
   qa: { name: 'QA', does: 'Prueba la app en un navegador', doc: 'check-qa.json', extra: ['qa.md'] },
   approve: { name: 'Approver', does: 'Hace el commit y abre el PR', doc: 'pr.md', extra: [] },
 }

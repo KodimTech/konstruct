@@ -17,11 +17,12 @@ For each stage: `K stage <name> start`, dispatch, wait, check the artifact, then
 | `intake` | `konstruct:intake` | `branch --name <branch>`, then `done`. The title comes from the brief. The branch already exists → add `-2`; never delete or reset the old one. A companion with `same_branch` already uses that name → ask instead |
 | `spec` | `konstruct:spec-writer`, mode `spec` | `done` |
 | `build` | `konstruct:builder` | `done` |
+| `security` and `review` | `konstruct:security-reviewer` and `konstruct:code-reviewer`, **both in one message**, in parallel | `done --verdict approved\|changes` for each |
 | `verify` | `konstruct:spec-writer`, mode `verify` (a new agent) | `done --verdict approved\|changes` |
-| `security`, `review` and `qa` | `konstruct:security-reviewer`, `konstruct:code-reviewer` and `konstruct:qa`, **all in one message**, in parallel | `done --verdict approved\|changes` for each |
+| `qa` | `konstruct:qa` | `done --verdict approved\|changes` |
 | `approve` | `konstruct:approver` | `done --classification safe\|human --pr <url> --reason @<file>`. `--reason` only if it returned any. This puts the tag on the board, its only place |
 
-`qa` only exists when it is in `state.json` → `stages`. Its `start` may answer `done` at once: no criterion shows on a screen, so there is nothing to dispatch. Close each of the three as it returns; QA is the slowest.
+`qa` only exists when it is in `state.json` → `stages`. Its `start` may answer `done` at once: no criterion shows on a screen, so there is nothing to dispatch. Close each review as it returns. `verify` waits for both: it is slow, and what they find often changes the code it would have tested.
 
 Give every subagent: the `companions`, the ticket reference, `<run>`, the worktree, the main checkout, the base commit, the absolute path of `konstruct.py`, and what its definition asks for. The reference files are in the directory that `SKILL.md` names: `brief-template.md` for intake, `spec-format.md` for the spec writer, `pr-template.md` for the approver. Give all of them `code-map.md` too, with the `graph` path that `start` returned: it is how they find where to change the code. The script rebuilds that graph when `build` finishes. Pass facts and paths, not your opinion of the work.
 
@@ -29,7 +30,7 @@ Model and effort come from the agent definitions. Do not override them.
 
 ## When something asks for changes
 
-Wait for the reviews and QA, then make a single repair with all the findings:
+Wait for both reviews, then make a single repair with all the findings of the two. `verify` and `qa` go alone, each with its own repair:
 
 - Code is wrong or insecure, or a criterion is not met in the browser → `repair --to build --reason @<file>`.
 - A test is wrong, weak (a mutation survived) or a criterion is missing → `repair --to spec --reason @<file>`.
