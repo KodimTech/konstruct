@@ -1,10 +1,12 @@
 """A pull request that no run here delivered: made by hand on a branch of a GitHub repository."""
 import json
 import shutil
+import subprocess
+import sys
 import unittest
 
 from support import github
-from support.base import AC1, PR, TEST, Base
+from support.base import AC1, CLI, PR, TEST, Base
 
 BRANCH = "feat/SHOP-1-fee"
 
@@ -179,6 +181,11 @@ class Adopt(AdoptBase):
         self.assertEqual(self.k("show")["base_sha"], self.git("rev-parse", "HEAD"))
         self.k("clean")
         self.assertEqual(self.adopt("--restart", "--fix")["ticket"], "PR-7")
+
+    def test_clean_from_inside_the_run(self):
+        self.adopt()
+        subprocess.run([sys.executable, str(CLI), "clean", "--run", "."], cwd=self.run_dir, env=self.env, capture_output=True, check=True)
+        self.assertFalse(self.wt.exists())
 
     def test_clean_keeps_a_commit_that_is_nowhere_else(self):
         self.adopt()

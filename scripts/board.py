@@ -267,11 +267,11 @@ def merge(id):
 # --- deleting a run
 
 def repo_that_waits(run):
-    """A repo whose pull request the board may merge only after the one of this run, which is still open: the order is written in this run.
+    """A repo whose pull request the board may merge only after the one of this run, which is open or does not exist yet: the order is written in this run.
     Asked to GitHub now: what the lists remember may be old. Raises github.Unavailable."""
     places, is_open = read_places(), lambda other: github.look(other["pr"])["state"] == "OPEN"
     waiting = [other for other in runs() if other.get("pr") and places.get(other["repo"], {}).get("merge") and forces(run, other)]
-    if not run.get("pr") or not waiting or not is_open(run):
+    if not waiting or run.get("pr") and not is_open(run):
         return None
     return next((other["repo_name"] for other in waiting if is_open(other)), None)
 

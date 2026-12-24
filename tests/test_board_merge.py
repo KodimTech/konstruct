@@ -139,7 +139,10 @@ esac
         self.assertEqual(delete()["error"], "github")  # it does not answer: nobody knows
         self.github_says()
         self.assertEqual(delete(), {"error": "order", "repo": "shop"})
-        self.assertTrue(api.exists())
+        with_pull = (api / "state.json").read_text()
+        (api / "state.json").write_text(json.dumps({**json.loads(with_pull), "pr": None, "status": "running"}))  # still building
+        self.assertEqual(delete(), {"error": "order", "repo": "shop"})
+        (api / "state.json").write_text(with_pull)
         self.github_says(state="MERGED")
         self.assertEqual(delete(), {"error": None})
         self.assertFalse(api.exists())

@@ -12,7 +12,7 @@ const TROUBLES = {
     return `Su worktree tiene ${count(files.length, 'archivo', 'archivos')} sin commit y se perderían: ${list(names)}. Guárdalos o descártalos en ${worktree} y vuelve a intentarlo.`
   },
   order: ({ repo }) =>
-    `Su PR se une antes que el de ${repo}, y ese orden está escrito en esta tarea. Une o cierra primero este PR, o elimina antes la tarea de ${repo}.`,
+    `El PR de ${repo} se une después del de esta tarea, y ese orden está escrito aquí. Une o cierra primero el PR de esta tarea, o elimina antes la tarea de ${repo}.`,
   github: ({ kind }) =>
     `Hay que saber si su PR sigue abierto, porque otro se une después. ${githubError(kind)}`,
   stuck: () =>

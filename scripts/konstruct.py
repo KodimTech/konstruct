@@ -1621,7 +1621,7 @@ def cmd_list(_):
 
 def has_worktree(run, s):
     """A restart moves the old run to another folder, and the new one uses the same worktree."""
-    return Path(run).name == slug(s["ticket"]) and Path(s["worktree"]).exists()
+    return Path(run).resolve().name == slug(s["ticket"]) and Path(s["worktree"]).exists()
 
 
 def is_kept(s):
