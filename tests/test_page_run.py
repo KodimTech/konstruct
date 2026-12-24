@@ -140,6 +140,56 @@ answer([list(api), list(api, web), list(api, { ...web, pr: 'https://x' }), show(
         self.assertHides(met, "Espera a")
         self.assertShows(shown, "Prueba la app en un navegador", "También en")
 
+    def test_adopted_prs_of_one_ticket_go_together(self):
+        """Their names differ, PR-7 and PR-8: the address of the ticket joins them, with what was tried before in the same repo."""
+        place = {"client": "Acme", "project": "Store"}
+        api = {**ATTENDED, **place, "id": "api", "repo": "/api", "repo_name": "api", "ticket": "PR-7", "adopted": True, "url": "https://t/LAW-1/"}
+        web = {**api, "id": "web", "repo": "/web", "repo_name": "web", "ticket": "PR-8", "url": "https://t/LAW-1"}
+        old = {**a_run("abandoned", []), **place, "id": "old", "repo": "/api", "repo_name": "api", "ticket": "LAW-1", "title": "LAW-1", "url": "https://t/LAW-1"}
+        other = {**api, "id": "other", "ticket": "PR-9", "url": "https://t/LAW-2", "client": "Zeta"}
+        shown, inside, page = self.draw("""
+const pulls = { api: { state: 'MERGED' }, web: { state: 'CLOSED' } }
+answer([show(args, pulls, ''), show(args, pulls, '#client=Acme&project=Store'), show(args, pulls, '#run=api')])""", old, api, web, other)
+        self.assertShows(shown, "Historial (2)", "Acme / Store", "Zeta / Store", "PR unido", "PR cerrado sin unir", "Abandonada", "Revisión humana")
+        self.assertShows(inside, "Historial (1)", "LAW-1 Title", "PR-7", "PR-8")
+        self.assertHides(inside, "Acme / Store")
+        self.assertEqual(page.count("También en"), 1)
+
+    def test_the_menu_skips_levels_with_one_thing(self):
+        """And marks the line that stands for the page on screen."""
+        place = lambda repo, client, project: {"repo": f"/{repo}", "name": repo, "client": client, "project": project}
+        repos = [place("api", "Arkus", "Law"), place("web", "Arkus", "Law"), place("kickoff", "Kodim", "Kick"), place("a", "Two", "P1"), place("b", "Two", "P2"), place("loose", None, None)]
+        text, *marked = self.draw("""
+state.repos = args
+const here = hash => { show([], {}, hash); return byId.nav.childNodes.filter(node => / here /.test(node.attributes)).map(node => node.text.trim()) }
+show([], {}, '')
+answer([byId.nav.childNodes.map(node => node.text.trim().replace(/ +/g, ' ')), ...['', '#client=Kodim', '#client=Kodim&project=Kick&repo=/kickoff', '#client=Arkus', '#client=Arkus&project=Law&repo=/api'].map(here)])""", *repos)
+        self.assertEqual(text, ["Todas las tareas", "Law Arkus", "api", "web", "Kick Kodim", "Two", "P1", "P2", "Sin clasificar", "loose"])
+        self.assertEqual([[" ".join(x.split()) for x in found] for found in marked], [["Todas las tareas"], ["Kick Kodim"], ["Kick Kodim"], ["Law Arkus"], ["api"]])
+
+    def test_deleting_asks_first_and_says_why_not(self):
+        shown = self.draw("""
+const { askRemoval, removeRun } = await import('./model/remove.js'), { onChange } = await import('./model/state.js')
+const run = args[0], said = [], posts = [], list = () => said.push(byId.main.text)
+let reply = { error: 'unsaved', worktree: '/w', files: ['a', 'b', 'c', 'd', 'e'] }
+globalThis.fetch = async (url, { method }) => { posts.push([method, url]); return { ok: true, json: async () => reply } }
+onChange(draw)
+show([run], {}, ''); list()
+askRemoval(run, {}); list()
+await removeRun(run); list()
+reply = { error: 'stuck' }
+await removeRun(run); list()
+reply = { error: null }
+await removeRun(run); list()
+answer([said, posts])""", STARTED)
+        (before, asked, refused, stuck, gone), posts = shown
+        self.assertHides(before, "¿Eliminar")
+        self.assertShows(asked, "¿Eliminar T-1 de x?", "No ha terminado")
+        self.assertShows(refused, "No se eliminó. Su worktree tiene 5 archivos sin commit", "a, b, c y 2 más")
+        self.assertShows(stuck, "El worktree no responde")
+        self.assertShows(gone, "Aún no hay tareas aquí")
+        self.assertEqual(posts, [["POST", "/api/delete?run=r"]] * 3)
+
     def test_the_browser_evidence_starts_with_what_fails(self):
         shown = self.draw("""
 const { evidence } = await import('./views/evidence.js')

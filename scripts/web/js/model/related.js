@@ -3,12 +3,20 @@ import { state } from './state.js'
 
 const sameProject = (a, b) => a.client != null && a.client === b.client && a.project === b.project
 const needsRepoOf = (run, other) => run.needs?.some(need => need.repo === other.repo)
+const isSameProduct = (a, b) => sameProject(a, b) || needsRepoOf(a, b) || needsRepoOf(b, a)
+
+// An adopted pull request is called PR-7: only its address says which ticket it is for. The rule of `is_same_ticket` in board.py.
+const urlOf = run => run.url?.toLowerCase().replace(/\/+$/, '')
+const hasSameTicket = (a, b) =>
+  a.ticket.toLowerCase() === b.ticket.toLowerCase() || Boolean(a.url && urlOf(a) === urlOf(b))
 
 function isSameTicket(a, b) {
   if (a.repo === b.repo || a.status === 'abandoned' || b.status === 'abandoned') return false
-  if (a.ticket.toLowerCase() !== b.ticket.toLowerCase()) return false
-  return sameProject(a, b) || needsRepoOf(a, b) || needsRepoOf(b, a)
+  return hasSameTicket(a, b) && isSameProduct(a, b)
 }
+
+// In a list, also what was tried before in the same repo.
+const goTogether = (a, b) => hasSameTicket(a, b) && (a.repo === b.repo || isSameProduct(a, b))
 
 export const relatedRuns = run => state.runs.filter(other => isSameTicket(other, run))
 
@@ -23,7 +31,7 @@ export function missingRepos(run) {
 export function groupByTicket(runs) {
   const groups = []
   for (const run of runs) {
-    const group = groups.find(group => group.every(other => isSameTicket(other, run)))
+    const group = groups.find(group => group.some(other => goTogether(other, run)))
     if (group) group.push(run)
     else groups.push([run])
   }

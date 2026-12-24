@@ -2,6 +2,7 @@
 import { list } from '../lib/format.js'
 import { STAGES, STATUS, stageName } from './labels.js'
 import { missingRepos } from './related.js'
+import { pullOf } from './state.js'
 
 export const stagesOf = run => Object.keys(STAGES).filter(stage => run.stages[stage]) // not every repo has QA
 export const isOpen = run => run.status === 'running' || run.status === 'blocked'
@@ -58,6 +59,14 @@ export function statusText(run) {
 export function statusTone(run) {
   if (run.status === 'done') return isSafe(run) ? 'done' : 'changes'
   return needsPermission(run) ? 'changes' : run.status
+}
+
+// Where the run is now: also what became of its pull request once delivered.
+export function currentStatus(run) {
+  const pull = run.status === 'done' && !missingRepos(run).length && pullOf(run)?.state
+  if (pull === 'MERGED') return { text: 'PR unido', tone: 'done' }
+  if (pull === 'CLOSED') return { text: 'PR cerrado sin unir', tone: 'abandoned' }
+  return { text: statusText(run), tone: statusTone(run) }
 }
 
 export const isSafe = run => run.classification === 'safe' && !missingRepos(run).length

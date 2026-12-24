@@ -31,6 +31,12 @@ export function stepsOf(run) {
 
 export const currentStep = run => stepsOf(run).find(step => step.here)
 
+// "Paso 2 de 6: Corregir el código". Null when nothing is under way.
+export function stepText(steps) {
+  const current = steps.findIndex(step => step.here)
+  return current < 0 ? null : `Paso ${current + 1} de ${steps.length}: ${steps[current].name}`
+}
+
 function readStep(run) {
   const comments = commentsOf(run)
   const judge = comments.length > 0 && {

@@ -119,6 +119,10 @@ esac
     def test_the_repos_of_a_ticket_in_order(self):
         self.assertEqual(self.merge(run={"needs": [{"repo": "/web", "name": "web", "files": [], "met": None}]}), stops("missing", repo="web"))
         self.needed_by_api()
+        adopted = {"ticket": "PR-7"}  # another name, and the same address
+        self.assertEqual(self.merge(run=adopted), stops("order", repo="api"))
+        self.assertEqual(self.merge(run={**adopted, "url": "https://example.com/2"}), MERGED)
+        self.needed_by_api()
         self.assertEqual(self.merge(), stops("order", repo="api"))
         self.assertEqual(self.merge(other="MERGED"), MERGED)
         self.needed_by_api(met={"waived": "no"})  # nothing was needed
