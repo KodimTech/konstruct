@@ -21,10 +21,14 @@
     <aside>
       <div class="brand">
         <span><i></i>konstruct</span>
-        <button class="toggle" id="toggle" aria-controls="nav">
-          <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+        <button class="toggle" id="toggle" aria-controls="nav" aria-expanded="false">
+          <svg class="panel" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
             <rect x="1.8" y="2.8" width="14.4" height="12.4" rx="2.2"/>
             <path d="M6.8 3v12"/>
+          </svg>
+          <svg class="menu" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <path class="lines" d="M3 6h14M3 10h14M3 14h14"/>
+            <path class="cross" d="m4.5 4.5 11 11M15.5 4.5l-11 11"/>
           </svg>
         </button>
       </div>

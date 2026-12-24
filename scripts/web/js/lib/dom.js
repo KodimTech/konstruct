@@ -16,6 +16,14 @@ export function el(tag, ...content) {
 
 export const fill = (node, ...children) => node.replaceChildren(...children.filter(isShown))
 
+// The same, for what is drawn again while someone uses it: the focus stays on what has the same data-key.
+export function refill(node, ...children) {
+  const active = document.activeElement
+  const focused = active && node.contains(active) && active.closest('[data-key]')?.dataset.key
+  fill(node, ...children)
+  if (focused) withKey(node, focused)?.focus({ preventScroll: true })
+}
+
 // Only web addresses become links: any other scheme stays as text.
 export function link(href, text, className) {
   if (!/^https?:\/\//.test(href || '')) return text

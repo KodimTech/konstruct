@@ -7,7 +7,7 @@ import { repairOf, roundsOf } from '../model/rounds.js'
 import { commentsOf, isPermitted, wasCorrectedNow } from '../model/run.js'
 import { blockedStage, situationOf } from '../model/situation.js'
 import { pullOf } from '../model/state.js'
-import { stepsOf } from '../model/steps.js'
+import { stepText, stepsOf } from '../model/steps.js'
 import { commandToPaste, longText, opener } from './pieces.js'
 import { openReportAt } from './report.js'
 
@@ -93,10 +93,8 @@ const askedInChat = run =>
   )
 
 export function stepNumber(run) {
-  const steps = stepsOf(run)
-  const current = steps.findIndex(step => step.here)
-  if (current < 0) return null
-  return el('p', { class: 'at' }, `Paso ${current + 1} de ${steps.length}: ${steps[current].name}`)
+  const text = stepText(stepsOf(run))
+  return text && el('p', { class: 'at' }, text)
 }
 
 // The last time the work was sent back, while it is being redone, with the way to its reason.

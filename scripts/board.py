@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """konstruct board: local web page over every run in ~/.konstruct.
-It only writes the person's answers to a review, takes a pull request out of draft and, in the repos where the person
-turned it on, merges it.
+It only writes the person's answers to a review, takes a pull request out of draft, deletes the runs the person says and,
+in the repos where they turned it on, merges it.
 
 board.py start | always | stop | serve   [--port N]
 
@@ -25,6 +25,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlparse
 
 import github
+import konstruct
 
 PORT = int(os.environ.get("KONSTRUCT_PORT") or 4517)
 CODE = Path(__file__).parent
@@ -215,7 +216,10 @@ def has_open_comments(run, pull):
 
 
 def is_same_ticket(a, b):
-    return a["ticket"].lower() == b["ticket"].lower() and "abandoned" not in (a["status"], b["status"])
+    """An adopted pull request is called PR-7: only its address says which ticket it is for. The page has the same rule."""
+    url = lambda run: (run.get("url") or "").lower().rstrip("/")
+    is_same = a["ticket"].lower() == b["ticket"].lower() or bool(url(a)) and url(a) == url(b)
+    return is_same and "abandoned" not in (a["status"], b["status"])
 
 
 def missing_repo(run, found):
@@ -224,12 +228,17 @@ def missing_repo(run, found):
     return next((need["name"] for need in run.get("needs") or [] if not need["met"] and not has_pull(need)), None)
 
 
-def repo_to_merge_first(run, found, pulls):
-    """The repo whose change forced this one, while it is not merged."""
-    def forced(need, other):
+def forces(other, run):
+    """The change of `other` made this repo change too, so it is merged first."""
+    def is_this(need):
         met = need["met"] or {}
         return need["repo"] == run["repo"] and not met.get("waived") and (is_same_ticket(other, run) or met.get("pr") == run["pr"])
-    first = [other for other in found if other["status"] != "abandoned" and any(forced(need, other) for need in other.get("needs") or [])]
+    return other["status"] != "abandoned" and any(is_this(need) for need in other.get("needs") or [])
+
+
+def repo_to_merge_first(run, found, pulls):
+    """The repo whose change forced this one, while it is not merged."""
+    first = [other for other in found if forces(other, run)]
     return next((other["repo_name"] for other in first if pulls.get(other.get("pr"), {}).get("state") != "MERGED"), None)
 
 
@@ -253,6 +262,44 @@ def merge(id):
         return {"error": None, **against}
     except github.Unavailable as e:
         return {"error": e.kind, "detail": e.detail}
+
+
+# --- deleting a run
+
+def repo_that_waits(run):
+    """A repo whose pull request the board may merge only after the one of this run, which is open or does not exist yet: the order is written in this run.
+    Asked to GitHub now: what the lists remember may be old. Raises github.Unavailable."""
+    places, is_open = read_places(), lambda other: github.look(other["pr"])["state"] == "OPEN"
+    waiting = [other for other in runs() if other.get("pr") and places.get(other["repo"], {}).get("merge") and forces(run, other)]
+    if not waiting or run.get("pr") and not is_open(run):
+        return None
+    return next((other["repo_name"] for other in waiting if is_open(other)), None)
+
+
+def delete(id):
+    """Delete a run and its worktree, unless work would be lost. None: there is no such run."""
+    folder = run_folders().get(id)
+    if not folder:
+        return None
+    try:
+        state = konstruct.read_json(folder / "state.json")
+        if waits := repo_that_waits(state):
+            return {"error": "order", "repo": waits}
+        with konstruct.no_check_running(folder), konstruct.no_browser_running(folder):
+            if konstruct.has_worktree(folder, state):
+                worktree = state["worktree"]
+                status = subprocess.run(["git", "-C", worktree, "status", "--porcelain"], capture_output=True, text=True, timeout=konstruct.GIT_SECONDS)
+                if status.stdout:
+                    return {"error": "unsaved", "worktree": worktree, "files": [line[3:] for line in status.stdout.splitlines()]}
+            konstruct.clean(folder)
+            shutil.rmtree(folder)
+        return {"error": None}
+    except (subprocess.TimeoutExpired, konstruct.Stuck):
+        return {"error": "stuck"}
+    except github.Unavailable as e:
+        return {"error": "github", "kind": e.kind}
+    except (konstruct.Refused, OSError) as e:
+        return {"error": "other", "detail": str(e)}
 
 
 # --- the server
@@ -281,6 +328,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/answer": self.post_answer,
             "/api/ready": self.post_ready,
             "/api/merge": self.post_merge,
+            "/api/delete": self.post_delete,
         }, self.refuse)
 
     def answer(self, routes, otherwise):
@@ -339,6 +387,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def post_merge(self):
         done = merge(self.query.get("run"))
+        self.send_json(done) if done else self.refuse()
+
+    def post_delete(self):
+        done = delete(self.query.get("run"))
         self.send_json(done) if done else self.refuse()
 
     def read_body(self):
@@ -461,7 +513,7 @@ def is_service(port):
 def copy_code():
     """The plugin's folder changes with every version; the service runs this copy. True if it changed."""
     changed = False
-    for source in (Path(__file__), Path(github.__file__), *(p for p in WEB.rglob("*") if p.suffix in WEB_TYPES)):
+    for source in (Path(__file__), Path(github.__file__), Path(konstruct.__file__), *(p for p in WEB.rglob("*") if p.suffix in WEB_TYPES)):
         copy = home() / "board" / source.relative_to(CODE)
         if not copy.exists() or copy.read_bytes() != source.read_bytes():
             copy.parent.mkdir(parents=True, exist_ok=True)

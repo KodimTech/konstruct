@@ -1,10 +1,12 @@
 """A pull request that no run here delivered: made by hand on a branch of a GitHub repository."""
 import json
 import shutil
+import subprocess
+import sys
 import unittest
 
 from support import github
-from support.base import AC1, PR, TEST, Base
+from support.base import AC1, CLI, PR, TEST, Base
 
 BRANCH = "feat/SHOP-1-fee"
 
@@ -155,6 +157,11 @@ class Adopt(AdoptBase):
         self.finish("human", "--pr", "https://github.com/acme/shop/pull/8", refused="never open another")
         self.finish("safe", "--pr", PR, refused="did not write or review the rest")
         self.finish("human", "--pr", PR)  # no guide: its review is of who opened it
+        self.git("push", "-q", "origin", f"+{head}:refs/heads/{BRANCH}", cwd=self.wt)  # merged with a squash: no branch has it
+        self.git("commit", "-q", "--amend", "-m", "another message", cwd=self.wt)
+        self.k("clean", refused="was not pushed")
+        self.git("reset", "-q", "--hard", "HEAD@{1}", cwd=self.wt)
+        self.k("clean")
         self.assertEqual(self.git("rev-parse", "HEAD"), head)  # the author's checkout was not touched
 
     def test_the_author_pushes_between_rounds(self):
@@ -174,6 +181,20 @@ class Adopt(AdoptBase):
         self.assertEqual(self.k("show")["base_sha"], self.git("rev-parse", "HEAD"))
         self.k("clean")
         self.assertEqual(self.adopt("--restart", "--fix")["ticket"], "PR-7")
+
+    def test_clean_from_inside_the_run(self):
+        self.adopt()
+        subprocess.run([sys.executable, str(CLI), "clean", "--run", "."], cwd=self.run_dir, env=self.env, capture_output=True, check=True)
+        self.assertFalse(self.wt.exists())
+
+    def test_clean_keeps_a_commit_that_is_nowhere_else(self):
+        self.adopt()
+        self.intake_pr()  # nothing to fix: its approval counts as done
+        self.git("commit", "-q", "--allow-empty", "-m", "by hand", cwd=self.wt)
+        self.k("clean", refused="was not pushed")
+        self.git("push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}", cwd=self.wt)
+        self.k("clean")
+        self.assertFalse(self.wt.exists())
 
     def test_what_the_users_own_review_asks_for_needs_no_comment(self):
         self.adopt()

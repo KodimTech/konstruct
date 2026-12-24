@@ -429,6 +429,13 @@
 }
 
 @media (max-width: 760px) {
+  .confirm .nav button {
+    flex: 1;
+    min-height: 44px;
+    border: 1px solid var(--track);
+    border-radius: 6px;
+    text-align: center;
+  }
   .more button {
     grid-template-columns: minmax(0, 1fr) auto;
   }

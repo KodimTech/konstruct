@@ -119,10 +119,33 @@ esac
     def test_the_repos_of_a_ticket_in_order(self):
         self.assertEqual(self.merge(run={"needs": [{"repo": "/web", "name": "web", "files": [], "met": None}]}), stops("missing", repo="web"))
         self.needed_by_api()
+        adopted = {"ticket": "PR-7"}  # another name, and the same address
+        self.assertEqual(self.merge(run=adopted), stops("order", repo="api"))
+        self.assertEqual(self.merge(run={**adopted, "url": "https://example.com/2"}), MERGED)
+        self.needed_by_api()
         self.assertEqual(self.merge(), stops("order", repo="api"))
         self.assertEqual(self.merge(other="MERGED"), MERGED)
         self.needed_by_api(met={"waived": "no"})  # nothing was needed
         self.assertEqual(self.merge(), MERGED)
+
+    def test_the_order_is_not_lost_with_its_run(self):
+        """The run that says which repo goes first stays until its pull request is over."""
+        self.needed_by_api()
+        self.artifact("state.json", self.state)
+        api = self.run_dir.parent.parent / "api-1/SHOP-1"
+        code = f"import sys, json; sys.path.insert(0, {str(BOARD.parent)!r}); sys.dont_write_bytecode = True; import board; print(json.dumps(board.delete('api-1/SHOP-1')))"
+        (api / "state.json").write_text(json.dumps({**json.loads((api / "state.json").read_text()), "worktree": "/nonexistent"}))
+        delete = lambda: json.loads(subprocess.run([sys.executable, "-c", code], env=self.env, capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(delete()["error"], "github")  # it does not answer: nobody knows
+        self.github_says()
+        self.assertEqual(delete(), {"error": "order", "repo": "shop"})
+        with_pull = (api / "state.json").read_text()
+        (api / "state.json").write_text(json.dumps({**json.loads(with_pull), "pr": None, "status": "running"}))  # still building
+        self.assertEqual(delete(), {"error": "order", "repo": "shop"})
+        (api / "state.json").write_text(with_pull)
+        self.github_says(state="MERGED")
+        self.assertEqual(delete(), {"error": None})
+        self.assertFalse(api.exists())
 
     def test_only_the_boards_own_page_may_ask(self):
         self.github_says()

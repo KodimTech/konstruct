@@ -62,6 +62,11 @@ main {
   min-width: 0;
   container-type: inline-size;
 }
+@media (max-width: 760px) {
+  main {
+    padding-top: 20px;
+  }
+}
 h1 {
   margin: 0 0 6px;
   font: 600 clamp(24px, 3vw, 34px)/1.15 var(--narrow);
@@ -118,8 +123,8 @@ h2 {
   display: inline-block;
   padding: 1px 8px;
   border-radius: 4px;
-  background: color-mix(in srgb, var(--c) 16%, transparent);
-  color: var(--c);
+  background: color-mix(in srgb, var(--c, var(--soft)) 16%, transparent);
+  color: var(--c, var(--soft));
   font-weight: 600;
   font-size: 13px;
 }

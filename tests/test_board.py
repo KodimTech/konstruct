@@ -1,6 +1,8 @@
 """The board's server: what it serves, what it keeps, and what it never gives away."""
+import fcntl
 import json
 import re
+import subprocess
 import sys
 import unittest
 
@@ -106,6 +108,54 @@ class Answers(BoardBase):
         self.assertEqual(self.put(0, self.WORKS, tree="old"), 400)
         self.assertEqual(self.ask("/api/answer?run=../..&tree=abc&step=0", "POST", "{}", **self.PUBLIC)[0], 400)
         self.assertEqual(self.shown()["answers"], {"0": self.YES})
+
+
+class Deletes(BoardBase):
+    def setUp(self):
+        super().setUp()
+        self.intake()
+        self.serve()
+        self.path = f"/api/delete?run={self.shown()['id']}"
+
+    def test_a_run_and_its_worktree_but_not_its_branch(self):
+        self.assertEqual(self.ask_json(self.path, "POST", **self.ours), (200, {"error": None}))
+        self.assertEqual((self.run_dir.exists(), self.wt.exists(), self.ask_json("/api/runs")[1]["runs"]), (False, False, []))
+        self.assertIn("feat/fee", self.git("branch"))
+        self.assertEqual(self.ask(self.path, "POST", **self.ours)[0], 404)
+
+    def test_nothing_that_would_be_lost(self):
+        (self.wt / "calc.py").write_text("mine")
+        self.assertEqual(self.ask_json(self.path, "POST", **self.ours)[1], {"error": "unsaved", "worktree": str(self.wt), "files": ["calc.py"]})
+        self.assertEqual((self.shown()["status"], (self.wt / "calc.py").read_text()), ("running", "mine"))
+
+    def test_an_archived_run_leaves_the_worktree_to_the_new_one(self):
+        self.k("clean")
+        self.k("start", "--ticket", "SHOP-1", "--restart")
+        [old] = [p for p in self.run_dir.parent.iterdir() if p != self.run_dir]
+        (self.wt / "calc.py").write_text("mine")  # the new run is at work
+        self.assertEqual(self.ask_json(f"/api/delete?run={old.parent.name}/{old.name}", "POST", **self.ours)[1], {"error": None})
+        self.assertEqual((old.exists(), self.run_dir.exists(), (self.wt / "calc.py").read_text()), (False, True, "mine"))
+
+    def test_not_while_a_check_uses_it(self):
+        for name in (".check.lock", ".qa.lock"):
+            with open(self.run_dir / name, "w") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                self.assertIn("still running", self.ask_json(self.path, "POST", **self.ours)[1]["detail"])
+                self.k("clean", refused="still running")
+        self.assertTrue(self.wt.exists())
+
+    def test_never_waits_forever(self):
+        self.tool("git", "#!/bin/sh\nexec sleep 30\n")
+        id = f"{self.run_dir.parent.name}/{self.run_dir.name}"
+        code = f"import sys; sys.path.insert(0, {str(ROOT / 'scripts')!r}); sys.dont_write_bytecode = True; import board; board.konstruct.GIT_SECONDS = 0.2; print(board.delete({id!r}))"
+        r = subprocess.run([sys.executable, "-c", code], env=self.env, capture_output=True, text=True, timeout=20)
+        self.assertEqual((r.stdout.strip(), r.stderr, self.wt.exists()), ("{'error': 'stuck'}", "", True))
+
+    def test_only_a_run_and_only_from_the_page(self):
+        self.assertEqual(self.ask(self.path, "POST", Origin="https://evil.example")[0], 403)
+        for id in ("../..", "", self.run_dir.parent.name):
+            self.assertEqual(self.ask(f"/api/delete?run={id}", "POST", **self.ours)[0], 404)
+        self.assertTrue(self.run_dir.exists() and self.wt.exists())
 
 
 @unittest.skipUnless(sys.platform == "darwin", "launchd")

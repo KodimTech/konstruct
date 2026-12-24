@@ -1,7 +1,7 @@
 // The clients, their projects and their repos, each with its number of runs.
 import { el } from '../lib/dom.js'
 import { goTo, isInside } from '../model/address.js'
-import { isOpen } from '../model/run.js'
+import { isUnderWay } from '../model/situation.js'
 import { state } from '../model/state.js'
 
 const CHEVRON =
@@ -11,16 +11,37 @@ const folded = new Set(JSON.parse(localStorage.folded || '[]'))
 
 export function setUpSidebar() {
   const toggle = document.getElementById('toggle')
+  const phone = matchMedia('(max-width: 760px)')
+  let isMenuOpen = false // on a phone it is a menu over the tasks: closed until asked for, and again once a place is chosen
   const show = () => {
-    const isClosed = localStorage.sidebar === 'closed'
+    const isClosed = phone.matches ? !isMenuOpen : localStorage.sidebar === 'closed'
     document.querySelector('.app').classList.toggle('closed', isClosed)
     toggle.setAttribute('aria-expanded', !isClosed)
-    toggle.ariaLabel = toggle.title = isClosed ? 'Mostrar la barra lateral' : 'Ocultar la barra lateral'
+    const name = phone.matches ? 'el menú' : 'la barra lateral'
+    toggle.ariaLabel = toggle.title = `${isClosed ? 'Mostrar' : 'Ocultar'} ${name}`
   }
   toggle.onclick = () => {
-    localStorage.sidebar = localStorage.sidebar === 'closed' ? 'open' : 'closed'
+    if (phone.matches) isMenuOpen = !isMenuOpen
+    else localStorage.sidebar = localStorage.sidebar === 'closed' ? 'open' : 'closed'
     show()
   }
+  const closeMenu = () => {
+    isMenuOpen = false
+    show()
+  }
+  document.getElementById('nav').onclick = event => {
+    if (!event.target.closest('.fold')) closeMenu()
+  }
+  const aside = document.querySelector('aside')
+  aside.onclick = event => {
+    if (event.target === aside) closeMenu() // the shade over the page is part of it
+  }
+  aside.onkeydown = event => {
+    if (event.key !== 'Escape' || !isMenuOpen) return
+    closeMenu()
+    toggle.focus()
+  }
+  phone.onchange = show
   show()
 }
 
@@ -31,20 +52,23 @@ export function drawSidebar(current) {
   document.getElementById('nav').replaceChildren(all, ...clients)
 }
 
+// A level with a single thing inside says nothing: a client with one project goes on its line, and so does a lone repo.
 function clientNodes(current, client) {
   const place = { client }
   const projects = namesOf(reposIn(place), 'project')
+  if (projects.length === 1 && projects[0]) return projectNodes(current, { client, project: projects[0] }, client)
   return group(current, { kind: 'client', label: client || 'Sin clasificar', place }, () =>
     projects.flatMap(project => projectNodes(current, { client, project })),
   )
 }
 
-function projectNodes(current, place) {
-  const repos = () =>
-    reposIn(place)
-      .sort((a, b) => a.name.localeCompare(b.name))
-      .map(({ name, repo }) => node(current, { kind: 'repo', label: name, place: { ...place, repo } }))
-  return place.project ? group(current, { kind: 'project', label: place.project, place }, repos) : repos()
+function projectNodes(current, place, owner) {
+  const found = reposIn(place).sort((a, b) => a.name.localeCompare(b.name))
+  const kind = place.project && !owner ? 'repo deep' : 'repo'
+  const repos = () => found.map(({ name, repo }) => node(current, { kind, label: name, place: { ...place, repo } }))
+  if (!place.project) return repos()
+  const item = { kind: owner ? 'client' : 'project', label: place.project, owner, place }
+  return found.length === 1 ? [node(current, item)] : group(current, item, repos)
 }
 
 const reposIn = place => state.repos.filter(repo => isInside(repo, place))
@@ -55,15 +79,20 @@ const namesOf = (repos, key) =>
 
 const keyOf = place => JSON.stringify(place)
 
+// The page of a client or of a lone repo is also the one of the line that stands for it.
+const reposText = place => reposIn(place).map(repo => repo.repo).join()
+const isSamePlace = (a, b) =>
+  'client' in a && 'client' in b ? reposText(a) === reposText(b) : keyOf(a) === keyOf(b)
+
 const group = (current, item, inside) => [
   node(current, item, true),
   ...(folded.has(keyOf(item.place)) ? [] : inside()),
 ]
 
-function node(current, { kind, label, place }, isGroup = false) {
+function node(current, { kind, label, owner, place }, isGroup = false) {
   const runs = state.runs.filter(run => isInside(run, place))
-  const open = runs.filter(isOpen)
-  const isCurrent = keyOf(place) === keyOf(current)
+  const open = runs.filter(isUnderWay)
+  const isCurrent = isSamePlace(place, current)
   // A folded group stands in for what it hides: it is highlighted when you are inside it.
   const isHere = isCurrent || (folded.has(keyOf(place)) && isInside(current, place))
   return el(
@@ -73,9 +102,10 @@ function node(current, { kind, label, place }, isGroup = false) {
     el(
       'button',
       { 'aria-current': isCurrent, onclick: () => goTo(place) },
-      label,
+      el('span', label),
+      owner && el('span', { class: 'owner' }, owner),
       open.length > 0 && el('span', { class: 'dot', title: `${open.length} en curso` }),
-      el('small', runs.length),
+      runs.length > 0 && el('small', runs.length),
     ),
   )
 }

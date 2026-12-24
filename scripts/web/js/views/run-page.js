@@ -1,5 +1,5 @@
 // The page of a run: where it is, what happens now and what there is to read.
-import { el, fill, link, withKey } from '../lib/dom.js'
+import { el, link, refill } from '../lib/dom.js'
 import { corrections, count, date } from '../lib/format.js'
 import { inline } from '../lib/markdown.js'
 import { goTo } from '../model/address.js'
@@ -14,10 +14,8 @@ import { missingRepoText, opener } from './pieces.js'
 import { reviewPanel } from './review-panel.js'
 
 export function drawRunPage(run) {
-  const main = document.getElementById('main')
-  const focused = document.activeElement?.closest?.('main [data-key]')?.dataset.key
-  fill(
-    main,
+  refill(
+    document.getElementById('main'),
     breadcrumbs(run),
     el('h1', run.title),
     details(run),
@@ -27,7 +25,6 @@ export function drawRunPage(run) {
     reviewPanel(run),
     readingList(run),
   )
-  if (focused) withKey(main, focused)?.focus({ preventScroll: true })
 }
 
 export const placeOf = run => ({ client: run.client ?? '', project: run.project ?? '', repo: run.repo })

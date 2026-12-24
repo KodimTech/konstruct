@@ -51,6 +51,8 @@ FIXES = ("applies", "other_fix")  # verdicts that change the code without asking
 LESSON_FILES = ("conventions.md", "testing.md")  # what every agent reads before it writes or reviews
 MARK = github.MARK
 LOCAL_ONLY = (".konstruct", ".kickoff")  # folders a team may not want in its repository
+GIT_SECONDS = 20  # to look before cleaning: macOS stops a login service at the door of ~/Desktop until somebody answers its question on that screen
+REMOVE_SECONDS = 300  # a big worktree takes a while
 READY_SECONDS = 300  # a cold boot: the first bundle of a big front takes minutes
 RUNNER = Path(__file__).with_name("qa.config.js")
 PLAYWRIGHT = "1.64.1"
@@ -59,6 +61,10 @@ LANGUAGES = {"chat", "artifacts", "pr", "commit", "code", "tracker"}
 
 class Refused(Exception):
     pass
+
+
+class Stuck(Refused):
+    """Git does not answer."""
 
 
 class Down(Refused):
@@ -73,8 +79,11 @@ def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def git(cwd, *args, env=None):
-    r = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, env=env)
+def git(cwd, *args, env=None, timeout=None):
+    try:
+        r = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, env=env, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise Stuck(f"git {' '.join(args)}: no answer from {cwd} in {timeout} s")
     if r.returncode:
         raise Refused(f"git {' '.join(args)}: {r.stderr.strip() or r.stdout.strip()}")
     return r.stdout.strip()
@@ -825,6 +834,16 @@ def results_kept(run, ids, only, code):
     return kept
 
 
+@contextlib.contextmanager
+def no_browser_running(run):
+    with open(Path(run) / ".qa.lock", "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Refused("the browser checks of this run are still running; wait for them")
+        yield
+
+
 def check_qa(a):
     """Not under the run's check lock: it takes minutes and the two reviews close their stages meanwhile."""
     run = Path(a.run).resolve()
@@ -833,11 +852,7 @@ def check_qa(a):
         raise Refused("start the qa stage first")
     out, wt, timeout = run / "qa", s["worktree"], s["config"]["limits"]["command_timeout"]
     use_contracts(s)
-    with open(run / ".qa.lock", "w") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise Refused("the browser checks of this run are still running; wait for them")
+    with no_browser_running(run):
         # Read once and before anything else: the results are of this code, whatever changes from here on.
         code = {"tree": tree(wt), "others": other_repos(s), "spec": sha(run / "spec.json"), "round": s["round"]}
         tests, manual = checks_of(out, in_browser(run), timeout)
@@ -1193,6 +1208,7 @@ def finish(a, run, s, stage):
         s["guide"] = []
         if a.classification == "human" and not s.get("adopted"):  # its review belongs to who opened it
             need_guide(run, s)
+        s["delivered"] = git(wt, "rev-parse", "HEAD")  # a squash may leave it in no branch
         s.update(pr=a.pr, classification=a.classification, reasons=forced + (a.reason or "").splitlines())
     return "done"
 
@@ -1603,12 +1619,30 @@ def cmd_list(_):
     return [{"run": str(p.parent), **{k: s[k] for k in keys}} for p, s in sorted(runs, key=lambda x: x[1]["updated"], reverse=True)]
 
 
+def has_worktree(run, s):
+    """A restart moves the old run to another folder, and the new one uses the same worktree."""
+    return Path(run).resolve().name == slug(s["ticket"]) and Path(s["worktree"]).exists()
+
+
+def is_kept(s):
+    """Whether the last commit of an adopted run, which has no branch of its own, is somewhere else than in its worktree."""
+    ask = lambda *args: git(s["worktree"], *args, timeout=GIT_SECONDS)
+    return ask("rev-parse", "HEAD") in (s["base_sha"], s.get("delivered")) or bool(ask("for-each-ref", "--count=1", "--contains", "HEAD"))
+
+
 def cmd_clean(a):
-    s = read_json(Path(a.run) / "state.json")
-    if Path(s["worktree"]).exists():
-        if git(s["worktree"], "status", "--porcelain"):
+    with no_check_running(a.run), no_browser_running(a.run):
+        return clean(a.run)
+
+
+def clean(run):
+    """The caller holds the locks of its checks: they work in this worktree."""
+    s = read_json(Path(run) / "state.json")
+    has = has_worktree(run, s)
+    if has:
+        if git(s["worktree"], "status", "--porcelain", timeout=GIT_SECONDS):
             raise Refused(f"there is uncommitted work in {s['worktree']}")
-        if s.get("adopted") and s["stages"]["approve"]["status"] != "done" and git(s["worktree"], "rev-parse", "HEAD") != s["base_sha"]:
+        if s.get("adopted") and not is_kept(s):
             raise Refused(f"there is a commit in {s['worktree']} that was not pushed, and no branch keeps it")
         current = Path(s["repo"]) / ".konstruct" / "config.json"  # not the snapshot: a broken teardown must be fixable
         teardown = (read_json(current) if current.is_file() else s["config"])["worktree"].get("teardown")
@@ -1616,10 +1650,10 @@ def cmd_clean(a):
             code, out = execute(teardown, s["worktree"], s["config"]["limits"]["command_timeout"])
             if code:
                 raise Refused(f"worktree.teardown ended with {code}, so the worktree stays: {out[-600:]}")
-        git(s["repo"], "worktree", "remove", s["worktree"])
-    shutil.rmtree(Path(a.run) / "graph", ignore_errors=True)
-    abandon(Path(a.run), s)
-    return {"removed": s["worktree"], "kept": "branch and run history"}
+        git(s["repo"], "worktree", "remove", s["worktree"], timeout=REMOVE_SECONDS)
+    shutil.rmtree(Path(run) / "graph", ignore_errors=True)
+    abandon(Path(run), s)
+    return {"removed": s["worktree"] if has else None, "kept": "branch and run history"}
 
 
 def cmd_place(a):

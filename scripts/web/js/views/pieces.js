@@ -1,12 +1,9 @@
 // Pieces that several screens use.
-import { chip, el, foldable } from '../lib/dom.js'
+import { el, foldable } from '../lib/dom.js'
 import { hourWithSeconds, list } from '../lib/format.js'
 import { inline, markdown } from '../lib/markdown.js'
 import { goTo } from '../model/address.js'
-import { statusText, statusTone } from '../model/run.js'
 import { unfolded } from '../model/state.js'
-
-export const statusTag = run => chip(statusText(run), statusTone(run))
 
 const buildCommand = run => `/konstruct:run ${run.ticket}`
 
@@ -80,7 +77,7 @@ export function missingRepoText(run, need) {
     `${run.repo_name} cambió ${list(need.files)}: hace falta un PR en ${need.name}`,
     ...branch,
     '. ',
-    need.note && `${need.note}. `,
+    ...(need.note ? inline(`${need.note.replace(/\.$/, '')}. `) : []),
     'Ejecuta allí ',
     el('code', buildCommand(run)), // the other repo builds its part: nothing to fix there
   ]
