@@ -10,6 +10,8 @@ const TROUBLES = {
     const names = [...files.slice(0, SHOWN_FILES), ...(more > 0 ? [`${more} más`] : [])]
     return `Su worktree tiene ${count(files.length, 'archivo', 'archivos')} sin commit y se perderían: ${list(names)}. Guárdalos o descártalos en ${worktree} y vuelve a intentarlo.`
   },
+  order: ({ repo }) =>
+    `Su PR se une antes que el de ${repo}, y ese orden está escrito en esta tarea. Une o cierra primero este PR, o elimina antes la tarea de ${repo}.`,
   stuck: () =>
     'El worktree no responde. Si está en el Escritorio o en Documentos, macOS puede estar esperando tu permiso: acéptalo en la pantalla del Mac, o en Ajustes del Sistema, Privacidad y seguridad, Archivos y carpetas. Después vuelve a intentarlo.',
   missing: () => 'El board no encontró esta tarea.',

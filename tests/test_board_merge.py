@@ -128,6 +128,22 @@ esac
         self.needed_by_api(met={"waived": "no"})  # nothing was needed
         self.assertEqual(self.merge(), MERGED)
 
+    def test_the_order_is_not_lost_with_its_run(self):
+        """The run that says which repo goes first stays until its pull request is over."""
+        self.needed_by_api()
+        self.artifact("state.json", self.state)
+        api = self.run_dir.parent.parent / "api-1/SHOP-1"
+        code = f"import sys, json; sys.path.insert(0, {str(BOARD.parent)!r}); sys.dont_write_bytecode = True; import board; print(json.dumps(board.delete('api-1/SHOP-1')))"
+        def delete(**says):
+            self.github_says(**says)
+            return json.loads(subprocess.run([sys.executable, "-c", code], env=self.env, capture_output=True, text=True, check=True).stdout)
+        for waits in ("OPEN", "MERGED"):
+            state = json.loads((api / "state.json").read_text())
+            (api / "state.json").write_text(json.dumps({**state, "worktree": "/nonexistent"}))
+            # `other` is the second pull request the board asks about: the one that waits.
+            self.assertEqual(delete(other=waits), {"error": "order", "repo": "shop"} if waits == "OPEN" else {"error": None})
+        self.assertFalse(api.exists())
+
     def test_only_the_boards_own_page_may_ask(self):
         self.github_says()
         self.artifact("state.json", self.state)

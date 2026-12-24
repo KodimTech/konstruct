@@ -834,6 +834,16 @@ def results_kept(run, ids, only, code):
     return kept
 
 
+@contextlib.contextmanager
+def no_browser_running(run):
+    with open(Path(run) / ".qa.lock", "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Refused("the browser checks of this run are still running; wait for them")
+        yield
+
+
 def check_qa(a):
     """Not under the run's check lock: it takes minutes and the two reviews close their stages meanwhile."""
     run = Path(a.run).resolve()
@@ -842,11 +852,7 @@ def check_qa(a):
         raise Refused("start the qa stage first")
     out, wt, timeout = run / "qa", s["worktree"], s["config"]["limits"]["command_timeout"]
     use_contracts(s)
-    with open(run / ".qa.lock", "w") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise Refused("the browser checks of this run are still running; wait for them")
+    with no_browser_running(run):
         # Read once and before anything else: the results are of this code, whatever changes from here on.
         code = {"tree": tree(wt), "others": other_repos(s), "spec": sha(run / "spec.json"), "round": s["round"]}
         tests, manual = checks_of(out, in_browser(run), timeout)
@@ -1625,8 +1631,14 @@ def is_kept(s):
 
 
 def cmd_clean(a):
-    s = read_json(Path(a.run) / "state.json")
-    has = has_worktree(a.run, s)
+    with no_check_running(a.run), no_browser_running(a.run):
+        return clean(a.run)
+
+
+def clean(run):
+    """The caller holds the locks of its checks: they work in this worktree."""
+    s = read_json(Path(run) / "state.json")
+    has = has_worktree(run, s)
     if has:
         if git(s["worktree"], "status", "--porcelain", timeout=GIT_SECONDS):
             raise Refused(f"there is uncommitted work in {s['worktree']}")
@@ -1639,8 +1651,8 @@ def cmd_clean(a):
             if code:
                 raise Refused(f"worktree.teardown ended with {code}, so the worktree stays: {out[-600:]}")
         git(s["repo"], "worktree", "remove", s["worktree"], timeout=REMOVE_SECONDS)
-    shutil.rmtree(Path(a.run) / "graph", ignore_errors=True)
-    abandon(Path(a.run), s)
+    shutil.rmtree(Path(run) / "graph", ignore_errors=True)
+    abandon(Path(run), s)
     return {"removed": s["worktree"] if has else None, "kept": "branch and run history"}
 
 

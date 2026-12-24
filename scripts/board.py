@@ -228,12 +228,17 @@ def missing_repo(run, found):
     return next((need["name"] for need in run.get("needs") or [] if not need["met"] and not has_pull(need)), None)
 
 
-def repo_to_merge_first(run, found, pulls):
-    """The repo whose change forced this one, while it is not merged."""
-    def forced(need, other):
+def forces(other, run):
+    """The change of `other` made this repo change too, so it is merged first."""
+    def is_this(need):
         met = need["met"] or {}
         return need["repo"] == run["repo"] and not met.get("waived") and (is_same_ticket(other, run) or met.get("pr") == run["pr"])
-    first = [other for other in found if other["status"] != "abandoned" and any(forced(need, other) for need in other.get("needs") or [])]
+    return other["status"] != "abandoned" and any(is_this(need) for need in other.get("needs") or [])
+
+
+def repo_to_merge_first(run, found, pulls):
+    """The repo whose change forced this one, while it is not merged."""
+    first = [other for other in found if forces(other, run)]
     return next((other["repo_name"] for other in first if pulls.get(other.get("pr"), {}).get("state") != "MERGED"), None)
 
 
@@ -261,20 +266,32 @@ def merge(id):
 
 # --- deleting a run
 
+def repo_that_waits(run):
+    """A repo whose pull request the board may merge only after the one of this run, which is still open: the order is written in this run."""
+    places, is_over = read_places(), lambda other: pulls.get(other["pr"], {}).get("state") in ("MERGED", "CLOSED")
+    waiting = [other for other in runs() if other.get("pr") and places.get(other["repo"], {}).get("merge") and forces(run, other)]
+    if not run.get("pr") or not waiting:
+        return None
+    pulls = read_pulls([run, *waiting])
+    return None if is_over(run) else next((other["repo_name"] for other in waiting if not is_over(other)), None)
+
+
 def delete(id):
     """Delete a run and its worktree, unless work would be lost. None: there is no such run."""
     folder = run_folders().get(id)
     if not folder:
         return None
     try:
-        with konstruct.no_check_running(folder):
-            state = konstruct.read_json(folder / "state.json")
+        state = konstruct.read_json(folder / "state.json")
+        if waits := repo_that_waits(state):
+            return {"error": "order", "repo": waits}
+        with konstruct.no_check_running(folder), konstruct.no_browser_running(folder):
             if konstruct.has_worktree(folder, state):
                 worktree = state["worktree"]
                 status = subprocess.run(["git", "-C", worktree, "status", "--porcelain"], capture_output=True, text=True, timeout=konstruct.GIT_SECONDS)
                 if status.stdout:
                     return {"error": "unsaved", "worktree": worktree, "files": [line[3:] for line in status.stdout.splitlines()]}
-            konstruct.cmd_clean(argparse.Namespace(run=folder))
+            konstruct.clean(folder)
             shutil.rmtree(folder)
         return {"error": None}
     except (subprocess.TimeoutExpired, konstruct.Stuck):

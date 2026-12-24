@@ -1,4 +1,5 @@
 """The board's server: what it serves, what it keeps, and what it never gives away."""
+import fcntl
 import json
 import re
 import subprocess
@@ -134,6 +135,14 @@ class Deletes(BoardBase):
         (self.wt / "calc.py").write_text("mine")  # the new run is at work
         self.assertEqual(self.ask_json(f"/api/delete?run={old.parent.name}/{old.name}", "POST", **self.ours)[1], {"error": None})
         self.assertEqual((old.exists(), self.run_dir.exists(), (self.wt / "calc.py").read_text()), (False, True, "mine"))
+
+    def test_not_while_a_check_uses_it(self):
+        for name in (".check.lock", ".qa.lock"):
+            with open(self.run_dir / name, "w") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                self.assertIn("still running", self.ask_json(self.path, "POST", **self.ours)[1]["detail"])
+                self.k("clean", refused="still running")
+        self.assertTrue(self.wt.exists())
 
     def test_never_waits_forever(self):
         self.tool("git", "#!/bin/sh\nexec sleep 30\n")
