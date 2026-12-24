@@ -22,13 +22,12 @@ class BoardBase(Base):
             held = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             try:
                 held.bind(("127.0.0.1", port))
-            except OSError:  # another test has it
+                socket.create_server(("127.0.0.1", port)).close()  # as the board will
+            except OSError:  # another test has it, or another program
                 held.close()
                 continue
             self.addCleanup(held.close)
-            with socket.socket() as probe:
-                if probe.connect_ex(("127.0.0.1", port)):  # nobody else listens there
-                    return str(port)
+            return str(port)
         self.fail("no free port for the board")
 
     def board(self, action):
