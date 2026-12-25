@@ -49,6 +49,7 @@ Líneas de `main` en `4243e8c`. Qué hace cada parte del board: `README.md`, sec
 - Los textos que ve la persona van en español; código, comentarios y mensajes de la CLI, en inglés.
 - Sin punto y coma, comillas simples, 2 espacios, `function` para lo principal y flechas para lo corto.
 - Los colores salen de las variables de `css/base.css:3`, que tienen modo oscuro. Una hoja nueva se enlaza en `index.html`.
+- Un dato vacío no es un «sí», y el texto no afirma lo que no se sabe: con `run.pr` nulo la entrega es un commit, sin PR que unir; sin `pullOf(run)`, GitHub no ha contestado; con `merge` nulo, el board no sabe si algo frena el PR (`scripts/web/js/model/stage-result.js:56`, `scripts/web/js/model/comments.js:38`).
 
 ## Agentes y skills
 
