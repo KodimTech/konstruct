@@ -3,7 +3,7 @@ import { corrections, count, list, uncapitalize } from '../lib/format.js'
 import { answersOf } from './answers.js'
 import { commentsState, isUnanswered, unseenCount, waitingText } from './comments.js'
 import { stageName } from './labels.js'
-import { stopText } from './merge.js'
+import { mergeOffer, stopText } from './merge.js'
 import { missingRepos, missingText, relatedRuns } from './related.js'
 import { isDraft, reviewProgress } from './review.js'
 import { commentsOf, isOpen, isSafe, needsPermission, stagesOf } from './run.js'
@@ -69,8 +69,9 @@ export function currentStatus(run) {
   const { kind, tone, title } = situationOf(run) || {}
   if (kind in PHASE_OF) return { phase: PHASE_OF[kind], text: title, tone }
   if (missing.length) {
-    const isStarted = need => relatedRuns(run).some(other => other.repo === need.repo)
-    return { phase: missing.every(isStarted) ? 'working' : 'turn', text: missingText(run), tone: 'changes' }
+    const isWorking = other => situationOf(other)?.tone === 'running'
+    const isOnItsWay = need => relatedRuns(run).some(other => other.repo === need.repo && isWorking(other))
+    return { phase: missing.every(isOnItsWay) ? 'working' : 'turn', text: missingText(run), tone: 'changes' }
   }
   return kind === 'nothing' ? { phase: 'over', text: 'PR de otros', tone } : reviewStatus(run)
 }
@@ -86,8 +87,11 @@ function reviewStatus(run) {
     }
     if (fixes) return { phase: 'turn', text: `Falta pedir ${corrections(fixes)}`, tone: 'changes' }
   }
+  if (!run.pr) return { phase: 'over', text: 'Entregada sin PR', tone: 'done' }
   const stop = stopText(run) || (isDraft(run) && 'Todavía es un borrador.')
   if (stop) return { phase: 'ready', text: `Por unir: ${uncapitalize(stop).slice(0, -1)}`, tone: 'changes' }
+  // Without an offer the board does not know whether something stops it.
+  if (!mergeOffer(run)) return { phase: 'ready', text: 'Falta unir el PR', tone: 'pending' }
   return { phase: 'ready', text: 'Listo para unir', tone: 'done' }
 }
 

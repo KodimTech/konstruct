@@ -140,6 +140,24 @@ answer([list(api), list(api, web), list(api, { ...web, pr: 'https://x' }), show(
         self.assertHides(met, "Espera a")
         self.assertShows(shown, "Prueba la app en un navegador", "También en")
 
+    def test_waiting_for_a_repo_where_no_agent_works_is_up_to_the_person(self):
+        """The change of `api` needs others: it is only under way while the agents work in every repo that has no pull request yet."""
+        need = lambda name: {"repo": f"/{name}", "name": name, "branch": "feat/x", "files": ["schema.graphql"], "met": None}
+        run = lambda name, base, **over: {**base, "id": name, "repo": f"/{name}", "repo_name": name, "pr": None, **over}
+        working, stopped = run("web", STARTED), run("web", a_run("blocked", []))
+        asks = run("web", FIXING, lessons=[LESSON])
+        unpublished = run("web", DELIVERED, classification="safe")
+        cases = [
+            ("the agents work", ["web"], [working], "En curso"), ("stopped", ["web"], [stopped], "Te toca"),
+            ("waits for permission", ["web"], [asks], "Te toca"), ("ended without a PR", ["web"], [unpublished], "Te toca"),
+            ("one of two is stopped", ["web", "ios"], [working, {**stopped, "id": "ios", "repo": "/ios"}], "Te toca"),
+            ("stopped once, and now they work", ["web"], [{**stopped, "id": "old"}, working], "En curso")]
+        lists = self.draw("answer(args[0].map(runs => show(runs, {}, '#repo=/api')))",
+                          [[{**run("api", DELIVERED, needs=[need(name) for name in names]), "pr": "https://x"}, *others] for _, names, others, _ in cases])
+        for (name, _, _, phase), shown in zip(cases, lists, strict=True):
+            with self.subTest(name):
+                self.assertShows(shown, "Espera a web", *(f"{title} {int(title == phase)}" for title in ("Te toca", "En curso")))
+
     def test_adopted_prs_of_one_ticket_go_together(self):
         """Their names differ, PR-7 and PR-8: the address of the ticket joins them, with what was tried before in the same repo."""
         place = {"client": "Acme", "project": "Store"}
@@ -169,6 +187,14 @@ answer([...args.map(run => list(run)), list(args[2], 'MERGED')])""", *runs)
         self.assertShows(over, "Terminadas 1", "PR de otros")
         self.assertShows(merged, "Terminadas 1", "PR unido")
 
+    def assertPhases(self, cases):
+        """Each case: the run, what GitHub says of its pull request, and the phase and the label it must have."""
+        got = self.js("""
+const { state } = await import('./model/state.js'), { currentStatus } = await import('./model/situation.js')
+answer(args[0].map(([run, pull]) => { Object.assign(state, { runs: [run], pulls: pull ? { r: pull } : {} }); const { phase, text } = currentStatus(run); return [phase, text] }))""",
+                      [[run, pull] for run, pull, *_ in cases])
+        self.assertEqual(got, [want for _, _, *want in cases])
+
     def test_the_phase_says_who_has_to_do_something(self):
         """A delivered pull request is not over until it is merged or closed."""
         guide = lambda *answers: {**DELIVERED, "answers": {str(i): a for i, a in enumerate(answers)}}
@@ -179,15 +205,23 @@ answer([...args.map(run => list(run)), list(args[2], 'MERGED')])""", *runs)
             (busy, None, "working", "En curso: Security Review y Code Review"), (a_run("blocked", []), None, "turn", "Detenida en Intake: te necesita"),
             (guide(), open_, "turn", "Falta tu revisión: 2 puntos"), (guide(yes), open_, "turn", "Falta tu revisión: 1 de 2 puntos"),
             ({**DELIVERED, "guide": []}, open_, "turn", "Falta tu revisión"), (guide(yes, fix), open_, "turn", "Falta pedir 1 corrección"),
-            (guide(yes, yes), open_, "ready", "Listo para unir"), (guide(yes, yes), draft, "ready", "Por unir: todavía es un borrador"),
-            (safe, open_, "ready", "Listo para unir"), (safe, {**open_, "merge": {"stop": "ci_failed"}}, "ready", "Por unir: el CI falla"),
+            (guide(yes, yes), open_, "ready", "Falta unir el PR"), (guide(yes, yes), draft, "ready", "Por unir: todavía es un borrador"),
+            # Only where the board merges it knows that nothing stops the pull request.
+            (safe, {**open_, "merge": None}, "ready", "Falta unir el PR"), (safe, None, "ready", "Falta unir el PR"),
+            (safe, {**open_, "merge": {"stop": None}}, "ready", "Listo para unir"), (safe, {**open_, "merge": {"stop": "ci_failed"}}, "ready", "Por unir: el CI falla"),
             (safe, pull("T1"), "turn", "Hay 1 comentario sin revisar en el PR"), (guide(), pull(state="MERGED"), "over", "PR unido"),
             (a_run("abandoned", []), None, "over", "Abandonada")]
-        got = self.js("""
-const { state } = await import('./model/state.js'), { currentStatus } = await import('./model/situation.js')
-answer(args[0].map(([run, pull]) => { Object.assign(state, { runs: [run], pulls: pull ? { r: pull } : {} }); const { phase, text } = currentStatus(run); return [phase, text] }))""",
-                      [[run, pull] for run, pull, *_ in cases])
-        self.assertEqual(got, [want for _, _, *want in cases])
+        self.assertPhases(cases)
+
+    def test_a_delivery_without_a_pr_is_over_once_it_is_reviewed(self):
+        """Where nobody allowed pull requests the delivery is a commit: there is nothing to merge."""
+        local = {**DELIVERED, "pr": None}
+        yes, fix = {"label": "Yes"}, {"label": "No", "fix": True}
+        self.assertPhases([
+            ({**local, "classification": "safe"}, None, "over", "Entregada sin PR"),
+            ({**local, "answers": {"0": yes, "1": yes}}, None, "over", "Entregada sin PR"),
+            (local, None, "turn", "Falta tu revisión: 2 puntos"),
+            ({**local, "answers": {"0": yes, "1": fix}}, None, "turn", "Falta pedir 1 corrección")])
 
     def test_filters_by_phase_and_project(self):
         """Each one keeps the other, and a ticket is found by the phase of any of its repos."""
@@ -216,6 +250,17 @@ answer([list(''), list('#status=working'), list('#status=working&client=Acme&pro
         self.assertShows(unplaced, "Loose")
         self.assertHides(unplaced, "Cart")
         self.assertEqual(hashes, ["#client=Acme&project=Law&status=working", "#client=Acme&project=Shop&status=working", "#client=Acme&project=Shop", "#status=working%2Cturn", "#status=working", "#client=&status=turn", "#status=turn"])
+
+    def test_opening_a_task_keeps_the_filter_of_the_last_list(self):
+        """The sidebar goes back to the list as it was, with its filter or without any."""
+        hashes = self.draw("""
+const backFrom = list => {
+  for (const hash of [list, '#run=r', '#run=r']) show(args, {}, hash) // the open task is drawn again with every change
+  byId.nav.childNodes[0].childNodes[0].onclick()
+  return location.hash
+}
+answer([backFrom('#status=working'), backFrom('#')])""", STARTED)
+        self.assertEqual(hashes, ["#status=working", "#"])
 
     def test_a_run_joins_the_groups_it_connects(self):
         place = {**ATTENDED, "client": "Acme", "project": "Store"}
