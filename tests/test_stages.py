@@ -1,4 +1,7 @@
 """The line from the ticket to the reviews: what each stage must prove before the next one."""
+import base64
+import fcntl
+import hashlib
 import json
 import unittest
 
@@ -115,6 +118,103 @@ class Review(Base):
         self.k("stage", "review", "done", "--verdict", "changes")
         self.k("stage", "review", "start", refused="--user-decision")
         self.k("stage", "review", "start", "--user-decision", self.text("it is fine"))
+
+
+class OlderVersion(Base):
+    """A run that began when the line still had `verify`, the stage that broke the code on purpose."""
+
+    def setUp(self):
+        super().setUp()
+        self.to_review()
+        self.calc, self.journal = self.wt / "calc.py", self.run_dir / "mutating.json"
+
+    def killed_check(self):
+        """What `check mutate` left when it was killed: the code broken, and how it was in a journal."""
+        original = self.calc.read_bytes()
+        broken = original.replace(b"* 10", b"* 11")
+        self.assertNotEqual(broken, original)
+        self.calc.write_bytes(broken)
+        self.artifact("mutating.json", {"path": str(self.calc), "original": base64.b64encode(original).decode(),
+                                        "mutated": hashlib.sha256(broken).hexdigest()})
+
+    def verify(self, status):
+        """Leaves `verify` like this, in its old place: before `approve`."""
+        stages = self.k("show")["stages"]
+        approve = stages.pop("approve")
+        self.edit_state(stages={**stages, "verify": {"status": status, "note": "It noticed 3 of 3."}, "approve": approve})
+
+    def test_a_stage_puts_back_the_code_that_a_killed_check_left_broken(self):
+        self.killed_check()
+        self.k("stage", "security", "done", "--verdict", "approved")
+        self.assertEqual(self.calc.read_text(), "def fee(x):\n    return x * 10 // 100\n")
+        self.assertFalse(self.journal.exists())
+
+    def test_a_repair_puts_back_the_code_that_a_killed_check_left_broken(self):
+        self.k("stage", "security", "done", "--verdict", "approved")
+        self.k("stage", "review", "done", "--verdict", "changes")
+        self.killed_check()
+        self.repair()
+        self.assertEqual(self.calc.read_text(), "def fee(x):\n    return x * 10 // 100\n")
+
+    def test_what_someone_did_after_the_killed_check_is_never_undone(self):
+        self.k("stage", "security", "done", "--verdict", "approved")
+        self.k("stage", "review", "done", "--verdict", "changes")
+        self.killed_check()
+        self.calc.write_text("def fee(x):\n    return x * 10 // 100 + 1\n")
+        self.repair()
+        self.assertEqual(self.calc.read_text(), "def fee(x):\n    return x * 10 // 100 + 1\n")
+        self.assertFalse(self.journal.exists(), "the journal would undo a later change")
+        self.killed_check()
+        self.calc.unlink()
+        self.k("stage", "spec", "start")
+        self.assertFalse(self.calc.exists())
+        self.assertFalse(self.journal.exists(), "the journal would undo a later change")
+
+    def test_start_puts_back_the_code_that_a_killed_check_left_broken(self):
+        self.approve_reviews()
+        self.killed_check()
+        self.start()  # what comes next may be to show the code to the user, which takes no lock
+        self.assertEqual(self.calc.read_text(), "def fee(x):\n    return x * 10 // 100\n")
+        self.assertFalse(self.journal.exists())
+
+    def test_start_answers_and_touches_nothing_while_a_check_is_alive(self):
+        self.killed_check()
+        broken = self.calc.read_text()
+        with open(self.run_dir / ".check.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertEqual(self.start()["mode"], "resume")
+        self.assertEqual(self.calc.read_text(), broken)
+        self.assertTrue(self.journal.exists())
+
+    def test_start_goes_on_by_a_stage_that_still_exists(self):
+        self.approve_reviews()
+        for status in ("pending", "running", "blocked"):
+            self.verify(status)
+            stages = self.start()["state"]["stages"]
+            self.assertEqual([n for n, x in stages.items() if x["status"] != "done"], ["approve"])
+
+    def test_repair_does_not_wait_for_a_stage_that_nobody_can_finish(self):
+        self.k("stage", "security", "done", "--verdict", "approved")
+        self.k("stage", "review", "done", "--verdict", "changes")
+        self.verify("running")
+        self.assertEqual(self.repair()["next"], "spec")
+        self.assertNotIn("verify", self.k("show")["stages"])
+
+    def test_a_verify_that_asked_for_changes_is_kept_until_a_repair(self):
+        self.verify("changes")
+        self.approve_reviews()
+        stages = self.start()["state"]["stages"]
+        self.assertEqual([n for n, x in stages.items() if x["status"] != "done"], ["verify", "approve"])
+        self.assertEqual(self.repair()["next"], "spec")
+        self.assertNotIn("verify", self.k("show")["stages"])
+
+    def test_a_finished_verify_is_kept_until_a_repair(self):
+        self.verify("done")
+        self.assertEqual(self.start()["state"]["stages"]["verify"]["note"], "It noticed 3 of 3.")
+        self.approve_reviews()
+        self.assertEqual(self.k("show")["stages"]["verify"]["note"], "It noticed 3 of 3.")
+        self.repair()
+        self.assertNotIn("verify", self.k("show")["stages"])  # pending again, nobody could finish it
 
 
 class Risk(Base):

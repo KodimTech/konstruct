@@ -6,6 +6,7 @@ $KONSTRUCT_HOME), never in the repository. Agents produce work; this script
 decides whether a stage may advance. Python 3.10+, macOS or Linux.
 """
 import argparse
+import base64
 import concurrent.futures
 import contextlib
 import fcntl
@@ -117,6 +118,11 @@ def write_json(path, data):
     os.replace(tmp, path)  # the board reads while we write
 
 
+def drop_old_stages(s):
+    """A run of an older version may have a `verify` stage: with a verdict it stays until a `repair`; without one, nobody can finish it now."""
+    s["stages"] = {n: x for n, x in s["stages"].items() if n in STAGES or x["status"] in ("done", "changes")}
+
+
 @contextlib.contextmanager
 def state_of(run):
     """Load the state under a lock and save it if the block does not raise."""
@@ -126,9 +132,9 @@ def state_of(run):
     with open(run / ".lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         s = read_json(run / "state.json")
+        drop_old_stages(s)
         yield s
-        # A run of an older version has a `verify` stage, which nobody will finish now.
-        s["stages"] = {n: x for n, x in s["stages"].items() if n in STAGES or x["status"] == "done"}
+        drop_old_stages(s)  # `repair` may have left a finished one pending
         stages = s["stages"].values()
         s["status"] = (
             "done" if s["stages"]["approve"]["status"] == s["stages"]["intake"]["status"] == "done"
@@ -514,6 +520,9 @@ def cmd_start(a):
                 with state_of(run) as s:
                     s["config"], s["stages"], setup = config, stages_for(config, s.get("adopted")), config["worktree"].get("setup")
                 copy_ignored(repo, Path(s["worktree"]), config["worktree"].get("copy", []))
+            drop_old_stages(s)
+            with contextlib.suppress(Refused), no_check_running(run):  # it puts back what an older version left broken
+                pass
             graph = run_graph(run, s) if Path(s["worktree"]).is_dir() else None  # delivered and cleaned
             return {"mode": "resume", "run": str(run), "graph": graph, "setup": setup, "companions": companions(repo, s["config"], a.ticket), "state": s}
         if Path(s["worktree"]).exists():
@@ -981,7 +990,7 @@ def side_by_side(jobs, parallel):
 
 @contextlib.contextmanager
 def no_check_running(run):
-    """Hold the run's check lock."""
+    """Hold the run's check lock, after undoing what a killed check of an older version left broken."""
     run = Path(run)
     if not run.is_dir():
         raise Refused(f"no run at {run}")
@@ -990,6 +999,13 @@ def no_check_running(run):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise Refused("a check of this run is still running; wait for it")
+        pending = run / "mutating.json"  # only older versions, which broke the code on purpose, leave it
+        if pending.exists():
+            m = read_json(pending)
+            path = Path(m["path"])
+            if path.is_file() and sha(path) == m["mutated"]:  # anything else is someone's work
+                path.write_bytes(base64.b64decode(m["original"]))
+            pending.unlink()
         yield
 
 
