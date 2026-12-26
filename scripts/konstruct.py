@@ -60,9 +60,9 @@ PLAYWRIGHT = "1.64.1"
 TESTS_RAN = re.compile(  # the summary of a runner that ran at least one test; jest and vitest also count files, which may not even load, and jest a total with the skipped ones
     r"(?m)^(?!\s*Test (?:Suites|Files)\b).*\b[1-9]\d* (?:passed|failed|examples?|runs|tests?)\b")
 NONE_RAN = re.compile(  # a runner saying it ran no test: they exit 0 when the name filter matches nothing
-    r"(?m)\b0 examples, 0 failures|\b0 runs, 0 assertions|\bRan 0 tests in|\[no tests to run\]|^\s*0 passing\b"
+    r"(?m)\b0 examples, 0 failures|\b0 runs, 0 assertions|\bRan 0 tests in|\[no tests to run\]|\[no test files\]|^\s*0 passing\b"
     r"|^\s*Tests:?\s+(?:no tests\b|(?:\d+ (?:skipped|todo)(?:, | \| | ))*(?:\d+ total|\(\d+\)))"  # jest and vitest
-    r"|\bNo tests found, exiting with code 0")  # jest with --passWithNoTests
+    r"|\bNo test(?:s| files) found, exiting with code 0")  # jest and vitest with --passWithNoTests
 SOME_RAN = re.compile(r"(?m)^ok\s(?!.*\[no tests to run\])|\b[1-9]\d* passing\b")  # go and mocha, unknown to TESTS_RAN
 NO_TESTS = "the runner says it ran no test: fix what `run` selects"
 LIVE = set()  # process groups of the commands under way, to stop them all with the check
