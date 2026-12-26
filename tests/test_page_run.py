@@ -223,6 +223,25 @@ answer(args[0].map(([run, pull]) => { Object.assign(state, { runs: [run], pulls:
             (local, None, "turn", "Falta tu revisión: 2 puntos"),
             ({**local, "answers": {"0": yes, "1": fix}}, None, "turn", "Falta pedir 1 corrección")])
 
+    def test_an_attended_pr_of_somebody_else_is_over(self):
+        """Its review belongs to who opened it. The list and the steps of the task say the same."""
+        fixed = {**ATTENDED, "adopted": True, "guide": [], "comments": {"T1": {**JUDGED, "approved": True}}}
+        needs = [{"repo": "/web", "name": "web", "branch": "feat/x", "files": ["schema.graphql"], "met": None}]
+        cases = [
+            ("nothing is left", fixed, pull("T1"), "over", "PR de otros"),
+            ("a new comment", fixed, pull("T1", "T2"), "turn", "Hay 1 comentario sin revisar en el PR"),
+            ("another repo has no PR", {**fixed, "needs": needs}, pull("T1"), "turn", "Espera a web"),
+            ("another repo has no PR and nothing was fixed", {**fixed, "needs": needs, "classification": None}, pull("T1"), "turn", "Espera a web"),
+            ("a guide with one answer of two", {**fixed, "guide": DELIVERED["guide"]}, pull("T1"), "turn", "Falta tu revisión: 1 de 2 puntos"),
+            ("the PR is konstruct's", {**fixed, "adopted": False}, pull("T1"), "turn", "Falta tu revisión")]
+        found = self.draw("""
+const { currentStatus } = await import('./model/situation.js')
+answer(args[0].map(([run, pull]) => { const page = show([run], { r: pull }), { phase, text } = currentStatus(run); return [phase, text, page.includes('Lo une quien lo abrió')] }))""",
+                          [[run, pull] for _, run, pull, *_ in cases])
+        for (name, _, _, phase, text), got in zip(cases, found, strict=True):
+            with self.subTest(name):
+                self.assertEqual(got, [phase, text, phase == "over"])
+
     def test_filters_by_phase_and_project(self):
         """Each one keeps the other, and a ticket is found by the phase of any of its repos."""
         law, shop = {"client": "Acme", "project": "Law"}, {"client": "Acme", "project": "Shop"}
@@ -250,6 +269,19 @@ answer([list(''), list('#status=working'), list('#status=working&client=Acme&pro
         self.assertShows(unplaced, "Loose")
         self.assertHides(unplaced, "Cart")
         self.assertEqual(hashes, ["#client=Acme&project=Law&status=working", "#client=Acme&project=Shop&status=working", "#client=Acme&project=Shop", "#status=working%2Cturn", "#status=working", "#client=&status=turn", "#status=turn"])
+
+    def test_two_projects_that_read_the_same_are_two_options(self):
+        """A name may have a slash. Each option has its own key too, or it would lose the focus to the other when the list is drawn again."""
+        runs = [{**STARTED, "id": repo, "repo": f"/{repo}", "ticket": repo, "client": client, "project": project} for repo, client, project in (("one", "A / B", "C"), ("two", "A", "B / C"))]
+        options, keys = self.draw("""
+const find = (node, isWanted) => (node.childNodes || []).flatMap(child => [...(isWanted(child) ? [child] : []), ...find(child, isWanted)])
+show(args, {}, '')
+const [menu] = find(byId.main, node => node.attributes?.includes('data-menu="menu-Proyecto"'))
+const buttons = find(menu || {}, node => node.tagName === 'BUTTON')
+const keyOf = button => button.attributes.split(' aria-pressed=')[0]
+answer([buttons.map(button => { button.onclick(); return [button.text.trim().replace(/ +/g, ' '), location.hash] }), new Set(buttons.map(keyOf)).size])""", *runs)
+        self.assertEqual(options, [["Todos 2", "#"], ["B / C 1", "#client=A&project=B+%2F+C"], ["C 1", "#client=A+%2F+B&project=C"]])
+        self.assertEqual(keys, 3)
 
     def test_opening_a_task_keeps_the_filter_of_the_last_list(self):
         """The sidebar goes back to the list as it was, with its filter or without any."""

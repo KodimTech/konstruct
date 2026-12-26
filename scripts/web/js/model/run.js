@@ -29,3 +29,9 @@ export const needsPermission = run =>
   !owesRetro(run)
 
 export const isSafe = run => run.classification === 'safe' && !missingRepos(run).length
+
+// A delivered pull request that whoever opened it merges: konstruct only attended its comments, and left no guide to follow.
+export const isOfOthers = run =>
+  run.status === 'done' &&
+  !missingRepos(run).length &&
+  (!run.classification || (run.adopted && !run.guide?.length))

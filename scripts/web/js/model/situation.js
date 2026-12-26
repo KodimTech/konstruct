@@ -6,7 +6,7 @@ import { stageName } from './labels.js'
 import { mergeOffer, stopText } from './merge.js'
 import { missingRepos, missingText, relatedRuns } from './related.js'
 import { isDraft, reviewProgress } from './review.js'
-import { commentsOf, isOpen, isSafe, needsPermission, stagesOf } from './run.js'
+import { commentsOf, isOfOthers, isOpen, isSafe, needsPermission, stagesOf } from './run.js'
 import { pullOf } from './state.js'
 import { currentStep } from './steps.js'
 
@@ -73,7 +73,7 @@ export function currentStatus(run) {
     const isOnItsWay = need => relatedRuns(run).some(other => other.repo === need.repo && isWorking(other))
     return { phase: missing.every(isOnItsWay) ? 'working' : 'turn', text: missingText(run), tone: 'changes' }
   }
-  return kind === 'nothing' ? { phase: 'over', text: 'PR de otros', tone } : reviewStatus(run)
+  return isOfOthers(run) ? { phase: 'over', text: 'PR de otros', tone: 'pending' } : reviewStatus(run)
 }
 
 function reviewStatus(run) {

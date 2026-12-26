@@ -91,12 +91,15 @@ const statusOf = phases => phases.length > 0 && { status: phases.join() }
 
 // Only the projects with tasks, each with how many it has in the chosen phases. A client on screen marks all of its projects.
 function projectFilter(place, chosen, phases) {
-  const projects = [...new Map(state.runs.map(run => [projectOf(run), run]))]
-    .map(([title, { client, project }]) => ({
-      title,
-      name: project || title,
-      client,
-      place: client ? { client, project: project ?? '' } : { client: '' },
+  const placeOf = ({ client, project }) => (client ? { client, project: project ?? '' } : { client: '' })
+  // By the client and the project apart: "A / B" with "C" and "A" with "B / C" have the same title.
+  const projects = [...new Map(state.runs.map(run => [JSON.stringify(placeOf(run)), run]))]
+    .map(([key, run]) => ({
+      key,
+      title: projectOf(run),
+      name: run.project || projectOf(run),
+      client: run.client,
+      place: placeOf(run),
     }))
     .sort((a, b) => !a.client - !b.client || a.name.localeCompare(b.name))
   if (projects.length < 2) return null
@@ -106,7 +109,7 @@ function projectFilter(place, chosen, phases) {
     const isOn = 'client' in place && isInside({ ...project.place, repo: place.repo }, place)
     const to = { ...project.place, ...statusOf(chosen) }
     const label = isRepeated(project) ? project.title : project.name
-    return filterButton({ key: project.title, isOn, to, title: project.title }, label, countIn(project.place))
+    return filterButton({ key: project.key, isOn, to, title: project.title }, label, countIn(project.place))
   })
   const all = { key: 'project-all', isOn: !('client' in place), to: { ...statusOf(chosen) } }
   const value = 'client' in place ? place.project || place.client || 'Sin clasificar' : 'Todos'
