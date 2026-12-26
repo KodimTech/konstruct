@@ -12,8 +12,8 @@ Intake → Spec Writer → Builder ─┬→ Security Review ─┬→ Approver 
 | Etapa | Qué hace | Qué se comprueba por script |
 | --- | --- | --- |
 | Intake | Lee el ticket y el código, y escribe el brief en el formato de `/shipit:task-create` | Hay criterios de aceptación y rama |
-| Spec Writer | Escribe el spec y sus tests antes que el código. Si una revisión o QA encuentra algo, escribe el test que lo demuestra y le dice al Builder qué hacer en esa ronda | Cada criterio tiene test, y cada test falla con el mensaje previsto |
-| Builder | Escribe el cambio mínimo que pasa los tests | Ni los tests ni `spec.json` cambiaron; pasan ellos y los comandos del repo. Un test que ya pasó sobre ese mismo código no se repite; los comandos del repo, siempre |
+| Spec Writer | Escribe el spec y sus tests antes que el código. Si una revisión o QA encuentra algo, escribe el test que lo demuestra y le dice al Builder qué hacer en esa ronda | Cada criterio tiene test, y cada test falla con el mensaje previsto. En una corrección no se repiten aquí los que ya pasaban y nadie tocó: corren todos después, sobre el código final |
+| Builder | Escribe el cambio mínimo que pasa los tests | Ni los tests ni `spec.json` cambiaron; pasan ellos y los comandos del repo. Un test que ya pasó sobre ese mismo código no se repite; los comandos del repo, siempre. Un comando cuyo runner dice que no corrió ningún test no cuenta |
 | Security Review | Audita el cambio y lo que conecta con él. Va a la vez que Code Review y QA, y sus hallazgos se corrigen juntos | El código revisado es el construido |
 | Code Review | `ponytail-review`, las convenciones del repo, los casos límite y los tests que faltan. Un permiso, dinero o datos que se puedan perder sin un test que lo note es motivo de cambios | Igual |
 | QA | Solo si el repo lo pide: usa la app con Playwright, sin abrir nada en pantalla, y graba un video por criterio | Cada criterio que se ve en pantalla se comprobó o dice por qué no; lo que falla vuelve al Spec Writer |

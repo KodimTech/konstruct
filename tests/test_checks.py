@@ -1,4 +1,6 @@
 """`check red` and `check green`: what they repeat, side by side and when they are stopped."""
+import json
+import shlex
 import signal
 import subprocess
 import sys
@@ -37,8 +39,8 @@ class Checks(Base):
     def test_a_round_that_only_changes_tests_runs_each_criterion_once(self):
         ran = self.rounds()
         self.touch("test_two.py")
-        self.assertEqual(ran("red"), ["AC1", "AC2"])  # AC1 may depend on the file that changed, whoever names it
-        self.assertEqual(ran("green"), [])
+        self.assertEqual(ran("red"), ["AC2"])
+        self.assertEqual(ran("green"), ["AC1"])  # AC1 may depend on the file that changed, whoever names it
         self.assertEqual(ran("red"), [])
 
     def test_a_criterion_that_uses_the_test_file_of_another_one_runs_again(self):
@@ -48,7 +50,8 @@ class Checks(Base):
         two.write_text("TEN = 10\n" + two.read_text())
         self.assertEqual(ran("green"), ["AC1", "AC2"])
         two.write_text(two.read_text().replace("TEN = 10\n", ""))
-        self.assertEqual(ran("red", ok=False), ["AC1", "AC2"])
+        self.assertEqual(ran("red"), ["AC2"])  # red may miss it
+        self.assertEqual(set(ran("green", ok=False)), {"AC1"})  # green may not
 
     def ignored_test(self):
         """`rounds`, with the test of AC2 in a file that git ignores: changing it leaves the same tree."""
@@ -61,12 +64,13 @@ class Checks(Base):
             ran = self.ignored_test()
             self.assertEqual(ran(kind), [])
             (self.wt / "test_two.py").write_text(TEST.format(expected=999))
-            self.assertEqual(ran(kind, ok=False), ["AC1", "AC2"])
+            self.assertEqual(ran(kind, ok=False), ["AC2"] if kind == "red" else ["AC1", "AC2"])
 
     def test_a_test_that_git_ignores_and_changes_after_red_runs_in_green(self):
         ran = self.ignored_test()
         self.touch("calc.py")
-        self.assertEqual(ran("red"), ["AC1", "AC2"])
+        self.touch("test_two.py")
+        self.assertEqual(ran("red"), ["AC2"])
         (self.wt / "test_two.py").write_text(TEST.format(expected=999))
         self.assertEqual(ran("green", ok=False), ["AC1", "AC2"])
 
@@ -80,23 +84,24 @@ class Checks(Base):
         self.assertEqual(ran("green"), ["AC1", "AC2"])  # they ran before the gate changed the test
         self.assertEqual(ran("green"), [])
 
-    def test_new_code_runs_everything_again(self):
+    def test_new_code_runs_everything_again_in_green(self):
         ran = self.rounds()
         self.touch("calc.py")
-        self.assertEqual(ran("red"), ["AC1", "AC2"])
+        self.assertEqual(ran("red"), [])
         self.touch("calc.py")
         self.assertEqual(ran("green"), ["AC1", "AC2"])
 
-    def test_a_file_that_no_criterion_names_runs_everything_again(self):
+    def test_a_file_that_no_criterion_names_runs_everything_again_in_green(self):
         ran = self.rounds()
         (self.wt / "helper.py").write_text("")
-        self.assertEqual(ran("red"), ["AC1", "AC2"])
+        self.assertEqual(ran("red"), [])
+        self.assertEqual(ran("green"), ["AC1", "AC2"])
 
     def test_a_failure_or_another_command_is_never_reused(self):
         ran = self.rounds()
         (self.wt / "test_two.py").write_text("import nowhere\n")
-        self.assertEqual(ran("red", ok=False), ["AC1", "AC2"])
-        self.assertEqual(set(ran("green", ok=False)), {"AC2"})
+        self.assertEqual(ran("red", ok=False), ["AC2"])
+        self.assertEqual(set(ran("green", ok=False)), {"AC1", "AC2"})  # red did not run AC1 over this code
         spec = (self.run_dir / "spec.json").read_text()
         self.artifact("spec.json", spec.replace("unittest test_fee", "unittest -v test_fee"))
         self.assertIn("AC1", ran("red", ok=False))
@@ -164,7 +169,7 @@ class Checks(Base):
         marks = self.tmp / "marks"
         marks.mkdir()  # each command waits for another one: alone it would never end well
         wait = f"touch {marks}/$$; for i in $(seq 100); do [ $(ls {marks} | wc -l) -gt 1 ] && break; sleep 0.1; done; [ $(ls {marks} | wc -l) -gt 1 ] || exit 3"
-        self.criteria(*({**AC1, "id": i, "run": f"{wait}; {AC1['run']}"} for i in ("AC1", "AC2")))
+        self.criteria(*({**AC1, "id": i, "run": f"{wait}; echo {i}; {AC1['run']}"} for i in ("AC1", "AC2")))
         self.assertTrue(self.k("check", "green")["ok"])
 
     def test_killed_side_by_side_stops_at_once(self):
@@ -203,6 +208,71 @@ class Checks(Base):
                     "Test Suites: 1 failed, 1 total\nTests:       0 total", "Tests:       1 skipped, 1 total", " Test Files  1 failed (1)\n      Tests  no tests", "1 error in 0.1s",
                     "ERROR: calc (unittest.loader._FailedTest.calc)\nRan 1 test in 0.000s"):
             self.assertFalse(konstruct.tests_ran(out), out)
+
+    def results(self, kind):
+        return {r["id"]: r for r in json.loads((self.run_dir / f"check-{kind}.json").read_text())["results"]}
+
+    def test_a_run_of_zero_tests_is_not_a_pass(self):
+        for summary in ("0 examples, 0 failures", "0 runs, 0 assertions, 0 failures", "Ran 0 tests in 0.000s", "Tests:       5 skipped, 5 total",
+                        " Tests  5 skipped (5)", "      Tests  no tests", "No tests found, exiting with code 0",
+                        "ok  \tshop\t0.1s [no tests to run]", "  0 passing (2ms)", "\x1b[32m0 examples, 0 failures\x1b[0m"):
+            self.criteria({**AC1, "guard": "it works", "run": f"printf '%b\\n' {shlex.quote(summary.encode('unicode_escape').decode())}"})
+            for kind in ("red", "green", "green"):  # the second green: nothing is reused from such a result
+                out = self.k("check", kind)
+                self.assertEqual((out["ok"], out["reused"]), (False, 0), summary)
+                self.assertIn("ran no test", out["failed"][0]["why"], summary)
+
+    def test_a_command_without_a_summary_or_with_some_tests_still_passes(self):
+        for command in ("grep -q fee calc.py", "echo '3 examples, 0 failures, 2 pending'", "echo 'Tests:       1 skipped, 2 passed, 3 total'",
+                        "printf 'ok  \\ta\\t0.1s [no tests to run]\\nok  \\tb\\t0.1s\\n'"):
+            self.criteria({**AC1, "guard": "it works", "run": command})
+            self.assertTrue(self.k("check", "red")["ok"], command)
+            self.touch("calc.py")
+            self.assertTrue(self.k("check", "green")["ok"], command)
+
+    def test_the_same_command_runs_once_and_each_criterion_has_its_result(self):
+        log = self.tmp / "runs"
+        run = f"echo x >> {log}; echo one two; exit 1"
+        self.criteria({**AC1, "run": run, "red_match": "one"}, {**AC1, "id": "AC2", "run": run, "red_match": "two"})
+        self.assertTrue(self.k("check", "red")["ok"])
+        self.assertEqual(log.read_text().split(), ["x"])
+        self.assertEqual(list(self.results("red")), ["AC1", "AC2"])
+        self.assertIsInstance(self.results("red")["AC2"]["seconds"], int)
+
+    def test_a_gate_equal_to_a_criterion_runs_once_and_runs_even_if_that_one_is_reused(self):
+        log = self.tmp / "runs"
+        run = f"echo x >> {log}"
+        state = self.k("show")["config"]
+        self.edit_state(config={**state, "commands": {**state["commands"], "lint": run, "gate": ["lint"]}})
+        self.criteria({**AC1, "run": run})
+        for reused in (0, 1):
+            log.write_text("")
+            self.assertEqual(self.k("check", "green")["reused"], reused)
+            self.assertEqual(log.read_text().split(), ["x"])
+
+    def test_criteria_that_share_a_command_need_red_matches_that_prove_only_their_own(self):
+        for other in ("0 != 10", "!= 10"):
+            self.criteria(AC1, {**AC1, "id": "AC2", "red_match": other})
+            self.k("check", "red", refused="AC1 and AC2: same `run`")
+        self.assertTrue(self.k("check", "green")["ok"])  # a run with its spec already locked must be able to end
+        self.k("risk")
+
+    def test_red_marks_what_it_inherits_and_green_runs_it(self):
+        ran = self.rounds()
+        self.touch("calc.py")
+        out = self.k("check", "red")
+        self.assertEqual((out["reused"], [r.get("inherited") for r in self.results("red").values()]), (2, [True, True]))
+        self.assertEqual(ran("green"), ["AC1", "AC2"])
+
+    def test_red_inherits_nothing_from_a_green_that_does_not_prove_it(self):
+        ran = self.rounds()
+        green = json.loads((self.run_dir / "check-green.json").read_text())
+        failed = [{**r, "ok": False} for r in green["results"]]
+        older = {k: v for k, v in green.items() if k not in ("tests", "contracts")}
+        self.touch("calc.py")
+        for last in ({**green, "tree_changed": True}, {**green, "results": failed}, {**green, "contracts": {"SCHEMA": "x"}}, older):
+            self.artifact("check-green.json", last)
+            self.assertEqual(ran("red"), ["AC1", "AC2"])
 
     def test_one_check_at_a_time(self):
         self.criteria({**AC1, "run": f"touch {self.tmp}/on; sleep 3; {AC1['run']}"})

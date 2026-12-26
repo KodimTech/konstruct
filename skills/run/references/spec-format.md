@@ -41,7 +41,7 @@ All of them live in the run directory. Prose follows `language.artifacts`.
 - `browser`, only in runs with a `qa` stage (`state.json` → `stages`), and then in every criterion: `true` when a person would see its result on a screen, `false` when not. QA checks those in the app, besides their test. One that only a screen can prove is `manual` with `browser: true`.
 
 - Every `AC` of the brief appears once. `tests` are paths relative to the worktree; they get locked when the stage ends, together with this file. Name in them also a test, helper or fixture that git ignores and `run` reads: the checks do not notice a change in one that no criterion names. Never a file that a command rewrites (a database, a cache, a build output): locked, it would keep `build` from closing.
-- `run` executes only that criterion's tests, from the worktree root, without watch mode or prompts.
+- `run` executes only the tests of the criteria that have it, from the worktree root, without watch mode or prompts. Criteria whose tests need the same slow start (an app, a container, a framework) share one `run` with all their tests, which then executes once: each needs a `red_match` that no other of them contains, and a `guard` does not share it with one that must fail. A `run` whose runner says it ran no test is refused.
 - `red_match` is text you expect in the failure output, written before running it. Prefer the assertion's message. A "not found" error is valid only when the module or route is new.
 - `guard` is for behaviour that already works. It must pass before and after.
 
@@ -53,4 +53,4 @@ python3 <konstruct.py> check green --run <run>    # after the code: criteria and
 python3 <konstruct.py> check qa --run <run>       # opens the app and runs QA's checks.js in a browser; --only AC3 AC9 repeats just those
 ```
 
-They print `ok`, the failures and the path with the details. Slow suites outlast a foreground command: run them in the background and wait. One check at a time. A command that fails before running any test is tried once more by itself. `red` and `green` do not repeat a criterion that already passed over the same code, tests and `run`: `reused` counts them. Never edit files while a check runs, and never write a `check-*.json` by hand.
+They print `ok`, the failures and the path with the details. Slow suites outlast a foreground command: run them in the background and wait. One check at a time. A command that fails before running any test is tried once more by itself. `red` and `green` do not repeat a criterion that already passed over the same code, tests and `run`. `red` also takes a `guard` that passed the last `green` with the same `run`, own tests and contracts, whatever else changed (`inherited`); `green` runs it again. `reused` counts both. Never edit files while a check runs, and never write a `check-*.json` by hand.
