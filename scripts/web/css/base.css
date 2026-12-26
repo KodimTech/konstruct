@@ -73,9 +73,6 @@ h1 {
   text-wrap: balance;
   overflow-wrap: anywhere;
 }
-h1.spaced {
-  margin-bottom: 26px;
-}
 h2 {
   margin: 0 0 10px;
   font: 600 18px/1.2 var(--narrow);

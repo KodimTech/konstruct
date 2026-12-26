@@ -27,9 +27,15 @@ const STOPS = {
   unknown: () => 'GitHub está comprobando si se puede.',
 }
 
-export function mergeText(run) {
+// Null when nothing stops it.
+export function stopText(run) {
   const offer = mergeOffer(run)
-  return offer.stop ? `Todavía no se puede unir. ${STOPS[offer.stop](offer)}` : 'Ya puedes unir el PR.'
+  return offer?.stop ? STOPS[offer.stop](offer) : null
+}
+
+export function mergeText(run) {
+  const stop = stopText(run)
+  return stop ? `Todavía no se puede unir. ${stop}` : 'Ya puedes unir el PR.'
 }
 
 // --- the question before merging: { isSending, trouble } while it is on the page
