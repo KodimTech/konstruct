@@ -13,7 +13,6 @@ import fcntl
 import fnmatch
 import hashlib
 import http.client
-import itertools
 import json
 import os
 import re
@@ -976,6 +975,11 @@ def ran_none(out):
     return bool(NONE_RAN.search(text)) and not SOME_RAN.search(text) and not tests_ran(out)
 
 
+def is_empty(result):
+    """Whether a saved result ran no test. It keeps only the end of the output, where the summary may not be; an older version saved nothing else."""
+    return result.get("none_ran", ran_none(result.get("output", "")))
+
+
 def run_tests(command, wt, timeout, has_summary=True):
     """`execute`, and once more if it failed before any test: asdf, for one, removes `ruby` for a moment when another run installs gems."""
     code, out = execute(command, wt, timeout)
@@ -1039,7 +1043,7 @@ def already_passed(run, kind, criteria, code):
         return {}
     runs = {c["id"]: c["run"] for c in criteria if not c.get("manual")}
     return {r["id"]: {**r, "ok": True, "reused": True} for r in last["results"]
-            if r["exit"] == 0 and runs.get(r["id"]) == r["run"] and not r.get("inherited") and not ran_none(r["output"])}
+            if r["exit"] == 0 and runs.get(r["id"]) == r["run"] and not r.get("inherited") and not is_empty(r)}
 
 
 def passed_in_green(run, criteria, code):
@@ -1055,7 +1059,7 @@ def passed_in_green(run, criteria, code):
             if not c.get("manual") and all(hashes.get(t) == code["tests"][t] for t in c["tests"])}
     return {r["id"]: {**r, "inherited": True} for r in last.get("results", [])
             if r.get("ok") and r.get("exit") == 0 and r.get("id") in same and same[r["id"]] == r.get("run")
-            and not ran_none(r.get("output", ""))}
+            and not is_empty(r)}
 
 
 def run_once(commands, wt, timeout, parallel):
@@ -1081,7 +1085,7 @@ def check_red(criteria, wt, timeout, parallel, passed):
             ok, why = code == 0 and not none, NO_TESTS if none else "guard must already pass"
         else:
             ok, why = failed_for_real(code) and c["red_match"] in out, "must fail showing `red_match`"
-        return {"id": c["id"], "run": c["run"], "exit": code, "ok": ok, "ran": tests_ran(out), "seconds": seconds,
+        return {"id": c["id"], "run": c["run"], "exit": code, "ok": ok, "none_ran": ran_none(out), "seconds": seconds,
                 "why": None if ok else why, "output": out[-3000:]}
     return [one(c) for c in criteria]
 
@@ -1099,7 +1103,7 @@ def check_green(criteria, wt, timeout, commands, parallel, passed):
             return passed[name]
         code, out, seconds = done[command]
         none = is_test and code == 0 and ran_none(out)
-        return {"id": name, "run": command, "exit": code, "ok": code == 0 and not none, "ran": tests_ran(out), "seconds": seconds,
+        return {"id": name, "run": command, "exit": code, "ok": code == 0 and not none, "none_ran": ran_none(out), "seconds": seconds,
                 "why": NO_TESTS if none else None, "output": out[-3000:]}
     return [one(c["id"], c["run"], True) for c in criteria] + [one(n, commands[n], False) for n in gate]
 
@@ -1121,10 +1125,9 @@ def run_check(a):
     parallel = config["limits"].get("parallel", 1)
     criteria = spec_of(run, s)
     if a.kind == "red":  # only here, where the spec writer can still fix it: a run with its spec locked must be able to end
-        failing = [c for c in criteria if not c.get("manual") and not c.get("guard")]
-        for x, y in itertools.combinations(failing, 2):
-            if x["run"] == y["run"] and (x["red_match"] in y["red_match"] or y["red_match"] in x["red_match"]):
-                raise Refused(f"spec.json: {x['id']} and {y['id']}: same `run`, so each needs a `red_match` that the other's does not contain")
+        runs = [c["run"] for c in criteria if not c.get("manual")]
+        if shared := [c["id"] for c in criteria if not c.get("manual") and not c.get("guard") and runs.count(c["run"]) > 1]:
+            raise Refused(f"spec.json: {', '.join(shared)}: one that must fail needs a `run` of its own, or the failure of another test could pass for its own")
     # Read before anything runs: if the check itself changes a test, its results are not of the new one.
     code = {"tree": tree(wt), "contracts": use_contracts(s),
             "tests": {t: sha(inside(wt, t)) for c in criteria if not c.get("manual") for t in c["tests"]}}

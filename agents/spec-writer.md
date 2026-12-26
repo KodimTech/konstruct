@@ -38,7 +38,7 @@ Security, code review and QA looked at the same code, and all they found comes t
 3. **No test of the repo can show it** (a text cut off on a screen, a duplicate, a name) → no criterion for it, except in an `adopted` run, as below: say what must be seen or read once it is fixed, which is what the reviewers and QA will check.
 4. Add `## Round <n>` to `spec.md`, as `spec-format.md` says: one entry per finding, so none is lost. One that is wrong → say so there with the concrete case, and ask the builder for nothing.
 
-The criteria that were not touched already pass: mark them `guard`.
+The criteria that were not touched already pass: mark them `guard`, and give one shared `run` to the ones with the same slow start, as `spec-format.md` says.
 
 `adopted` in `state.json` → the pull request is somebody else's and only its comments, or what the user's own review asks for, are fixed. For each thing to fix, add its criterion to `brief.md`, under `Acceptance criteria`, with the next free `AC` and the comment's ID, if it has one, and nothing for the rest of the PR. A fix without a behaviour of its own (a name, a duplicate, dead code) → one `guard` criterion over what it touches, with the repo's own test when it has one.
 

@@ -222,6 +222,13 @@ class Checks(Base):
                 self.assertEqual((out["ok"], out["reused"]), (False, 0), summary)
                 self.assertIn("ran no test", out["failed"][0]["why"], summary)
 
+    def test_a_run_of_zero_tests_is_not_a_pass_later_when_its_summary_is_far_from_the_end(self):
+        run = "echo '0 examples, 0 failures'; seq 2000"  # stopping the app writes more than what a result keeps
+        for criterion in ({**AC1, "run": run}, {**AC1, "run": run, "guard": "it works"}):
+            self.criteria(criterion)
+            for kind in ("red", "green", "green", "red"):
+                self.assertFalse(self.k("check", kind)["ok"], kind)
+
     def test_a_command_without_a_summary_or_with_some_tests_still_passes(self):
         for command in ("grep -q fee calc.py", "echo '3 examples, 0 failures, 2 pending'", "echo 'Tests:       1 skipped, 2 passed, 3 total'",
                         "printf 'ok  \\ta\\t0.1s [no tests to run]\\nok  \\tb\\t0.1s\\n'"):
@@ -232,8 +239,8 @@ class Checks(Base):
 
     def test_the_same_command_runs_once_and_each_criterion_has_its_result(self):
         log = self.tmp / "runs"
-        run = f"echo x >> {log}; echo one two; exit 1"
-        self.criteria({**AC1, "run": run, "red_match": "one"}, {**AC1, "id": "AC2", "run": run, "red_match": "two"})
+        run = f"echo x >> {log}; {AC1['run']}"
+        self.criteria(*({**AC1, "id": i, "guard": "it works", "run": run} for i in ("AC1", "AC2")))
         self.assertTrue(self.k("check", "red")["ok"])
         self.assertEqual(log.read_text().split(), ["x"])
         self.assertEqual(list(self.results("red")), ["AC1", "AC2"])
@@ -250,10 +257,14 @@ class Checks(Base):
             self.assertEqual(self.k("check", "green")["reused"], reused)
             self.assertEqual(log.read_text().split(), ["x"])
 
-    def test_criteria_that_share_a_command_need_red_matches_that_prove_only_their_own(self):
-        for other in ("0 != 10", "!= 10"):
-            self.criteria(AC1, {**AC1, "id": "AC2", "red_match": other})
-            self.k("check", "red", refused="AC1 and AC2: same `run`")
+    def test_a_criterion_that_must_fail_does_not_share_its_command(self):
+        (self.wt / "test_fee.py").write_text(TEST.format(expected=999) + "    def test_nothing(self):\n        pass\n")
+        empty = {**AC1, "id": "AC2", "red_match": "AssertionError"}  # its test proves nothing, but the other one fails with that text
+        self.criteria({**AC1, "red_match": "0 != 999"}, empty)
+        self.k("check", "red", refused="AC1, AC2: one that must fail needs a `run` of its own")
+        self.criteria({**AC1, "guard": "it works"}, empty)
+        self.k("check", "red", refused="AC2: one that must fail")
+        (self.wt / "test_fee.py").write_text(TEST.format(expected=10))
         self.assertTrue(self.k("check", "green")["ok"])  # a run with its spec already locked must be able to end
         self.k("risk")
 
@@ -269,8 +280,9 @@ class Checks(Base):
         green = json.loads((self.run_dir / "check-green.json").read_text())
         failed = [{**r, "ok": False} for r in green["results"]]
         older = {k: v for k, v in green.items() if k not in ("tests", "contracts")}
+        empty = [{**{k: v for k, v in r.items() if k != "none_ran"}, "output": "0 examples, 0 failures"} for r in green["results"]]  # 0.24 took it for a pass
         self.touch("calc.py")
-        for last in ({**green, "tree_changed": True}, {**green, "results": failed}, {**green, "contracts": {"SCHEMA": "x"}}, older):
+        for last in ({**green, "tree_changed": True}, {**green, "results": failed}, {**green, "contracts": {"SCHEMA": "x"}}, older, {**green, "results": empty}):
             self.artifact("check-green.json", last)
             self.assertEqual(ran("red"), ["AC1", "AC2"])
 
