@@ -9,11 +9,11 @@ from support.base import PR, Base
 class NotYet(Base):
     def test_only_what_was_delivered_is_reopened(self):
         self.to_approve()
-        self.repair("build", "--pr-comments", refused="not delivered yet")
+        self.repair("--pr-comments", refused="not delivered yet")
         self.commit()
         self.finish("safe")
-        self.repair("build", refused="already delivered")
-        self.repair("build", "--pr-comments", refused="no comment has something")
+        self.repair(refused="already delivered")
+        self.repair("--pr-comments", refused="no comment has something")
         self.k("comments", refused="no delivered PR")
 
 
@@ -37,7 +37,7 @@ case "$*" in
   *) cat {self.tmp}/pr.json;;
 esac
 """)
-        self.t1 = {"id": "T1", "verdict": "applies", "reason": "r", "evidence": ["calc.py:2"], "fix": "f", "to": "build"}
+        self.t1 = {"id": "T1", "verdict": "applies", "reason": "r", "evidence": ["calc.py:2"], "fix": "f"}
         self.t2 = {"id": "T2", "verdict": "rejected", "reason": "r", "evidence": [self.head[:9]], "reply": "no"}
         self.general = {"id": "G", "verdict": "nothing", "reason": "r"}
         self.publish()
@@ -79,12 +79,12 @@ esac
         self.decide("ok", refused="no verdicts")
         for change, why in (({"verdict": "yes"}, "must be one of"), ({"evidence": ["calc.py:99"]}, "not a line"), ({"evidence": []}, "needs evidence"),
                             ({"evidence": ["../../etc/passwd:1"]}, "outside the worktree"), ({"id": "T9"}, "exactly one verdict"),
-                            ({"to": "main"}, "spec or build"), ({"conflicts_with": ["T9"]}, "conflicts_with")):
+                            ({"conflicts_with": ["T9"]}, "conflicts_with")):
             self.artifact("verdicts.json", [{**self.t1, **change}, self.t2, self.general])
             self.k("verdicts", refused=why)
         self.artifact("verdicts.json", [{**self.t1, "conflicts_with": ["T2"]}, {**self.t1, "id": "T2"}, self.general])
         self.k("verdicts", refused="only one can be fixed")
-        self.repair("build", "--pr-comments", refused="without a verdict")
+        self.repair("--pr-comments", refused="without a verdict")
         self.artifact("verdicts.json", [self.t1, self.t2, self.general])
         with (self.wt / "calc.py").open("a") as f:
             f.write("# judge\n")
@@ -137,15 +137,14 @@ esac
         self.assertEqual((self.k("resolve")["resolved"], closed()), (["T1"], ["id=T1"] * 2))
 
     def test_what_is_approved_reopens_the_run(self):
-        self.judge(self.t1, {**self.t1, "id": "T2", "to": "spec"}, self.general)
+        self.judge(self.t1, {**self.t1, "id": "T2"}, self.general)
         self.decide("yes", "--fix", "T1", "T2")
-        self.repair("build", "--pr-comments", refused="--to spec")
-        self.repair("spec", "--pr-comments", reason="rename it")
+        self.repair("--pr-comments", reason="rename it")
         s = self.k("show")
         self.assertEqual((s["comments"]["T1"]["round"], s["comments"]["T2"]["round"]), (1, 1))
         self.assertEqual((s["status"], s["classification"], s["stages"]["build"]["status"]), ("running", None, "pending"))
-        self.repair("build", reason="own round")  # the limit of 1 counts from here
-        self.repair("build", reason="another", refused="ask the user")
+        self.repair(reason="own round")  # the limit of 1 counts from here
+        self.repair(reason="another", refused="ask the user")
 
 
 class FileComments(Base):

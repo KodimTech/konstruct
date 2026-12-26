@@ -282,7 +282,7 @@ print(json.dumps([r["leftover"] for r in board.runs()]))"""
     def test_no_run_of_its_ticket_begins_while_it_goes(self):
         web = self.other_run("web", status="done", worktree=str(self.tmp), stages={**self.state["stages"], "approve": {"status": "done"}})
         answer, why = self.tmp / "answer", self.text("x")
-        self.config["worktree"]["teardown"] = f"{sys.executable} {CLI} repair --run {web.parent} --to build --pr-comments --reason {why} --user-decision {why} > {answer} || true"
+        self.config["worktree"]["teardown"] = f"{sys.executable} {CLI} repair --run {web.parent} --pr-comments --reason {why} --user-decision {why} > {answer} || true"
         self.save_config()
         self.assertEqual(self.sweep()[:2], (False, None))
         self.assertEqual(json.loads(web.read_text())["status"], "done")

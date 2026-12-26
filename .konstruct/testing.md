@@ -22,7 +22,7 @@ Líneas de `main` en `4243e8c`. Todo es `unittest` de la biblioteca estándar, e
 ## Ayudas
 
 - `self.k("config", refused="…")` llama a la CLI y comprueba el motivo del rechazo (`tests/support/base.py:102`).
-- `to_build`, `to_verify`, `to_approve` y `to_delivered` dejan el run en ese punto (`tests/support/base.py:197`).
+- `to_build`, `to_review`, `to_approve` y `to_delivered` dejan el run en ese punto (`tests/support/base.py:197`).
 - `self.artifact(nombre, texto)` escribe lo que escribiría un agente; `self.add_origin()` da un remoto (`tests/support/base.py:124`, `:81`).
 - `self.tool("gh", script)` pone un programa falso antes que el real; las respuestas de GitHub salen de `tests/support/github.py`.
 - `self.ask(ruta, …)` y `self.ask_json(…)` hablan con el board; para escribir, con `**self.ours` (`tests/support/board.py:42`).
@@ -31,7 +31,7 @@ Líneas de `main` en `4243e8c`. Todo es `unittest` de la biblioteca estándar, e
 ## Reglas
 
 - El nombre dice la conducta en una frase: `test_push_needs_a_remote_and_paths_are_required`. La clase agrupa por tema.
-- Se prueba por fuera: la CLI como proceso, el board por HTTP y la página por lo que muestra. `konstruct` o `github` solo se importan para probar una función suelta (`tests/test_verify.py`, `tests/test_stacked.py`).
+- Se prueba por fuera: la CLI como proceso, el board por HTTP y la página por lo que muestra. `konstruct` o `github` solo se importan para probar una función suelta (`tests/test_checks.py`, `tests/test_stacked.py`).
 - Git, archivos y procesos son reales. Falsos, solo los programas externos: `gh`, `graphify`, `uv`, Playwright y, desde el PR #12, `orca`.
 - Cada test crea su repo, su `KONSTRUCT_HOME` y su puerto, porque corren a la vez. Nunca `~/.konstruct` ni un puerto fijo.
 - Un archivo nuevo empieza con un docstring de una línea y termina con `unittest.main()`: `run.sh` lo encuentra por `class` y `def test_`.

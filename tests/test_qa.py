@@ -22,8 +22,8 @@ class QaBase(Base):
         self.save_config()
 
     def to_qa(self, *more_criteria, browser=True):
-        self.to_verify(browser=browser)
-        self.approve_verify()
+        """QA under way, with the two reviews also open."""
+        self.to_review(browser=browser)
         out = self.k("stage", "qa", "start")
         if more_criteria:
             self.criteria(*({**AC1, "browser": True, "id": i} for i in ("AC1", *more_criteria)))
@@ -41,6 +41,7 @@ class QaBase(Base):
         self.k("stage", "qa", "done", "--verdict", "approved")
 
     def deliver(self):
+        self.approve_reviews()
         self.start_approve()
         self.commit()
 
@@ -49,7 +50,7 @@ class QaBase(Base):
 
 
 class Verdict(QaBase):
-    def test_a_failure_goes_back_to_the_builder(self):
+    def test_a_failure_goes_back_to_the_spec(self):
         self.to_qa()
         self.qa(refused="checks.js")
         self.checks("test('AC2: other', passes)")
@@ -63,8 +64,11 @@ class Verdict(QaBase):
         self.k("stage", "qa", "done", "--verdict", "approved", refused="did not pass")
         self.k("stage", "qa", "done", "--verdict", "changes")
         self.k("stage", "approve", "start", refused="qa done first")
-        self.repair("build", reason="AC1 fails in the browser")
-        self.assertEqual(self.k("show")["stages"]["qa"]["status"], "pending")
+        self.repair(reason="AC1 fails in the browser", refused="still running")  # the findings of the three go together
+        self.approve_reviews()
+        self.assertEqual(self.repair(reason="AC1 fails in the browser")["next"], "spec")
+        self.assertEqual({n: x["status"] for n, x in self.k("show")["stages"].items() if x["status"] != "done"},
+                         dict.fromkeys(("spec", "build", "security", "review", "qa", "approve"), "pending"))
 
     def test_a_proven_criterion_leaves_its_video(self):
         self.to_qa()

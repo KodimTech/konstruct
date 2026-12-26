@@ -17,6 +17,7 @@ export const STAGES = {
   },
   security: { name: 'Security Review', does: 'Busca fallos de seguridad', doc: 'security.md', extra: [] },
   review: { name: 'Code Review', does: 'Revisa la calidad del código', doc: 'review.md', extra: [] },
+  // Only in runs of older versions: it broke the code on purpose to see if the tests noticed.
   verify: {
     name: 'Cobertura',
     does: 'Comprueba que los tests detecten errores',

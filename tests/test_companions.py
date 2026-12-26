@@ -53,6 +53,15 @@ class Companions(Base):
         self.criteria({**AC1, "run": f'echo "$SCHEMA"; {AC1["run"]}', "red_match": str(wt)})
         self.assertTrue(self.k("check", "red")["ok"])  # its commands read that contract
 
+    def test_green_runs_again_when_the_contract_changes(self):
+        log = self.tmp / "runs"
+        self.to_build(run=f"echo AC1 >> {log}; {AC1['run']}")
+        self.assertTrue(self.build()["ok"])
+        (self.web / "schema.graphql").write_text("type Query { b: Int }\n")
+        log.write_text("")
+        self.assertTrue(self.k("check", "green")["ok"])
+        self.assertEqual(log.read_text().split(), ["AC1"])
+
     def test_teammate_without_the_other_repo(self):
         self.config["companions"][0]["repo"] = "../gone"
         self.save_config()

@@ -136,10 +136,10 @@ class Base(unittest.TestCase):
 
     # --- what the user and the agents say
 
-    def repair(self, to, *flags, reason="x", decision=None, refused=None):
+    def repair(self, *flags, reason="x", decision=None, refused=None):
         if decision:
             flags = (*flags, "--user-decision", self.text(decision))
-        return self.k("repair", "--to", to, "--reason", self.text(reason), *flags, refused=refused)
+        return self.k("repair", "--reason", self.text(reason), *flags, refused=refused)
 
     def decide(self, words, *flags, refused=None):
         return self.k("decide", "--user-decision", self.text(words), *flags, refused=refused)
@@ -177,19 +177,13 @@ class Base(unittest.TestCase):
         self.artifact("build.md")
         return self.k("check", "green")
 
-    def mutate(self, old="* 10", new="* 11"):
-        self.artifact("mutations.json", [{"ac": "AC1", "file": "calc.py", "old": old, "new": new}])
-        return self.k("check", "mutate")
-
-    def approve_verify(self, **mutation):
-        self.assertTrue(self.mutate(**mutation)["ok"])
-        self.k("stage", "verify", "done", "--verdict", "approved")
-
-    def reviews(self):
+    def start_reviews(self):
         for name in ("security", "review"):
             self.k("stage", name, "start")
-        for name in ("security", "review"):
             self.artifact(f"{name}.md")
+
+    def approve_reviews(self):
+        for name in ("security", "review"):
             self.k("stage", name, "done", "--verdict", "approved")
 
     # --- shortcuts: everything up to a point
@@ -199,29 +193,32 @@ class Base(unittest.TestCase):
         self.assertTrue(self.spec(**criterion)["ok"])
         self.k("stage", "spec", "done")
 
-    def build_to_verify(self, *code):
+    def build_to_review(self, *code):
         self.assertTrue(self.build(*code)["ok"])
         self.k("stage", "build", "done")
-        self.reviews()
-        self.k("stage", "verify", "start")
-        self.artifact("verify.md")
+        self.start_reviews()
 
-    def to_verify(self, **criterion):
+    def to_review(self, **criterion):
         self.to_build(**criterion)
-        self.build_to_verify()
+        self.build_to_review()
 
     def rebuild(self, code):
-        """The line again after a repair, up to the last check."""
-        self.build_to_verify(code)
-        self.approve_verify()
+        """The line again after a repair, up to the reviews."""
+        self.k("stage", "spec", "start")
+        self.artifact("spec.md")
+        self.criteria({**AC1, "guard": "it works"})
+        self.assertTrue(self.k("check", "red")["ok"])
+        self.k("stage", "spec", "done")
+        self.build_to_review(code)
+        self.approve_reviews()
 
     def start_approve(self):
         self.k("stage", "approve", "start")
         self.artifact("pr.md")
 
     def to_approve(self):
-        self.to_verify()
-        self.approve_verify()
+        self.to_review()
+        self.approve_reviews()
         self.start_approve()
 
     def to_delivered(self):

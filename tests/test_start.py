@@ -61,7 +61,7 @@ class Fix(Base):
         self.finish("safe", "--pr", "https://example.com/pr/1")
         self.k(*self.TICKET, refused="was already delivered: `/konstruct:fix SHOP-1`")
         self.assertEqual(self.k(*self.TICKET, "--fix")["mode"], "resume")
-        self.repair("build", "--pr-comments", decision="change it")
+        self.repair("--pr-comments", decision="change it")
         out = self.k(*self.TICKET, "--fix")  # a correction left half way
         self.assertEqual((out["mode"], out["state"]["status"], out["state"]["ask"], out["state"]["reopened"]), ("resume", "running", False, 1))
         self.k(*self.TICKET, refused="is being corrected: `/konstruct:fix SHOP-1`")
