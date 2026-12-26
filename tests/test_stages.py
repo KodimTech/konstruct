@@ -88,38 +88,40 @@ class Build(Base):
 
 
 class Review(Base):
-    def test_the_reviews_go_before_breaking_the_code(self):
-        self.to_build()
-        self.build()
-        self.k("stage", "build", "done")
-        self.k("stage", "verify", "start", refused="needs security, review done first")
-
     def test_reviewers_cannot_touch_the_code(self):
-        self.to_verify()
+        self.to_review()
         (self.wt / "calc.py").write_text("def fee(x):\n    return 10\n")
-        self.k("stage", "verify", "done", "--verdict", "approved", refused="read-only")
+        self.k("stage", "review", "done", "--verdict", "approved", refused="read-only")
 
     def test_changes_go_back_until_the_limit(self):
-        self.to_verify()
-        self.k("stage", "verify", "done", "--verdict", "changes")
-        self.k("stage", "approve", "start", refused="needs verify")
-        self.assertEqual(self.repair("build", reason="bug")["round"], 1)
-        self.assertEqual(self.k("show")["stages"]["verify"]["status"], "pending")
-        self.repair("build", reason="again", refused="ask the user")
-        self.repair("spec", reason="again", decision="one more")
+        self.to_review()
+        self.k("stage", "security", "done", "--verdict", "approved")
+        self.k("stage", "review", "done", "--verdict", "changes")
+        self.k("stage", "approve", "start", refused="needs review")
+        self.assertEqual(self.repair(reason="bug")["round"], 1)
+        self.assertEqual(self.k("show")["stages"]["review"]["status"], "pending")
+        self.repair(reason="again", refused="ask the user")
+        self.repair(reason="again", decision="one more")
+
+    def test_a_run_of_an_older_version_goes_on_without_its_verify_stage(self):
+        self.to_review()
+        self.edit_state(stages={**self.k("show")["stages"], "verify": {"status": "pending"}})
+        self.approve_reviews()
+        self.assertNotIn("verify", self.k("show")["stages"])
+        self.start_approve()
 
     def test_reopening_a_review_needs_the_user(self):
-        self.to_verify()
-        self.k("stage", "verify", "done", "--verdict", "changes")
-        self.k("stage", "verify", "start", refused="--user-decision")
-        self.k("stage", "verify", "start", "--user-decision", self.text("it is fine"))
+        self.to_review()
+        self.k("stage", "review", "done", "--verdict", "changes")
+        self.k("stage", "review", "start", refused="--user-decision")
+        self.k("stage", "review", "start", "--user-decision", self.text("it is fine"))
 
 
 class Risk(Base):
     """What makes a person review it."""
 
     def test_default_sensitive_paths(self):
-        self.to_verify()
+        self.to_review()
         self.assertFalse(self.k("risk")["must_be_human"])
         files = ["src/PaymentService.ts", "app/AuthController.php", "src/auth.py", "auth/login.py", "db/structure.sql", "db/migrate/1_a.rb", "Gemfile.lock"]
         for f in files:
@@ -174,8 +176,8 @@ class Guide(Base):
         self.assertEqual(list(code), [".gitignore", "calc.py"])
         self.assertIn("-    return 0\n+", code["calc.py"])
         self.assertTrue(code[".gitignore"].startswith("@@ -1 +1 @@\n __pycache__/\n .env\n"))
-        self.repair("build", "--pr-comments", refused="no comment has something")
-        self.repair("build", "--pr-comments", decision="change the label")
+        self.repair("--pr-comments", refused="no comment has something")
+        self.repair("--pr-comments", decision="change the label")
 
 
 if __name__ == "__main__":

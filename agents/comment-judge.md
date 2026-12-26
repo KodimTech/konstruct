@@ -27,21 +27,21 @@ Rejecting needs the same evidence as accepting. You cannot prove it either way â
 
 | `verdict` | When | Must bring |
 | --- | --- | --- |
-| `applies` | A concrete case shows the problem, or it breaks a written rule or a clear pattern of the repo, and the suggestion is right | `evidence`, `fix`, `to` |
-| `other_fix` | The problem is real, the suggested solution is not the right one | `evidence`, `fix`, `to`, `reply` |
+| `applies` | A concrete case shows the problem, or it breaks a written rule or a clear pattern of the repo, and the suggestion is right | `evidence`, `fix` |
+| `other_fix` | The problem is real, the suggested solution is not the right one | `evidence`, `fix`, `reply` |
 | `rejected` | The case cannot happen, or the code already does it right | `evidence`, `reply` |
 | `done` | It was right, and the current code already solves it | `evidence`, `reply` |
 | `preference` | Neither version is wrong and no written rule or clear pattern supports it | `evidence`, `reply` |
-| `scope` | It changes what the ticket asked for, or needs a decision that is not yours. Nobody codes it until the user says so | `fix`: what would be done; `to`; `reply`: for when the user says no |
+| `scope` | It changes what the ticket asked for, or needs a decision that is not yours. Nobody codes it until the user says so | `fix`: what would be done; `reply`: for when the user says no |
 | `nothing` | It asks for nothing: thanks, a bot's report, a summary that repeats its own threads. A summary that adds a new claim is judged by that claim | |
 
 - `reason`, always: one to three short sentences the user can decide with, in `language.artifacts`. The concrete case, not "it is safer".
 - `evidence`: list of `path:line` of the worktree, or commit hashes. The script checks that they exist.
-- `fix`: what to change and where, for the builder. `to`: `spec` when it changes behaviour that a criterion or a test must cover, which includes a real bug that no test noticed; `build` for the rest.
+- `fix`: what to change and where. The spec writer turns it into a test and into what the builder must do.
 - `reply`: the answer for the thread, in the `reply_language` of `<run>/state.json`, whatever language the comment is in. Speak to a colleague: say what is right in the comment, then the fact and its `path:line`. No secrets or local paths. For `other_fix` do not say it is done yet.
 - `conflicts_with`: IDs of comments that ask for the opposite. Judge both, and say in each `reason` which one you recommend and why. Only one can be `applies` or `other_fix`; you cannot tell which â†’ `scope` for both. The same problem reported twice is not a conflict: same verdict, and say so.
 
-Write `<run>/verdicts.json`: a list with one object per comment, `{"id", "verdict", "reason", "evidence", "fix", "to", "reply", "conflicts_with"}`, without the fields that do not apply.
+Write `<run>/verdicts.json`: a list with one object per comment, `{"id", "verdict", "reason", "evidence", "fix", "reply", "conflicts_with"}`, without the fields that do not apply.
 
 You are read-only: no edits, no git writes, and nothing posted to GitHub.
 

@@ -6,7 +6,6 @@ $KONSTRUCT_HOME), never in the repository. Agents produce work; this script
 decides whether a stage may advance. Python 3.10+, macOS or Linux.
 """
 import argparse
-import base64
 import concurrent.futures
 import contextlib
 import fcntl
@@ -37,17 +36,16 @@ STAGES = {  # stage: (stages that must be done first, artifact it must write)
     "build": (["spec"], "build.md"),
     "security": (["build"], "security.md"),
     "review": (["build"], "review.md"),
-    "verify": (["security", "review"], "verify.md"),  # the reviews take minutes and often change the code: they go first
-    "qa": (["verify"], "qa.md"),  # only in runs of a repo with `qa.enabled`
-    "approve": (["security", "review", "verify", "qa"], "pr.md"),
+    "qa": (["build"], "qa.md"),  # only in runs of a repo with `qa.enabled`
+    "approve": (["security", "review", "qa"], "pr.md"),
 }
 ALLOW = {  # permission: the one it depends on
     "push": None, "pr": "push", "pr_ready": "pr", "thread_replies": "pr", "thread_resolve": "pr",
     "tracker_status": None, "tracker_comment": None, "issue_create": None,
 }
 VERDICTS = {  # what the judge says of a PR comment: the fields it must bring
-    "applies": ("evidence", "fix", "to"), "other_fix": ("evidence", "fix", "to", "reply"), "rejected": ("evidence", "reply"),
-    "done": ("evidence", "reply"), "preference": ("evidence", "reply"), "scope": ("fix", "to", "reply"), "nothing": (),
+    "applies": ("evidence", "fix"), "other_fix": ("evidence", "fix", "reply"), "rejected": ("evidence", "reply"),
+    "done": ("evidence", "reply"), "preference": ("evidence", "reply"), "scope": ("fix", "reply"), "nothing": (),
 }
 FIXES = ("applies", "other_fix")  # verdicts that change the code without asking first: the user sees them before the push
 LESSON_FILES = ("conventions.md", "testing.md")  # what every agent reads before it writes or reviews
@@ -129,6 +127,8 @@ def state_of(run):
         fcntl.flock(lock, fcntl.LOCK_EX)
         s = read_json(run / "state.json")
         yield s
+        # A run of an older version has a `verify` stage, which nobody will finish now.
+        s["stages"] = {n: x for n, x in s["stages"].items() if n in STAGES or x["status"] == "done"}
         stages = s["stages"].values()
         s["status"] = (
             "done" if s["stages"]["approve"]["status"] == s["stages"]["intake"]["status"] == "done"
@@ -309,10 +309,13 @@ def companions(repo, config, ticket):
 
 
 def use_contracts(s):
-    """The repo's own commands read the contract of this ticket, not whatever is next to the checkout."""
+    """The repo's own commands read the contract of this ticket, not whatever is next to the checkout. Returns the hash of each one."""
+    used = {}
     for c in companions(s["repo"], s["config"], s["ticket"]):
         if c.get("env") and c["contract"]:
             os.environ[c["env"]] = c["contract"]
+            used[c["env"]] = sha(c["contract"]) if Path(c["contract"]).is_file() else None
+    return used
 
 
 def matching(path, patterns):
@@ -956,19 +959,15 @@ def run_tests(command, wt, timeout, has_summary=True):
     return code, out
 
 
-def side_by_side(jobs, parallel, each=lambda result: None):
-    """The result of every job, in order. `each` gets them as they finish."""
+def side_by_side(jobs, parallel):
+    """The result of every job, in order."""
     if parallel == 1:
-        results = []
-        for job in jobs:
-            results.append(job())
-            each(results[-1])
-        return results
+        return [job() for job in jobs]
     with concurrent.futures.ThreadPoolExecutor(parallel) as pool:
         try:
             futures = [pool.submit(job) for job in jobs]
             for done in concurrent.futures.as_completed(futures):
-                each(done.result())
+                done.result()
         except BaseException:  # also a signal: without this, the check would wait for the commands under way
             with LAUNCH:
                 STOPPED.set()
@@ -982,7 +981,7 @@ def side_by_side(jobs, parallel, each=lambda result: None):
 
 @contextlib.contextmanager
 def no_check_running(run):
-    """Hold the run's check lock, after undoing a mutation left behind by a killed check."""
+    """Hold the run's check lock."""
     run = Path(run)
     if not run.is_dir():
         raise Refused(f"no run at {run}")
@@ -991,34 +990,7 @@ def no_check_running(run):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise Refused("a check of this run is still running; wait for it")
-        pending = run / "mutating.json"
-        if pending.exists():
-            m = read_json(pending)
-            path = Path(m["path"])
-            if path.is_file() and sha(path) == m["mutated"]:  # anything else is someone's work
-                path.write_bytes(base64.b64decode(m["original"]))
-            pending.unlink()
         yield
-
-
-def check_red(criteria, wt, timeout, parallel):
-    def one(c):
-        code, out = run_tests(c["run"], wt, timeout, has_summary=False)
-        if c.get("guard"):
-            ok, why = code == 0, "guard must already pass"
-        else:
-            ok, why = failed_for_real(code) and c["red_match"] in out, "must fail showing `red_match`"
-        return {"id": c["id"], "run": c["run"], "exit": code, "ok": ok, "why": None if ok else why, "output": out[-3000:]}
-    return side_by_side([lambda c=c: one(c) for c in criteria if not c.get("manual")], parallel)
-
-
-def check_green(criteria, wt, timeout, commands, parallel):
-    def one(name, command, is_test):
-        code, out = run_tests(command, wt, timeout, has_summary=is_test)
-        return {"id": name, "run": command, "exit": code, "ok": code == 0, "ran": tests_ran(out), "output": out[-3000:]}
-    jobs = [(c["id"], c["run"], True) for c in criteria if not c.get("manual")]
-    jobs += [(n, commands[n], False) for n in commands.get("gate", [])]
-    return side_by_side([lambda job=job: one(*job) for job in jobs], parallel)
 
 
 def last_check(run, kind):
@@ -1026,108 +998,50 @@ def last_check(run, kind):
     return read_json(path) if path.exists() else {"ok": False, "results": []}
 
 
-def proof_of(m, criterion, wt):
-    """What a mutation's result depends on. The same proof does not have to be run again."""
-    # shortcut: a helper of the tests or another code file may change the result too; add them if a stale one ever slips through
-    files = [m["file"], *criterion["tests"]]
-    parts = [m["ac"], m["old"], m["new"], criterion["run"], *(x for f in files for x in (f, sha(inside(wt, f))))]
-    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
+def already_passed(run, kind, criteria, wt, tree_now, contracts):
+    """Results of the last check `kind` that running the same command again would only repeat, by criterion.
 
-
-@contextlib.contextmanager
-def broken_in_place(m, wt, run, stamp):
-    path = inside(wt, m["file"])
-    original = path.read_bytes()
-    mutated = original.decode().replace(m["old"], m["new"]).encode()
-    write_json(run / "mutating.json", {"path": str(path), "original": base64.b64encode(original).decode(),
-                                       "mutated": hashlib.sha256(mutated).hexdigest()})
+    `check red` takes them from the last green although the tests of other criteria changed. `check green` takes them
+    only from a red over this same code that did run them, so each criterion runs at least once over the code that ships.
+    """
+    last = last_check(run, kind)
+    if "tree" not in last or last["tree_changed"] or last.get("contracts") != contracts:
+        return {}
     try:
-        path.write_bytes(mutated)
-        # Distinct mtimes: caches keyed by mtime+size (.pyc) would run the wrong version.
-        os.utime(path, (stamp + 1,) * 2)
-        yield wt
-    finally:
-        path.write_bytes(original)
-        os.utime(path, (stamp + 2,) * 2)
-        (run / "mutating.json").unlink()
-
-
-@contextlib.contextmanager
-def copy_of(wt):
-    """The worktree without its .git, which would still be the one of the original."""
-    # shortcut: copies every file, node_modules too; clone them (`cp -c`) when a big repo needs `limits.parallel`
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
-        copy = Path(d).resolve() / Path(wt).name
-        shutil.copytree(wt, copy, symlinks=True, ignore=lambda at, _: {".git"} if Path(at) == Path(wt) else set())
-        yield copy
-
-
-@contextlib.contextmanager
-def broken_copy(m, wt):
-    with copy_of(wt) as copy:
-        path = inside(copy, m["file"])
-        path.write_bytes(path.read_bytes().decode().replace(m["old"], m["new"]).encode())
-        os.utime(path, (time.time() + 1,) * 2)
-        yield copy
-
-
-def check_mutate(criteria, wt, timeout, run, locked, tree_now, parallel):
-    """Break the code on purpose, once per mutation; the criterion's test must notice."""
+        changed = set(filter(None, git(wt, "diff", "--no-renames", "--name-only", "-z", last["tree"], tree_now).split("\0")))
+    except Refused:  # git deletes old trees that no commit has
+        return {}
     auto = {c["id"]: c for c in criteria if not c.get("manual")}
-    mutations = read_json(run / "mutations.json") if auto else []
-    if missing := sorted(set(auto) - {m.get("ac") for m in mutations}):
-        raise Refused(f"mutations.json: no mutation for {', '.join(missing)}")
-    if extra := sorted({str(m.get("ac")) for m in mutations} - set(auto)):
-        raise Refused(f"mutations.json: unknown or manual criteria {', '.join(extra)}")
-    for m in mutations:  # validate everything before touching any file
-        if not all(isinstance(m.get(k), str) for k in ("file", "old", "new")):
-            raise Refused(f"mutations.json: {m.get('ac')} needs `file`, `old` and `new`")
-        path = inside(wt, m["file"])
-        if path in {inside(wt, t) for t in locked}:
-            raise Refused(f"mutate the code, not the test: {m['file']}")
-        try:
-            found = path.read_bytes().decode().count(m["old"]) if path.is_file() else 0
-        except UnicodeDecodeError:
-            raise Refused(f"{m['file']} is not UTF-8; mutate another file")
-        if found != 1:
-            raise Refused(f"{m['file']}: `old` must appear exactly once")
-        if m["old"] == m["new"]:
-            raise Refused(f"{m['file']}: mutation changes nothing")
-    noticed = {r["proof"]: r for r in last_check(run, "mutate")["results"] if r["ok"] and r.get("proof")}
-    proofs = [proof_of(m, auto[m["ac"]], wt) for m in mutations]
-    pending = list(dict.fromkeys(m["ac"] for m, p in zip(mutations, proofs) if p not in noticed))
-    green = last_check(run, "green")
-    fresh = green["ok"] and green["tree"] == tree_now and green["spec"] == sha(run / "spec.json")
-    ran = {r["id"]: r["ran"] for r in green["results"] if "ran" in r} if fresh else {}
-    # A failing test would "detect" anything. After a fresh `check green`, one is enough: it says that the environment still works.
-    def intact(ac):
-        with copy_of(wt) if parallel > 1 else contextlib.nullcontext(wt) as where:
-            return ac, *run_tests(auto[ac]["run"], where, timeout)
-    first = dict.fromkeys(pending[:1] + [ac for ac in pending if ac not in ran])
-    for ac, code, out in side_by_side([lambda ac=ac: intact(ac) for ac in first], parallel):
-        if code:
-            raise Refused(f"{ac} is not green before mutating (exit {code}): {out[-800:]}")
-        ran[ac] = tests_ran(out)
-    results = {n: {**noticed[p], "reused": True} for n, p in enumerate(proofs) if p in noticed}
-    stamp = int(time.time())
+    tests = {i: {os.path.normpath(t) for t in c["tests"]} for i, c in auto.items()}
+    if changed and (kind == "red" or changed - set().union(*tests.values())):
+        return {}
+    return {r["id"]: {**r, "ok": True, "reused": True} for r in last["results"]
+            if r["exit"] == 0 and "ran" in r and not (kind == "red" and "reused" in r)
+            and r["id"] in auto and auto[r["id"]]["run"] == r["run"] and not changed & tests[r["id"]]}
 
-    def attempt(n):
-        m = mutations[n]
-        with broken_copy(m, wt) if parallel > 1 else broken_in_place(m, wt, run, stamp + 2 * n) as where:
-            code, out = run_tests(auto[m["ac"]]["run"], where, timeout, ran[m["ac"]])
-        no_test = ran[m["ac"]] and not tests_ran(out)  # the app did not even start: no test noticed anything
-        ok = failed_for_real(code) and not no_test
-        return n, {"id": m["ac"], "proof": proofs[n], "file": m["file"], "old": m["old"], "new": m["new"], "exit": code, "ok": ok,
-                   "why": None if ok else "survived: the test does not notice this change" if code == 0
-                   else "inconclusive: timeout or command not found" if not failed_for_real(code)
-                   else "inconclusive: it failed before running any test", "output": out[-3000:]}
 
-    def keep(done):  # a check that is killed goes on from here
-        results[done[0]] = done[1]
-        write_json(run / "check-mutate.json", {"ok": False, "unfinished": True, "results": [results[n] for n in sorted(results)]})
+def check_red(criteria, wt, timeout, parallel, passed):
+    def one(c):
+        if c.get("guard") and c["id"] in passed:
+            return passed[c["id"]]
+        code, out = run_tests(c["run"], wt, timeout, has_summary=False)
+        if c.get("guard"):
+            ok, why = code == 0, "guard must already pass"
+        else:
+            ok, why = failed_for_real(code) and c["red_match"] in out, "must fail showing `red_match`"
+        return {"id": c["id"], "run": c["run"], "exit": code, "ok": ok, "ran": tests_ran(out), "why": None if ok else why, "output": out[-3000:]}
+    return side_by_side([lambda c=c: one(c) for c in criteria if not c.get("manual")], parallel)
 
-    side_by_side([lambda n=n: attempt(n) for n in range(len(mutations)) if n not in results], parallel, keep)
-    return [results[n] for n in sorted(results)]
+
+def check_green(criteria, wt, timeout, commands, parallel, passed):
+    def one(name, command, is_test):
+        if is_test and name in passed:
+            return passed[name]
+        code, out = run_tests(command, wt, timeout, has_summary=is_test)
+        return {"id": name, "run": command, "exit": code, "ok": code == 0, "ran": tests_ran(out), "output": out[-3000:]}
+    jobs = [(c["id"], c["run"], True) for c in criteria if not c.get("manual")]
+    jobs += [(n, commands[n], False) for n in commands.get("gate", [])]
+    return side_by_side([lambda job=job: one(*job) for job in jobs], parallel)
 
 
 def cmd_check(a):
@@ -1146,26 +1060,24 @@ def run_check(a):
     timeout = config["limits"]["command_timeout"]
     parallel = config["limits"].get("parallel", 1)
     criteria = spec_of(run, s)
-    use_contracts(s)
+    contracts = use_contracts(s)
     before = tree(wt)
     if a.kind == "red":
-        results = check_red(criteria, wt, timeout, parallel)
-    elif a.kind == "green":
-        results = check_green(criteria, wt, timeout, config["commands"], parallel)
+        results = check_red(criteria, wt, timeout, parallel, already_passed(run, "green", criteria, wt, before, contracts))
     else:
-        results = check_mutate(criteria, wt, timeout, run, s["locked"], before, parallel)
+        results = check_green(criteria, wt, timeout, config["commands"], parallel, already_passed(run, "red", criteria, wt, before, contracts))
     after = tree(wt)
     ok = all(r["ok"] for r in results) and before == after
     write_json(run / f"check-{a.kind}.json",
-               {"ok": ok, "at": now(), "round": s["round"], "tree": after, "spec": sha(run / "spec.json"),
+               {"ok": ok, "at": now(), "round": s["round"], "tree": after, "spec": sha(run / "spec.json"), "contracts": contracts,
                 "tree_changed": before != after, "results": results})
     passed = sum(r["ok"] for r in results)
     with state_of(run) as st:
-        stage = {"red": "spec", "green": "build", "mutate": "verify"}[a.kind]
+        stage = {"red": "spec", "green": "build"}[a.kind]
         event(st, stage, f"check:{a.kind}", f"{passed}/{len(results)} {'ok' if ok else 'FAILED'}")
     return {
         "ok": ok, "passed": passed, "total": len(results), "details": str(run / f"check-{a.kind}.json"),
-        **({"reused": sum("reused" in r for r in results)} if a.kind == "mutate" else {}),
+        "reused": sum("reused" in r for r in results),
         "failed": [{**r, "output": r["output"][-1200:]} for r in results if not r["ok"]],
         **({"tree_changed": "the commands left files behind; ignore or remove them"} if before != after else {}),
     }
@@ -1280,15 +1192,13 @@ def finish(a, run, s, stage):
         need_check(run, s, "green")
         s["tree"] = tree(wt)
         s["needs"] = needs_of(s)
-    elif stage in ("verify", "security", "review", "qa"):
+    elif stage in ("security", "review", "qa"):
         if tree(wt) != s["tree"]:
             raise Refused("files changed after the build stage; this stage is read-only")
         if not a.verdict:
             raise Refused("--verdict approved|changes is required")
         if a.verdict == "changes":
             return "changes"
-        if stage == "verify":
-            need_check(run, s, "mutate")
         if stage == "qa":
             c = read_json(run / "check-qa.json") if a.accepted else need_check(run, s, "qa")
             s["qa"] = {"down": (c["down"] or "").split("\n")[0], "manual": [m["id"] for m in c["manual"]]}
@@ -1483,8 +1393,6 @@ def cmd_verdicts(a):
                 continue
             if missing := [k for k in ("reason", *VERDICTS[v["verdict"]]) if not v.get(k)]:
                 bad.append(f"{v['id']}: `{v['verdict']}` needs {', '.join(missing)}")
-            if v.get("to") not in (None, "spec", "build"):
-                bad.append(f"{v['id']}: `to` must be spec or build")
             bad += [f"{v['id']}: evidence `{e}` is not a line of the worktree or a commit" for e in v.get("evidence") or [] if not is_evidence(wt, str(e))]
             bad += [f"{v['id']}: conflicts_with `{o}` is not a pending comment" for o in v.get("conflicts_with") or [] if o not in pending]
         fixed = {v.get("id") for v in found if v.get("verdict") in FIXES}
@@ -1492,7 +1400,7 @@ def cmd_verdicts(a):
         if bad:
             raise Refused("verdicts.json: " + "; ".join(bad))
         for v in found:
-            pending[v["id"]].update({k: v.get(k) for k in ("verdict", "reason", "evidence", "fix", "to", "reply", "conflicts_with")})
+            pending[v["id"]].update({k: v.get(k) for k in ("verdict", "reason", "evidence", "fix", "reply", "conflicts_with")})
         event(s, "approve", "verdicts", ", ".join(f"{sum(v['verdict'] == k for v in found)} {k}" for k in VERDICTS if any(v["verdict"] == k for v in found)))
         return {"verdicts": [{"id": i, **c} for i, c in pending.items()]}
 
@@ -1679,12 +1587,8 @@ def cmd_repair(a):
         undo = [comments[i] for i in this_round(s) if comments[i]["approved"] is False] if not delivered else []
         if delivered and not fixes and not a.user_decision:
             raise Refused("no comment has something to fix; see `comments`, `verdicts` and `decide`")
-        if a.to == "build" and any(c["to"] == "spec" for c in fixes + undo):
-            raise Refused("one of the comments changes behaviour or tests: --to spec")
         if s["stages"]["intake"]["status"] != "done":
             raise Refused("finish intake first")
-        if s.get("adopted") and not s["spec"] and a.to == "build":
-            raise Refused("nobody wrote a spec for this pull request: --to spec")
         for c in fixes:
             c["round"] = s["round"] + 1
         for c in undo:
@@ -1696,10 +1600,10 @@ def cmd_repair(a):
         if delivered:  # people asked for this: the agents' repair budget starts again
             s.update(reopened=s["round"], classification=None, reasons=[])
         names = list(s["stages"])
-        for n in names[names.index(a.to):]:
+        for n in names[names.index("spec"):]:  # the spec writer decides what the builder does with what was found
             s["stages"][n] = {"status": "pending"}
-        event(s, a.to, "repair", a.reason + (f" — user: {a.user_decision}" if a.user_decision else ""))
-        return {"round": s["round"], "limit": limit, "next": a.to}
+        event(s, "spec", "repair", a.reason + (f" — user: {a.user_decision}" if a.user_decision else ""))
+        return {"round": s["round"], "limit": limit, "next": "spec"}
 
 
 def cmd_guide(a):
@@ -1809,7 +1713,7 @@ def language(value):
 
 
 def main():
-    # Lets `finally` restore a mutated file when the caller times out or the session closes.
+    # Lets `finally` stop the commands and the app when the caller times out or the session closes.
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, lambda n, _: sys.exit(128 + n))
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -1844,7 +1748,7 @@ def main():
     c = add("branch", cmd_branch)
     c.add_argument("--name", required=True)
     c = add("check", cmd_check)
-    c.add_argument("kind", choices=["red", "green", "mutate", "qa"])
+    c.add_argument("kind", choices=["red", "green", "qa"])
     c.add_argument("--only", nargs="+", default=[], metavar="AC", help="with qa: run these criteria and keep the last result of the others")
     c = add("stage", cmd_stage)
     c.add_argument("stage", choices=STAGES)
@@ -1870,7 +1774,6 @@ def main():
     c.add_argument("--learn", nargs="*", type=int, default=[], metavar="N", help="lessons the user approves, by the number `lessons` gave them")
     c.add_argument("--user-decision", type=text, required=True, help="@file: the user's words")
     c = add("repair", cmd_repair)
-    c.add_argument("--to", choices=["spec", "build"], required=True)
     c.add_argument("--reason", type=text, required=True, help="@file")
     c.add_argument("--user-decision", type=text, help="@file")
     c.add_argument("--pr-comments", action="store_true", help="reopen a delivered run to fix the comments that hold, or what their own review asked for (--user-decision)")

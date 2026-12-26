@@ -130,11 +130,10 @@ class Adopt(AdoptBase):
         self.intake_pr()
         self.comments("T1", "T2")
         self.assertEqual([c["id"] for c in self.k("comments")["pending"]], ["T1", "T2"])
-        about = {"reason": "r", "evidence": ["calc.py:2"], "fix": "f", "to": "build", "reply": "no"}
+        about = {"reason": "r", "evidence": ["calc.py:2"], "fix": "f", "reply": "no"}
         self.artifact("verdicts.json", [{"id": "T1", "verdict": "applies", **about}, {"id": "T2", "verdict": "rejected", **about}])
         self.k("verdicts")
-        self.repair("build", "--pr-comments", refused="--to spec")
-        self.repair("spec", "--pr-comments")
+        self.repair("--pr-comments")
 
         self.artifact("brief.md", "# Fee\n\n- [ ] AC1: zero is free (T1)")
         self.k("stage", "spec", "start")
@@ -143,8 +142,8 @@ class Adopt(AdoptBase):
         self.criteria({**AC1, "red_match": "10 != 11"})
         self.assertTrue(self.k("check", "red")["ok"])
         self.k("stage", "spec", "done")
-        self.build_to_verify("def fee(x):\n    return (x + 9) // 10\n")
-        self.approve_verify(old="+ 9", new="+ 0")
+        self.build_to_review("def fee(x):\n    return (x + 9) // 10\n")
+        self.approve_reviews()
         self.artifact("retro.json", [{"comments": ["T1"], "stage": "outside", "cause": "c"}])
         self.k("lessons")
         self.assertTrue(self.decide("yes", "--fix", "T1")["push"])
@@ -198,7 +197,7 @@ class Adopt(AdoptBase):
     def test_what_the_users_own_review_asks_for_needs_no_comment(self):
         self.adopt()
         self.intake_pr()
-        self.repair("spec", "--pr-comments", decision="round down")
+        self.repair("--pr-comments", decision="round down")
         self.assertEqual((self.k("show")["ask"], self.k("show")["stages"]["spec"]["status"]), (False, "pending"))
 
 

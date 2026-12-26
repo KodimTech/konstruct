@@ -14,9 +14,9 @@
 
 ## Proof
 
-| Criterion | Test | Fails when the code breaks |
-| --- | --- | --- |
-| AC1: <short> | `<test>` | <mutation noticed> |
+| Criterion | Test |
+| --- | --- |
+| AC1: <short> | `<test>` |
 
 <Checked in a browser: which criteria. No videos or local paths.>
 

@@ -24,13 +24,13 @@ class Permission(Base):
         (self.tmp / "notes.md").write_text("Review by Ana\n\n" + "\n".join(f"- {x}" for x in lines))
         self.artifact("pieces.json", [{"text": x} for x in lines])
         ids = [c["id"] for c in self.k("comments", "--file", self.tmp / "notes.md", "--pieces", self.run_dir / "pieces.json")["pending"]]
-        about = {"reason": "r", "evidence": ["calc.py:2"], "fix": "f", "to": "build", "reply": "no"}
+        about = {"reason": "r", "evidence": ["calc.py:2"], "fix": "f", "reply": "no"}
         self.artifact("verdicts.json", [{"id": i, "verdict": v, **about} for i, v in zip(ids, verdicts)])
         self.k("verdicts")
         return ids
 
     def fix(self):
-        self.repair("build", "--pr-comments", reason="fix")
+        self.repair("--pr-comments", reason="fix")
         self.rebuild(FIXED)
 
     def learn(self, *lessons, refused=None):
@@ -39,7 +39,7 @@ class Permission(Base):
 
     def test_the_push_waits_for_the_code_and_the_retro(self):
         one, two, scope, no = self.judged("applies", "other_fix", "scope", "rejected")
-        self.repair("build", "--pr-comments", reason="fix")
+        self.repair("--pr-comments", reason="fix")
         s = self.k("show")["comments"]
         self.assertEqual([s[i].get("round") for i in (one, two, scope, no)], [1, 1, None, None])  # nobody codes a scope alone
         self.decide("yes", "--fix", one, two, refused="must be done first")
@@ -68,7 +68,7 @@ class Permission(Base):
         out = self.decide("not the second; do the third", "--fix", one, scope)
         self.assertEqual((out["push"], out["add"], out["undo"]), (False, [scope], [two]))
         self.k("stage", "approve", "start", refused="has not seen this code")
-        self.repair("build", reason="undo one, add one", decision="not the second; do the third")
+        self.repair(reason="undo one, add one", decision="not the second; do the third")
         self.rebuild("def fee(x):\n    return x * 10 // 100  # first and third\n")
         self.learn(lesson(one), lesson(scope, rule=OTHER_RULE))
         self.decide("yes", "--fix", one, scope, "--learn", "3", refused="propose nothing")
@@ -103,7 +103,7 @@ class Permission(Base):
         [one] = self.judged("applies")
         self.fix()
         self.assertEqual(self.decide("no")["undo"], [one])
-        self.repair("build", reason="undo", decision="no")
+        self.repair(reason="undo", decision="no")
         self.rebuild("def fee(x):\n    return x * 10 // 100\n")
         self.assertTrue(self.decide("now yes")["push"])
         self.k("stage", "approve", "start")
@@ -112,8 +112,8 @@ class Permission(Base):
         [one] = self.judged("scope")
         out = self.decide("do it", "--fix", one)
         self.assertEqual((out["push"], out["add"]), (False, [one]))
-        self.repair("build", decision="do it", refused="--pr-comments reopens it")  # nothing was fixed yet: it is still delivered
-        self.repair("build", "--pr-comments", decision="do it")
+        self.repair(decision="do it", refused="--pr-comments reopens it")  # nothing was fixed yet: it is still delivered
+        self.repair("--pr-comments", decision="do it")
         self.assertEqual(self.k("show")["comments"][one]["round"], 1)
 
 
