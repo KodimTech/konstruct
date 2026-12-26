@@ -30,8 +30,9 @@ export const needsPermission = run =>
 
 export const isSafe = run => run.classification === 'safe' && !missingRepos(run).length
 
-// A delivered pull request that whoever opened it merges: konstruct only attended its comments, and left no guide to follow.
+// Whoever opened the pull request reviews and merges it: konstruct only attends its comments, and leaves no guide to follow.
+export const endsWithOthers = run => run.adopted && !run.guide?.length && !missingRepos(run).length
+
+// The same, once it is delivered.
 export const isOfOthers = run =>
-  run.status === 'done' &&
-  !missingRepos(run).length &&
-  (!run.classification || (run.adopted && !run.guide?.length))
+  run.status === 'done' && (endsWithOthers(run) || (!run.classification && !missingRepos(run).length))

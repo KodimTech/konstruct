@@ -5,6 +5,13 @@ from support.page import ATTENDED, DELIVERED, FIRST_ROUND, FIXING, JUDGED, LESSO
 
 LINE = ("Entender el ticket", "Escribir el código", "Revisar el cambio", "Entregar el PR", "Unir el PR")
 FIX = ("Juzgar comentarios", "Corregir el código", "Revisar el cambio", "Dar tu permiso", "Subir al PR", "Unir el PR")
+# Somebody else's pull request, with its comment fixed and delivered, as the CLI leaves it.
+FIXED = {**ATTENDED, "adopted": True, "guide": [], "comments": {"T1": {**JUDGED, "approved": True}},
+         "reasons": ["konstruct did not write or review the rest of this pull request", "criteria that the browser could not prove: AC2"]}
+NEEDS_WEB = [{"repo": "/web", "name": "web", "branch": "feat/x", "files": ["schema.graphql"], "met": None}]
+YOU_MERGE = "Lo revisas y lo unes tú: los agentes nunca lo hacen."  # what the last step says of itself
+THEY_MERGE = "Lo revisa y lo une quien lo abrió: los agentes nunca lo hacen."
+ASKED = {**JUDGED, "verdict": "scope", "round": None}  # judged, and it waits for the answer of the person
 
 
 def steps(names, statuses):
@@ -224,23 +231,175 @@ answer(args[0].map(([run, pull]) => { Object.assign(state, { runs: [run], pulls:
             ({**local, "answers": {"0": yes, "1": fix}}, None, "turn", "Falta pedir 1 corrección")])
 
     def test_an_attended_pr_of_somebody_else_is_over(self):
-        """Its review belongs to who opened it. The list and the steps of the task say the same."""
-        fixed = {**ATTENDED, "adopted": True, "guide": [], "comments": {"T1": {**JUDGED, "approved": True}}}
-        needs = [{"repo": "/web", "name": "web", "branch": "feat/x", "files": ["schema.graphql"], "met": None}]
+        """Its review belongs to who opened it, also while a comment waits for the person: that is all there is to do."""
         cases = [
-            ("nothing is left", fixed, pull("T1"), "over", "PR de otros"),
-            ("a new comment", fixed, pull("T1", "T2"), "turn", "Hay 1 comentario sin revisar en el PR"),
-            ("another repo has no PR", {**fixed, "needs": needs}, pull("T1"), "turn", "Espera a web"),
-            ("another repo has no PR and nothing was fixed", {**fixed, "needs": needs, "classification": None}, pull("T1"), "turn", "Espera a web"),
-            ("a guide with one answer of two", {**fixed, "guide": DELIVERED["guide"]}, pull("T1"), "turn", "Falta tu revisión: 1 de 2 puntos"),
-            ("the PR is konstruct's", {**fixed, "adopted": False}, pull("T1"), "turn", "Falta tu revisión")]
+            ("nothing is left", FIXED, pull("T1"), "over", "PR de otros", True),
+            ("a new comment", FIXED, pull("T1", "T2"), "turn", "Hay 1 comentario sin revisar en el PR", True),
+            ("a comment waits for an answer", {**FIXED, "comments": {"T1": ASKED}}, pull("T1"), "turn", "Falta tu respuesta sobre los comentarios", True),
+            ("another repo has no PR", {**FIXED, "needs": NEEDS_WEB}, pull("T1"), "turn", "Espera a web", False),
+            ("another repo has no PR and nothing was fixed", {**FIXED, "needs": NEEDS_WEB, "classification": None}, pull("T1"), "turn", "Espera a web", False),
+            ("a guide with one answer of two", {**FIXED, "guide": DELIVERED["guide"]}, pull("T1"), "turn", "Falta tu revisión: 1 de 2 puntos", False),
+            ("the PR is konstruct's", {**FIXED, "adopted": False}, pull("T1"), "turn", "Falta tu revisión", False)]
         found = self.draw("""
 const { currentStatus } = await import('./model/situation.js')
 answer(args[0].map(([run, pull]) => { const page = show([run], { r: pull }), { phase, text } = currentStatus(run); return [phase, text, page.includes('Lo une quien lo abrió')] }))""",
                           [[run, pull] for _, run, pull, *_ in cases])
-        for (name, _, _, phase, text), got in zip(cases, found, strict=True):
+        for (name, _, _, *want), got in zip(cases, found, strict=True):
             with self.subTest(name):
-                self.assertEqual(got, [phase, text, phase == "over"])
+                self.assertEqual(got, want)
+
+    def test_the_review_of_an_attended_pr_is_asked_of_who_opened_it(self):
+        """The panel of the task and its report agree with the list, and the reasons for that review stay in sight."""
+        theirs, waits = "La revisión es de quien abrió el PR", "Entregado: falta que lo revise una persona"
+        cases = [
+            ("nothing is left", FIXED, pull("T1"), "pending", theirs, "Entregado: la revisión es de quien abrió el PR"),
+            ("a new comment", FIXED, pull("T1", "T2"), "pending", theirs, "Hay 1 comentario sin revisar en el PR"),
+            ("another repo has no PR", {**FIXED, "needs": NEEDS_WEB}, pull("T1"), "changes", "Espera a web", waits),
+            ("a guide with one answer of two", {**FIXED, "guide": DELIVERED["guide"]}, pull("T1"), "changes", "Te falta 1 de 2", waits),
+            ("it is merged", FIXED, pull("T1", state="MERGED"), "done", "El PR ya está unido", "El PR ya está unido"),
+            ("the PR is konstruct's", {**FIXED, "adopted": False}, pull("T1"), "changes", "Falta que lo revise una persona", waits)]
+        found = self.draw("""
+const inSight = node => (node.tagName === 'DETAILS' ? '' : (node.childNodes?.map(inSight).join(' ') ?? node)) // without what is folded
+answer(args[0].map(([run, pull]) => {
+  show([run], { r: pull })
+  const [, tone, title] = [...byId.main.html.matchAll(/class="verdict now (\\w+)".*?<h2>(.*?)<\\/h2>/g)].at(-1) || [] // a new comment has its own panel, above
+  return [tone, title, inSight(byId.main), textOf(report(run))]
+}))""", [[run, pull] for _, run, pull, *_ in cases])
+        for (name, run, _, *panel, progress), (*drawn, page, told) in zip(cases, found, strict=True):
+            with self.subTest(name):
+                self.assertEqual(drawn, panel)
+                self.assertShows(told, f"Cómo va {progress}")
+                self.assertEqual("Antes de unirlo, tiene que mirar esto:" in page, panel[0] == "pending")
+                self.assertEqual("lo tiene que mirar alguien" in page, not run["adopted"])
+                if not run["guide"]:  # with one, they are folded under its steps
+                    self.assertShows(page, "konstruct no escribió ni revisó el resto de este PR", "QA no pudo probar en el navegador: AC2", "Abrir el PR en GitHub")
+
+    def assertScreens(self, cases):
+        """Each case: the runs, the first one on screen, and what GitHub says of it. Then what the list, the step "Unir el PR", the panel and the report must say, or None for what the case is not about."""
+        found = self.draw("""
+const { currentStatus } = await import('./model/situation.js')
+const lastOf = (pattern, html) => [...html.matchAll(pattern)].at(-1)?.slice(1)
+answer(args[0].map(([runs, pull]) => {
+  show(runs, pull ? { r: pull } : {})
+  const [run] = runs, { html } = byId.main, { phase, text } = currentStatus(run)
+  return [[phase, text], lastOf(/<li class="stop (\\w+) [^>]*><i[^>]*>[^<]*<\\/i><b>Unir el PR<\\/b><span[^>]*>(.*?)<\\/span><p>(.*?)<\\/p>/g, html),
+    lastOf(/class="verdict now (\\w+)".*?<h2>(.*?)<\\/h2><p>(.*?)<\\/p>/g, html), textOf(report(run)).match(/Cómo va (.*?) \\./)[1]]
+}))""", [[runs, pull] for _, runs, pull, *_ in cases])
+        for (name, _, _, *want), got in zip(cases, found, strict=True):
+            for screen, said, wanted in zip(("list", "step", "panel", "report"), got, want, strict=True):
+                if wanted is not None:
+                    with self.subTest(name, screen=screen):
+                        self.assertEqual(said, wanted)
+
+    def test_a_delivery_without_a_pr_asks_nobody_to_merge_it(self):
+        """The list, the panel and the report say what is left, and the last step never asks for a merge. With a pull request nothing changes."""
+        yes, fix = {"label": "Yes"}, {"label": "No", "fix": True}
+        guided = lambda *answers, **over: {**DELIVERED, "guide_tree": "new", "answers": {str(i): a for i, a in enumerate(answers)}, **over}
+        safe = {**DELIVERED, "classification": "safe", "guide": [], "reasons": []}
+        local, asked = {**safe, "pr": None}, {"md-1": {**ASKED, "kind": "file"}}
+        web = {**STARTED, "id": "web", "repo": "/web", "repo_name": "web"}
+        nothing, yours = ["skipped", "Entregada sin PR", "No hay PR que unir."], ["changes", "Te toca", YOU_MERGE]
+        clean, review = "Los agentes no encontraron nada que deba mirar una persona.", "Entregado: falta que lo revise una persona"
+        over, none = ["over", "Entregada sin PR"], "Entregado: no hay PR que unir"
+        finished = ["changes", "Terminaste. No pediste cambios", "No hay PR que unir."]
+        points = ["changes", "Falta tu revisión: 2 puntos",
+                  "Los agentes terminaron el cambio y ya lo revisaron. Aquí queda solo lo que no pudieron comprobar o no les toca decidir. Al terminar sabrás si se puede unir o qué pedirles que corrijan."]
+        self.assertScreens([
+            ("safe", [local], None, over, nothing, ["done", "Entregada sin PR", f"{clean} No hay PR que unir."], none),
+            ("reviewed", [guided(yes, yes, pr=None)], None, over, nothing, ["done", "Terminaste. No pediste cambios", "No hay PR que unir."], none),
+            # Something is left, and it is never the merge.
+            ("not reviewed", [guided(pr=None)], None, ["turn", "Falta tu revisión: 2 puntos"], nothing, points, review),
+            ("a fix to ask for", [guided(yes, fix, pr=None)], None, ["turn", "Falta pedir 1 corrección"], nothing,
+             ["changes", "Terminaste. Falta pedir 1 corrección", "Pega el pedido en Claude Code, en el repositorio. Los agentes lo corrigen y actualizan el PR."], review),
+            ("a comment waits for an answer", [{**local, "comments": asked}], None, ["turn", "Falta tu respuesta sobre los comentarios"], nothing,
+             ["done", "Entregada sin PR", f"{clean} No hay PR que unir."], "Falta tu respuesta sobre los comentarios"),
+            ("another repo has no PR", [{**local, "needs": NEEDS_WEB}], None, ["turn", "Espera a web"], nothing,
+             ["changes", "Espera a web", "Este cambio necesita otro en ese repositorio antes de unirse."], "Entregado: listo para unir"),
+            ("reviewed, and another repo has no PR", [guided(yes, yes, pr=None, needs=NEEDS_WEB)], None, ["turn", "Espera a web"], nothing, finished, review),
+            ("reviewed, and a comment waits for an answer", [guided(yes, yes, pr=None, comments=asked)], None, ["turn", "Falta tu respuesta sobre los comentarios"], nothing, finished,
+             "Falta tu respuesta sobre los comentarios"),
+            ("reviewed, and the judge reads a comment", [guided(yes, yes, pr=None, comments={"md-1": {**asked["md-1"], "verdict": None}})], None,
+             ["working", "Revisando los comentarios del PR"], nothing, finished, "Revisando los comentarios del PR"),
+            ("not reviewed, and it has no guide", [{**local, "classification": "human"}], None, ["turn", "Falta tu revisión"], nothing,
+             ["changes", "Falta que lo revise una persona", "Los agentes terminaron, pero esto lo tiene que mirar alguien antes de unir:"], review),
+            # Nobody knows yet whether it will have one.
+            ("not delivered", [STARTED], None, None, ["pending", "Te tocará", YOU_MERGE], None, None),
+            # There is a pull request.
+            ("reviewed, with a PR", [guided(yes, yes)], pull(), ["ready", "Falta unir el PR"], yours, ["changes", "Terminaste. No pediste cambios", "Ya puedes unir el PR en GitHub."], review),
+            ("GitHub is silent", [safe], None, ["ready", "Falta unir el PR"], yours, ["done", "Listo para unir", clean], "Entregado: listo para unir"),
+            ("the CI fails", [safe], {**pull(), "merge": {"stop": "ci_failed"}}, ["ready", "Por unir: el CI falla"], yours,
+             ["done", "Listo para unir", f"{clean} Todavía no se puede unir. El CI falla."], "Entregado: listo para unir"),
+            ("closed", [safe], pull(state="CLOSED"), ["over", "PR cerrado sin unir"], ["skipped", "Cerrado sin unir", YOU_MERGE], ["done", "Listo para unir", clean], "Entregado: listo para unir"),
+            ("not reviewed, and the agents work in another repo", [guided(needs=NEEDS_WEB), web], pull(), ["working", "Espera a web"], yours, points, review)])
+
+    def test_the_result_of_a_review_without_a_pr_asks_nobody_to_merge_it(self):
+        """The window of the guide, after its last step."""
+        run = {**DELIVERED, "guide_tree": "new", "answers": {"0": {"label": "Yes"}, "1": {"label": "Works"}}}
+        without, waiting, with_pr = self.draw("""
+const { showGuide } = await import('./views/guide.js')
+answer(args.map(run => {
+  show([run], {}, '#run=r&file=guide.json&step=2')
+  const session = { toc: new Fake('div'), doc: new Fake('div') }
+  showGuide(session, run, JSON.stringify(run.guide))
+  return session.doc.html.match(/<h1>(.*?)<\\/h1><p>(.*?)<\\/p>/).slice(1)
+}))""", {**run, "pr": None}, {**run, "pr": None, "needs": NEEDS_WEB}, run)
+        self.assertEqual(without, ["Terminaste. No pediste cambios", "No hay PR que unir."])
+        self.assertEqual(waiting, without)
+        self.assertEqual(with_pr, ["Terminaste. No pediste cambios", "Ya puedes unir el PR en GitHub."])
+
+    def test_the_merge_step_of_an_attended_pr_is_not_for_the_person(self):
+        """What the step says and its description agree."""
+        theirs, yours = ["skipped", "Lo une quien lo abrió", THEY_MERGE], ["changes", "Te toca", YOU_MERGE]
+        cases = [
+            ("nothing is left", FIXED, pull("T1"), theirs), ("nothing was fixed", {**FIXED, "classification": None}, pull("T1"), theirs),
+            ("a new comment", FIXED, pull("T1", "T2"), theirs), ("a new comment, and nothing was fixed", {**FIXED, "classification": None}, pull("T1", "T2"), theirs),
+            ("a comment waits for an answer", {**FIXED, "comments": {"T1": ASKED}}, pull("T1"), theirs),
+            ("a new comment in a PR of konstruct", {**FIXED, "adopted": False}, pull("T1", "T2"), yours), ("another repo has no PR", {**FIXED, "needs": NEEDS_WEB}, pull("T1"), yours),
+            ("a guide with one answer of two", {**FIXED, "guide": DELIVERED["guide"]}, pull("T1"), yours),
+            ("the PR is konstruct's", {**FIXED, "adopted": False}, pull("T1"), yours)]
+        self.assertScreens([(name, [run], pull, None, step, None, None) for name, run, pull, step in cases])
+
+    def test_the_merge_step_of_an_ended_pr_of_somebody_else_is_not_for_the_person(self):
+        """Merged or closed, at any moment of the run. In a pull request of konstruct nothing changes."""
+        pushing = {**FIXING, "guide": [], "adopted": True, "lessons": [LESSON], "permit": "b", "stages": stages("done", approve={"status": "running"})}
+        stopped = {**pushing, "status": "blocked", "stages": stages("done", approve={"status": "blocked"})}
+        judged = {**FIXED, "comments": {"T1": {**ASKED, "verdict": None}}}
+        merged, closed = ["done", "Unido"], ["skipped", "Cerrado sin unir"]
+        cases = [
+            ("delivered", FIXED, "MERGED", merged, THEY_MERGE), ("delivered", FIXED, "CLOSED", closed, THEY_MERGE),
+            ("another repo has no PR", {**FIXED, "needs": NEEDS_WEB}, "MERGED", merged, THEY_MERGE),
+            ("it has a guide", {**FIXED, "guide": DELIVERED["guide"]}, "MERGED", merged, THEY_MERGE),
+            ("the judge", judged, "MERGED", merged, THEY_MERGE), ("stopped", stopped, "MERGED", merged, THEY_MERGE),
+            ("the push", pushing, "MERGED", merged, THEY_MERGE), ("the push", pushing, "CLOSED", closed, THEY_MERGE),
+            ("the push, and another repo has no PR", {**pushing, "needs": NEEDS_WEB}, "MERGED", merged, THEY_MERGE),
+            ("the PR is konstruct's", {**FIXED, "adopted": False}, "MERGED", merged, YOU_MERGE),
+            ("the push in a PR of konstruct", {**pushing, "adopted": False}, "MERGED", ["pending", "Te tocará"], YOU_MERGE)]
+        self.assertScreens([(f"{name}, {state}", [run], pull("T1", state=state), None, [*step, about], None, None) for name, run, state, step, about in cases])
+
+    def test_working_on_the_pr_of_somebody_else_announces_no_merge(self):
+        """From the first reading to the push, neither the panel nor the last step promise a review that will not come."""
+        fixing = {**FIXING, "guide": [], "adopted": True}
+        asks = {**fixing, "lessons": [LESSON]}
+        pushing = {**asks, "permit": "b", "stages": stages("done", approve={"status": "running"})}
+        reading = {**STARTED, "adopted": True, "pr": DELIVERED["pr"], "stages": {name: {"status": "done", "skipped": True} for name in stages("done")} | {"intake": {"status": "running"}}}
+        stopped = {**fixing, "status": "blocked", "stages": {**fixing["stages"], "review": {"status": "blocked"}}}
+        judged = {**FIXED, "comments": {"T1": {**JUDGED, "round": None, "verdict": None}}}
+        theirs, yours = ["skipped", "Lo une quien lo abrió", THEY_MERGE], ["pending", "Te tocará", YOU_MERGE]
+        rest = "Por ahora no tienes que hacer nada: "
+        nothing, permission, merge = (rest + what for what in ("el PR lo revisa y lo une quien lo abrió.", "lo próximo que te toca es dar tu permiso para subir las correcciones.", "lo próximo que te toca es revisar el PR y unirlo."))
+        cases = [
+            ("the first reading", reading, "OPEN", theirs, ["running", "En curso: Intake", nothing]),
+            ("the judge", judged, "OPEN", theirs, None),
+            ("before the permission", fixing, "OPEN", theirs, ["running", "En curso: Retro", permission]),
+            ("stopped", stopped, "OPEN", theirs, None),
+            ("waiting for the permission", asks, "OPEN", theirs, ["changes", "Falta tu permiso para subir las correcciones", "Están hechas y revisadas, pero solo en tu máquina. Con tu sí, Approver las sube al PR."]),
+            ("the push", pushing, "OPEN", theirs, ["running", "En curso: Approver", nothing]),
+            # The person will have something to do with these.
+            ("the PR is konstruct's", {**pushing, "adopted": False}, "OPEN", yours, ["running", "En curso: Approver", merge]),
+            ("it has a guide", {**pushing, "guide": DELIVERED["guide"]}, "OPEN", yours, ["running", "En curso: Approver", merge]),
+            ("another repo has no PR", {**pushing, "needs": NEEDS_WEB}, "OPEN", yours, ["running", "En curso: Approver", merge]),
+            ("the PR is konstruct's and was merged while the judge reads", {**judged, "adopted": False}, "MERGED", yours, None)]
+        self.assertScreens([(name, [run], pull("T1", state=state), None, step, panel, None) for name, run, state, step, panel in cases])
 
     def test_filters_by_phase_and_project(self):
         """Each one keeps the other, and a ticket is found by the phase of any of its repos."""
@@ -336,6 +495,24 @@ answer([said, posts])""", STARTED)
         self.assertShows(stuck, "El worktree no responde")
         self.assertShows(gone, "Aún no hay tareas aquí")
         self.assertEqual(posts, [["POST", "/api/delete?run=r"]] * 3)
+
+    def test_deleting_warns_while_a_session_may_be_working_on_it(self):
+        """Also when the comments wait for an answer: the session of Claude Code is the one that asks."""
+        judged = lambda **over: {**ATTENDED, "comments": {"T1": {**JUDGED, "round": None, **over}}}
+        waits = "Falta tu respuesta sobre los comentarios"
+        cases = [
+            ("they wait for an answer", judged(verdict="scope"), pull("T1"), waits, waits, True),
+            ("the judge reads them", judged(verdict=None), pull("T1"), "Revisando los comentarios del PR", "Revisando los comentarios del PR", True),
+            ("nobody sent the new one", judged(approved=True), pull("T1", "T2"), "Hay 1 comentario sin revisar en el PR", "Hay 1 comentario sin revisar en el PR", False),
+            ("merged before the answer", judged(verdict="scope"), pull("T1", state="MERGED"), "PR unido", waits, False)]
+        found = self.draw("""
+const { askRemoval } = await import('./model/remove.js')
+answer(args[0].map(([run, pull]) => { askRemoval(run, {}); return [show([run], { r: pull }, ''), show([run], { r: pull })] }))""", [[run, pull] for _, run, pull, *_ in cases])
+        for (name, _, _, label, title, warns), (shown, page) in zip(cases, found, strict=True):
+            with self.subTest(name):
+                self.assertShows(shown, "¿Eliminar T-1 de x?", label)
+                self.assertShows(page, title)
+                self.assertEqual("No ha terminado: si una sesión de Claude Code trabaja en esta tarea, ciérrala antes." in shown, warns)
 
     def test_the_browser_evidence_starts_with_what_fails(self):
         shown = self.draw("""

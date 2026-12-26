@@ -1,8 +1,19 @@
 // A run as a person follows it: six steps at most, in the order they happen.
 // The comments open a new round, and the permission comes before the push.
-import { commentsState, isUnanswered } from './comments.js'
+import { isUnanswered } from './comments.js'
 import { STAGES } from './labels.js'
-import { commentsOf, isOfOthers, isPermitted, needsPermission, owesRetro, reviewsPassed, wasCorrectedNow } from './run.js'
+import { NO_PULL } from './review.js'
+import {
+  commentsOf,
+  endsWithOthers,
+  isOfOthers,
+  isOpen,
+  isPermitted,
+  needsPermission,
+  owesRetro,
+  reviewsPassed,
+  wasCorrectedNow,
+} from './run.js'
 import { pullOf } from './state.js'
 
 // `changes` is always the person's turn.
@@ -93,16 +104,23 @@ function mergeStep(run) {
     status: 'changes',
     ...mergeOutcome(run),
   }
-  return run.status === 'done' ? step : { ...step, status: 'pending' }
+  return run.status === 'done' || step.isNotYours ? step : { ...step, status: 'pending' }
 }
+
+// `isNotYours`: the merge will never be the person's turn, so the step says the same at any moment of the run.
+const BY_OTHERS = { isNotYours: true, does: 'Lo revisa y lo une quien lo abrió: los agentes nunca lo hacen.' }
 
 // Null while the merge waits for the person.
 function mergeOutcome(run) {
   const pull = pullOf(run)?.state
-  if (pull === 'MERGED') return { status: 'done', says: 'Unido' }
-  if (pull === 'CLOSED') return { status: 'skipped', says: 'Cerrado sin unir' }
-  const hasNothingLeft = commentsState(run)?.tone !== 'changes'
-  return isOfOthers(run) && hasNothingLeft ? { status: 'skipped', says: 'Lo une quien lo abrió' } : null
+  const owner = run.adopted ? BY_OTHERS : {}
+  if (pull === 'MERGED') return { status: 'done', says: 'Unido', ...owner }
+  if (pull === 'CLOSED') return { status: 'skipped', says: 'Cerrado sin unir', ...owner }
+  if (run.status === 'done' && !run.pr) {
+    return { isNotYours: true, status: 'skipped', says: 'Entregada sin PR', does: NO_PULL }
+  }
+  const isTheirs = isOpen(run) ? endsWithOthers(run) : isOfOthers(run)
+  return isTheirs ? { status: 'skipped', says: 'Lo une quien lo abrió', ...BY_OTHERS } : null
 }
 
 // --- the crew of a step
@@ -146,7 +164,7 @@ function markCurrent(run, steps) {
   if (current < 0) return steps
   const asPending = item => ({ ...item, status: item.status === 'skipped' ? 'skipped' : 'pending' })
   return steps.map((step, i) => {
-    if (i < current) return step
+    if (i < current || step.isNotYours) return step
     if (i > current) return { ...asPending(step), says: null, crew: step.crew?.map(asPending) }
     return { ...step, here: true, status: step.status === 'pending' ? 'running' : step.status }
   })

@@ -16,10 +16,10 @@ import { inline } from '../lib/markdown.js'
 import { goTo } from '../model/address.js'
 import { countsInWords, verdictsText } from '../model/comments.js'
 import { CHECKS, STATUS, stageName } from '../model/labels.js'
-import { isMerged } from '../model/review.js'
+import { isMerged, isOverWithoutPull } from '../model/review.js'
 import { endingTag, endingText, roundTitle, senderInSentence, sentBackText } from '../model/round-words.js'
 import { deliveriesOf, repairOf, repairsOf } from '../model/rounds.js'
-import { isOpen } from '../model/run.js'
+import { isOfOthers, isOpen } from '../model/run.js'
 import { situationOf } from '../model/situation.js'
 import { unfolded } from '../model/state.js'
 import { longText } from './pieces.js'
@@ -61,8 +61,11 @@ function summary(run, deliveries) {
 
 function progressText(run) {
   if (isMerged(run)) return 'El PR ya está unido'
+  if (isOverWithoutPull(run)) return 'Entregado: no hay PR que unir'
   const delivered = {
-    human: 'Entregado: falta que lo revise una persona',
+    human: isOfOthers(run)
+      ? 'Entregado: la revisión es de quien abrió el PR'
+      : 'Entregado: falta que lo revise una persona',
     safe: 'Entregado: listo para unir',
   }
   return situationOf(run)?.title || delivered[run.classification] 
