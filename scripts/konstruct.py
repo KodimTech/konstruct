@@ -228,6 +228,27 @@ def tree(wt):
         return git(wt, "write-tree", env=env)
 
 
+def blob_at(wt, commit, rel):
+    """(mode, text) of a file in a commit or a tree, exact to the byte, or None."""
+    row = git(wt, "ls-tree", commit, "--", rel).split()
+    if row[1:2] != ["blob"]:
+        return None
+    read = subprocess.run(["git", "-C", str(wt), "cat-file", "blob", row[2]], capture_output=True, check=True)
+    return row[0], read.stdout.decode("utf-8", "surrogateescape")
+
+
+def tree_with(wt, base, texts):
+    """The hash of the tree `base` with the text of these files changed, {path: text}, and nothing else: they keep their mode."""
+    with tempfile.TemporaryDirectory() as d:
+        env, file = {**os.environ, "GIT_INDEX_FILE": f"{d}/index"}, Path(d) / "file"
+        git(wt, "read-tree", base, env=env)
+        for rel, text in texts.items():
+            file.write_text(text, "utf-8", "surrogateescape")
+            blob = git(wt, "hash-object", "-w", "--no-filters", str(file))
+            git(wt, "update-index", "--cacheinfo", f"{blob_at(wt, base, rel)[0]},{blob},{rel}", env=env)
+        return git(wt, "write-tree", env=env)
+
+
 def inside(wt, rel):
     path = (Path(wt) / rel).resolve()
     if not path.is_relative_to(Path(wt).resolve()):
@@ -1111,12 +1132,18 @@ def need_locked(run, s):
 
 
 def only_approved_rules(s, tree_now, path):
-    """Whether all that changed in this file of the contract are rules the user approved, line by line: they already reviewed it."""
+    """Whether this file of the contract is exactly the one of the base plus the rules the user approved: they already reviewed it."""
     rules = [x["rule"] for x in s.get("lessons", []) if x["approved"] and x["rule"] and f".konstruct/{x['rule']['file']}" == path]
-    known = {"+", *(f"+{r['text']}" for r in rules), *(f"-{r['replaces']}" for r in rules if r.get("replaces"))}
-    patch = git(s["worktree"], "diff", "--no-ext-diff", "--no-color", "--no-renames", "-U0", s["base_sha"], tree_now, "--", path).split("\n")
-    start = next((n for n, line in enumerate(patch) if line.startswith("@@")), len(patch))
-    return bool(rules) and all(line in known for line in patch[start:] if not line.startswith("@@"))
+    before, after = (blob_at(s["worktree"], at, path) for at in (s["base_sha"], tree_now))
+    if not rules or not before or not after:
+        return False
+    mode, text = before
+    try:
+        for rule in rules:
+            text = with_rule(text, rule, path)
+    except Refused:  # somebody else changed the lines it needs
+        return False
+    return (mode, text) == after
 
 
 def risk(run, s):
@@ -1464,25 +1491,33 @@ def this_round(s):
 
 
 def contract_file(s, name):
-    """Where a rule is written: the run's worktree, to travel in its push. Without a push, or if git does not track the contract, the main checkout."""
+    """Where a rule is written, and its text now: the run's worktree, as it was reviewed, to travel in its push. Without a push, or if git does not track the contract, the main checkout."""
     rel = f".konstruct/{name}"
-    if s["config"]["allow"]["push"] and git(s["worktree"], "ls-files", rel):
-        return inside(s["worktree"], rel)
-    return Path(s["repo"]) / rel
+    if s["config"]["allow"]["push"] and (found := blob_at(s["worktree"], s["tree"], rel)):
+        if found[0] == "120000":
+            raise Refused(f"{rel} is a link in this branch: a rule is never written through it")
+        return Path(s["worktree"]) / rel, found[1]
+    path = Path(s["repo"]) / rel
+    if not path.is_file():
+        raise Refused(f"there is no {path}")
+    return path, path.read_text("utf-8", "surrogateescape")
 
 
 def write_rules(s, texts):
-    """Write the approved rules. What was reviewed plus these files becomes the approved tree; any other change is refused."""
-    wt, before = Path(s["worktree"]).resolve(), {path: path.read_text() for path in texts}
+    """Write the approved rules. The approved tree is the reviewed one with these texts, contents and modes included: anything else is refused."""
+    wt, before = Path(s["worktree"]), {path: path.read_bytes() for path in texts}
+    approved = tree_with(wt, s["tree"], {str(path.relative_to(wt)): new for path, new in texts.items() if path.is_relative_to(wt)})
+    changed = Refused("files changed after the reviews: this is not the code they approved")
+    if tree(wt) != s["tree"]:
+        raise changed
     for path, new in texts.items():
-        path.write_text(new)
-    after = tree(wt)
-    changed = {f for f in git(wt, "diff", "--no-renames", "--name-only", "-z", s["tree"], after).split("\0") if f}
-    if changed - {str(path.relative_to(wt)) for path in texts if path.is_relative_to(wt)}:
-        for path, old in before.items():
-            path.write_text(old)
-        raise Refused("files changed after the reviews: this is not the code they approved")
-    s["tree"] = after
+        path.write_text(new, "utf-8", "surrogateescape")
+    if tree(wt) != approved:
+        for path, new in texts.items():
+            if path.read_bytes() == new.encode("utf-8", "surrogateescape"):  # otherwise somebody is writing in it: their work stays
+                path.write_bytes(before[path])
+        raise changed
+    s["tree"] = approved
 
 
 def add_rule(s, rule, texts):
@@ -1490,27 +1525,31 @@ def add_rule(s, rule, texts):
     if not isinstance(rule, dict) or rule.get("file") not in LESSON_FILES:
         raise Refused(f"`rule.file` must be {' or '.join(LESSON_FILES)}")
     said, under, old = (rule.get(k) for k in ("text", "under", "replaces"))
-    if not isinstance(said, str) or not said.strip() or "\n" in said:
+    if not isinstance(said, str) or not said.strip() or said.splitlines() != [said]:
         raise Refused("`rule.text` must be one line")
     if bool(under) == bool(old):
         raise Refused("a rule needs `under`, the heading it goes below, or `replaces`, the line it improves")
-    path = contract_file(s, rule["file"])
-    if not path.is_file():
-        raise Refused(f"there is no {path}")
-    lines = texts.get(path, path.read_text()).split("\n")
+    path, text = contract_file(s, rule["file"])
+    texts[path] = with_rule(texts.get(path, text), rule, path)
+
+
+def with_rule(text, rule, path):
+    """The text of a contract file with the rule in its place."""
+    under, old, end_of_line = rule.get("under"), rule.get("replaces"), "\r\n" if "\r\n" in text else "\n"
+    lines = text.split(end_of_line)
     if lines.count(under or old) != 1:
         raise Refused(f"`{under or old}` must be exactly one line of {path}")
     at = lines.index(under or old)
     if old:
-        lines[at] = said
+        lines[at] = rule["text"]
     elif not re.match(r"#+ ", under):
         raise Refused("`rule.under` must be a heading")
     else:
         end = next((n for n in range(at + 1, len(lines)) if re.match(r"#+ ", lines[n])), len(lines))
         while end > at + 1 and not lines[end - 1].strip():
             end -= 1
-        lines[end:end] = [*([""] if end == at + 1 else []), said]
-    texts[path] = "\n".join(lines)
+        lines[end:end] = [*([""] if end == at + 1 else []), rule["text"]]
+    return end_of_line.join(lines)
 
 
 def cmd_decide(a):
@@ -1548,7 +1587,8 @@ def cmd_decide(a):
                 x["approved"] = n in a.learn
                 if x["approved"] and x["rule"]:
                     add_rule(s, x["rule"], texts)
-            write_rules(s, texts)
+            if texts:
+                write_rules(s, texts)
             s["permit"] = s["tree"]
         else:
             s["permit"] = None

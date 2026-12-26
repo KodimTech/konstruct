@@ -1,6 +1,7 @@
 """After fixing the comments: the user sees the code and what was learned, and says yes once, before the push."""
 import sys
 import unittest
+from unittest import mock
 
 from support.base import ROOT, Base
 
@@ -63,7 +64,7 @@ class Permission(Judged):
         one, two = self.judged("applies", "other_fix")
         self.fix()
         for change, why in (({"comments": [one]}, "exactly one lesson"), ({"stage": "approve"}, "must be one of"), ({"cause": ""}, "needs `cause`"), ({"check": "lint"}, "not both"),
-                            ({"rule": {**RULE, "file": "../../CLAUDE.md"}}, "rule.file"), ({"rule": {**RULE, "text": "a\nb"}}, "one line"),
+                            ({"rule": {**RULE, "file": "../../CLAUDE.md"}}, "rule.file"), ({"rule": {**RULE, "text": "a\nb"}}, "one line"), ({"rule": {**RULE, "text": "a\rb"}}, "one line"),
                             ({"rule": {**RULE, "under": "## Nope"}}, "exactly one line"), ({"rule": {**RULE, "under": "- Use cents."}}, "a heading"),
                             ({"rule": {**RULE, "replaces": "- Use cents."}}, "needs `under`")):
             self.learn({**lesson(one, two), **change}, refused=why)
@@ -174,13 +175,62 @@ class RulesInTheBranch(Judged):
         self.commit()
         self.finish("safe", refused="not exactly what was reviewed")
 
-    def test_a_change_made_while_it_is_written_is_refused(self):
-        self.learned(tracked=True, push=True)
-        s = self.k("show")
-        (self.wt / "calc.py").write_text("late\n")
+    def ready(self):
+        """Everything reviewed, and the state as `decide` finds it."""
+        [one] = self.judged("applies", tracked=True, push=True)
+        self.repair("--pr-comments", reason="fix")
+        self.rebuild(FIXED)
+        self.ours = self.wt / ".konstruct/conventions.md"
+        return self.k("show")
+
+    def write(self, s, late=lambda: None):
+        """Write a rule while somebody else works: `late` happens once it is in its file."""
+        texts, tree = {}, konstruct.tree
+        konstruct.add_rule(s, RULE, texts)
+        written = lambda: "Round down" in self.ours.read_text()
+        with mock.patch.object(konstruct, "tree", lambda wt: (written() and late(), tree(wt))[1]):
+            konstruct.write_rules(s, texts)
+
+    def test_what_somebody_changes_meanwhile_is_never_approved(self):
+        s = self.ready()
+        late, reviewed = CONTRACT + "- Late.\n", s["tree"]
+        for path, text in ((self.wt / "calc.py", "late\n"), (self.ours, late)):  # before it is written
+            before = path.read_text()
+            path.write_text(text)
+            with self.assertRaisesRegex(konstruct.Refused, "not the code they approved"):
+                self.write(s)
+            self.assertEqual((path.read_text(), s["tree"]), (text, reviewed))
+            path.write_text(before)
+        for change in (lambda: self.ours.chmod(0o755), lambda: (self.wt / "calc.py").write_text("late\n")):  # and after
+            with self.assertRaisesRegex(konstruct.Refused, "not the code they approved"):
+                self.write(s, change)
+            self.assertEqual((self.ours.read_text(), s["tree"]), (CONTRACT, reviewed))  # the rule is taken back
+            self.ours.chmod(0o644)
+            (self.wt / "calc.py").write_text(FIXED)
         with self.assertRaisesRegex(konstruct.Refused, "not the code they approved"):
-            konstruct.write_rules(s, {self.ours: "another rule\n"})
-        self.assertEqual((self.ours.read_text(), s["tree"]), (LEARNED, s["permit"]))
+            self.write(s, lambda: self.ours.write_text(late + "- Round down.\n"))
+        self.assertEqual((self.ours.read_text(), s["tree"]), (late + "- Round down.\n", reviewed))  # their work stays
+        self.ours.write_text(CONTRACT)
+        self.write(s)
+        self.assertEqual(s["tree"], konstruct.tree(self.wt))
+
+    def test_only_the_approved_lines_are_exempt_from_human_review(self):
+        self.learned(tracked=True, push=True)
+        self.assertEqual(self.k("risk")["reasons"], [])
+        human = lambda: self.assertIn("sensitive path: .konstruct/conventions.md", " ".join(self.k("risk")["reasons"]))
+        self.ours.chmod(0o755)
+        human()
+        self.ours.write_text(CONTRACT)  # only the mode
+        human()
+        self.ours.chmod(0o644)
+        for text in (LEARNED + "- Late.\n", LEARNED.replace("- Use whole cents.\n", ""), LEARNED + "- Round down.\n", LEARNED.replace("\n", "\r\n")):
+            self.ours.write_text(text, newline="")
+            human()
+        (self.wt / ".gitattributes").write_text(".konstruct/* -diff\n")  # git shows no lines of it
+        human()
+        self.ours.unlink()
+        self.ours.symlink_to("../calc.py")
+        human()
 
     def test_it_stays_approved_if_the_line_runs_again(self):
         self.learned(tracked=True, push=True)
@@ -202,14 +252,30 @@ class RulesInTheBranch(Judged):
         self.assertEqual((out["rules_in"], self.conventions.read_text(), self.ours.exists()), ([str(self.conventions)], LEARNED, False))
         self.deliver()
 
-    def test_it_is_never_written_through_a_link_out_of_the_worktree(self):
-        [one] = self.judged("applies", tracked=True, push=True)
-        self.repair("--pr-comments", reason="fix")
-        ours = self.wt / ".konstruct/conventions.md"
-        ours.unlink()
-        ours.symlink_to(self.conventions)
-        self.rebuild(FIXED)
-        self.learn(lesson(one), refused="outside the worktree")
+    def test_it_is_never_written_through_a_link(self):
+        for n, target in enumerate((self.repo / ".konstruct/conventions.md", "../calc.py")):
+            with self.subTest(target=target):
+                if not n:
+                    [one] = self.judged("applies", tracked=True, push=True)
+                    self.repair("--pr-comments", reason="fix")
+                else:
+                    self.repair(reason="again", decision="again")
+                ours = self.wt / ".konstruct/conventions.md"
+                ours.unlink()
+                ours.symlink_to(target)
+                self.rebuild(FIXED)
+                self.learn(lesson(one), refused="is a link in this branch")
+
+    def test_the_ends_of_line_of_the_file_stay(self):
+        crlf = CONTRACT.replace("\n", "\r\n")
+        out = konstruct.with_rule(crlf, RULE, "conventions.md")
+        self.assertEqual(out, crlf.replace("- Use cents.\r\n", "- Use cents.\r\n- Round down.\r\n"))
+        self.ours = self.repo / ".konstruct/conventions.md"
+        self.ours.write_text(crlf, newline="")
+        s = {"worktree": str(self.repo), "tree": konstruct.tree(self.repo), "config": {"allow": {"push": True}}}
+        with self.assertRaisesRegex(konstruct.Refused, "not the code they approved"):
+            self.write(s, lambda: (self.repo / "calc.py").write_text("late\n"))
+        self.assertEqual(self.ours.read_bytes(), crlf.encode())  # also when the rule is taken back
 
 
 if __name__ == "__main__":
