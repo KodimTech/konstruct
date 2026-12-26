@@ -1497,10 +1497,18 @@ def contract_file(s, name):
         if found[0] == "120000":
             raise Refused(f"{rel} is a link in this branch: a rule is never written through it")
         return Path(s["worktree"]) / rel, found[1]
-    path = Path(s["repo"]) / rel
+    path = (Path(s["repo"]) / rel).resolve()  # a link of the user's own checkout stays
     if not path.is_file():
         raise Refused(f"there is no {path}")
     return path, path.read_text("utf-8", "surrogateescape")
+
+
+def swap_in(path, data):
+    """Change a file whole, with the same mode. If it became a link, the link is replaced: what it points to is never written."""
+    mode, tmp = path.stat().st_mode, Path(f"{path}.{os.getpid()}.tmp")
+    tmp.write_bytes(data)
+    tmp.chmod(mode)
+    os.replace(tmp, path)
 
 
 def write_rules(s, texts):
@@ -1510,12 +1518,14 @@ def write_rules(s, texts):
     changed = Refused("files changed after the reviews: this is not the code they approved")
     if tree(wt) != s["tree"]:
         raise changed
-    for path, new in texts.items():
-        path.write_text(new, "utf-8", "surrogateescape")
+    # shortcut: what another process writes in these files between the check above and this line is lost, lock them if somebody ever edits the contract of a run while `decide` works.
+    written = {path: new.encode("utf-8", "surrogateescape") for path, new in texts.items()}
+    for path, data in written.items():
+        swap_in(path, data)
     if tree(wt) != approved:
-        for path, new in texts.items():
-            if path.read_bytes() == new.encode("utf-8", "surrogateescape"):  # otherwise somebody is writing in it: their work stays
-                path.write_bytes(before[path])
+        for path, data in written.items():
+            if path.is_file() and path.read_bytes() == data:  # otherwise somebody is writing in it: their work stays
+                swap_in(path, before[path])
         raise changed
     s["tree"] = approved
 

@@ -183,12 +183,18 @@ class RulesInTheBranch(Judged):
         self.ours = self.wt / ".konstruct/conventions.md"
         return self.k("show")
 
-    def write(self, s, late=lambda: None):
-        """Write a rule while somebody else works: `late` happens once it is in its file."""
-        texts, tree = {}, konstruct.tree
+    def write(self, s, late=lambda: None, just_before=lambda: None):
+        """Write a rule while somebody else works: `just_before` happens after the last check, and `late` once the rule is in its file."""
+        texts, tree, turns = {}, konstruct.tree, iter(((lambda: None, just_before), (late, lambda: None)))
         konstruct.add_rule(s, RULE, texts)
-        written = lambda: "Round down" in self.ours.read_text()
-        with mock.patch.object(konstruct, "tree", lambda wt: (written() and late(), tree(wt))[1]):
+
+        def busy(wt):
+            before, after = next(turns)
+            before()
+            found = tree(wt)
+            after()
+            return found
+        with mock.patch.object(konstruct, "tree", busy):
             konstruct.write_rules(s, texts)
 
     def test_what_somebody_changes_meanwhile_is_never_approved(self):
@@ -213,6 +219,34 @@ class RulesInTheBranch(Judged):
         self.ours.write_text(CONTRACT)
         self.write(s)
         self.assertEqual(s["tree"], konstruct.tree(self.wt))
+
+    def test_a_link_put_meanwhile_is_never_followed(self):
+        s = self.ready()
+        outside, ruled = self.tmp / "outside.md", CONTRACT.replace("- Use cents.\n", "- Use cents.\n- Round down.\n")
+
+        def link():
+            self.ours.unlink()
+            self.ours.symlink_to(outside)
+        outside.write_text(ruled)  # the same text as the rule's file: only then it is taken back
+        with self.assertRaisesRegex(konstruct.Refused, "not the code they approved"):
+            self.write(s, late=link)
+        self.assertEqual((outside.read_text(), self.ours.is_symlink(), self.ours.read_text()), (ruled, False, CONTRACT))
+        outside.write_text("mine\n")
+        self.write(s, just_before=link)
+        self.assertEqual((outside.read_text(), self.ours.is_symlink(), self.ours.read_text()), ("mine\n", False, ruled))
+        self.assertEqual(sorted(p.name for p in self.ours.parent.iterdir()), ["config.json", "conventions.md"])  # nothing temporary stays
+
+    def test_the_mode_of_the_file_and_a_link_of_the_users_checkout_stay(self):
+        real = self.tmp / "real.md"
+        real.write_text(CONTRACT)
+        real.chmod(0o755)
+        ours = self.repo / ".konstruct/conventions.md"
+        ours.symlink_to(real)
+        s, texts = {"repo": str(self.repo), "worktree": str(self.repo), "tree": konstruct.tree(self.repo), "config": {"allow": {"push": False}}}, {}
+        konstruct.add_rule(s, RULE, texts)
+        konstruct.write_rules(s, texts)
+        self.assertIn("- Round down.", real.read_text())
+        self.assertEqual((ours.is_symlink(), real.stat().st_mode & 0o777), (True, 0o755))
 
     def test_only_the_approved_lines_are_exempt_from_human_review(self):
         self.learned(tracked=True, push=True)
