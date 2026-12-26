@@ -1,10 +1,11 @@
 """Merging from the board: only where the user turned it on, only what was reviewed, and never against what GitHub or the review say."""
+import fcntl
 import json
 import subprocess
 import sys
 import unittest
 
-from support.base import PR
+from support.base import CLI, PR
 from support.board import BOARD, BoardBase
 
 MERGED = ({"error": None, "stop": None}, True)
@@ -156,6 +157,191 @@ esac
         self.assertEqual(self.ask_json(press, "POST", **self.ours), (200, {"error": None, "stop": None}))
         self.k("place", "--merge", "off")
         self.assertEqual((offer(), self.ask(press, "POST", **self.ours)[0]), (None, 404))
+
+
+class Merged(BoardBase):
+    """What the board does with the worktree once its pull request is merged."""
+
+    def setUp(self):
+        super().setUp()
+        self.intake()
+        self.says, self.sent, self.closed, self.meanwhile = self.tmp / "gh-says", self.tmp / "sent", self.tmp / "orca-closed", self.tmp / "meanwhile"
+        self.tool("gh", f"#!/bin/sh\n[ -f {self.meanwhile} ] && cp {self.meanwhile} {self.run_dir}/state.json\ncat {self.says}\n")
+        self.tool("orca", f"""#!{sys.executable}
+import json, os, sys
+if os.path.exists({str(self.closed)!r}): sys.exit(1)
+if sys.argv[1:3] == ["bot", "chats"]:
+    print(json.dumps({{"ok": sys.argv[4] == "Engineer", "result": {{"chats": [{{"id": "old", "home": False}}, {{"id": "home-1", "home": True, "closed": False}}]}}}}))
+else:
+    open({str(self.sent)!r}, "a").write(" ".join(sys.argv[1:]) + "\\n")
+    print(json.dumps({{"ok": True, "result": {{}}}}))
+""")
+        self.state = {**self.k("show"), "pr": PR, "status": "done"}
+        self.artifact("state.json", self.state)
+        (self.tmp / "home/notify.json").write_text('{"bot": "Engineer"}')
+
+    def other_run(self, name, **over):
+        """The same ticket in another repo, where the agents work. Returns its state.json."""
+        state = {**self.state, "repo": str(self.tmp / name), "repo_name": name, "pr": None, "worktree": "/gone", "status": "running", "updated": "2020-01-01T00:00:00+00:00", **over}
+        path = self.run_dir.parent.parent / f"{name}-1" / state["ticket"] / "state.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(state))
+        return path
+
+    def sweep(self, state="MERGED", then=()):
+        """Whether the worktree is still there, why, and what the bot was told. `then`: files that change, {path: text}, before the same board looks again."""
+        self.says.write_text(json.dumps({"data": {"p0": {"viewerDefaultMergeMethod": "SQUASH", "pullRequest": {
+            "id": "PR_7", "state": state, "isDraft": False, "baseRefName": "main", "mergeStateStatus": "CLEAN", "reviewDecision": None,
+            "reviewThreads": {"nodes": []}, "commits": {"nodes": []}}}}}))
+        code = f"""import json, pathlib, sys
+sys.path.insert(0, {str(BOARD.parent)!r}); sys.dont_write_bytecode = True
+import board
+board.clean_merged()
+if then := json.loads(sys.argv[1]):
+    [pathlib.Path(path).write_text(text) for path, text in then.items()]
+    board.clean_merged()
+print(json.dumps([r["leftover"] for r in board.runs()]))"""
+        r = subprocess.run([sys.executable, "-c", code, json.dumps({str(path): text for path, text in dict(then).items()})], env=self.env, capture_output=True, text=True,
+                           timeout=20)  # a lock that waits must fail here, not hang: two boards could wait for each other
+        self.assertEqual(r.stderr, "")
+        return self.wt.exists(), json.loads(r.stdout)[0], self.sent.read_text().splitlines() if self.sent.exists() else []
+
+    def test_its_worktree_goes_and_the_bot_knows_once(self):
+        self.assertEqual(self.sweep("OPEN"), (True, None, []))
+        self.assertEqual(self.sweep("CLOSED"), (True, None, []))
+        exists, why, [told] = self.sweep()
+        self.assertEqual((exists, why, self.run_dir.exists()), (False, None, True))
+        self.assertIn("feat/fee", self.git("branch"))
+        self.assertTrue(told.startswith("agent send orca_session_id:home-1 Aviso automático"), told)
+        for part in (PR, "SHOP-1", str(self.wt), "no autoriza nada"):
+            self.assertIn(part, told)
+        self.assertEqual(self.sweep()[2], [told])
+
+    def test_the_notice_waits_for_orca(self):
+        self.closed.touch()
+        self.assertEqual(self.sweep(), (False, None, []))
+        self.closed.unlink()
+        self.assertEqual(len(self.sweep()[2]), 1)
+
+    def test_without_a_bot_nobody_is_told(self):
+        (self.tmp / "home/notify.json").unlink()
+        self.assertEqual(self.sweep(), (False, None, []))
+
+    def test_nothing_that_would_be_lost(self):
+        (self.wt / "calc.py").write_text("mine")
+        exists, why, told = self.sweep()
+        self.assertEqual((exists, told, (self.wt / "calc.py").read_text()), (True, [], "mine"))
+        self.assertIn("uncommitted work", why)
+
+    def test_not_if_it_changes_while_github_answers(self):
+        """A correction may begin after the board read the runs."""
+        for change in {"status": "running"}, {"pr": "https://github.com/acme/shop/pull/9"}:
+            with self.subTest(change):
+                self.artifact("state.json", self.state)
+                self.meanwhile.write_text(json.dumps({**self.state, **change}))
+                self.assertEqual(self.sweep(), (True, None, []))
+                now = json.loads((self.run_dir / "state.json").read_text())
+                self.assertEqual((now["status"], now["pr"]), (change.get("status", "done"), change.get("pr", PR)))
+                self.assertFalse((self.run_dir / "notice.json").exists())
+
+    def test_a_correction_that_begins_forgets_the_old_reason(self):
+        (self.wt / "calc.py").write_text("mine")
+        waiting = self.other_run("docs", ticket="DOCS-1", url="https://example.com/2", status="done", pr="https://github.com/acme/docs/pull/8")
+        (waiting.parent / "notice.json").write_text("{}")  # the board asks GitHub for this one in both rounds
+        self.assertEqual(self.sweep(then={self.meanwhile: json.dumps({**self.state, "status": "running"})})[:2], (True, None))
+
+    def test_not_while_it_is_in_use(self):
+        self.artifact("state.json", {**self.state, "status": "running"})
+        self.assertEqual(self.sweep(), (True, None, []))
+        self.artifact("state.json", self.state)
+        for status in "running", "blocked":
+            with self.subTest(status):
+                web = self.other_run("web", status=status)
+                exists, why, told = self.sweep()
+                self.assertEqual((exists, told), (True, []))
+                self.assertIn("web", why or "no reason")
+        self.closed.touch()
+        self.assertEqual(self.sweep(then={web: json.dumps({**json.loads(web.read_text()), "status": "done"})}), (False, None, []))
+        self.other_run("web")
+        self.assertEqual(self.sweep()[:2], (False, None))  # only the notice waits: there is no worktree to delete
+
+    def test_not_while_a_delivered_run_of_its_ticket_works(self):
+        """It says so at once instead of waiting: whoever cleans holds the locks of several runs."""
+        web = self.other_run("web", status="done")
+        for name in ".check.lock", ".qa.lock":
+            with self.subTest(name), open(web.with_name(name), "w") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                exists, why, told = self.sweep()
+                self.assertEqual((exists, told), (True, []))
+                self.assertIn("web", why or "no reason")
+        with self.subTest("it begins while GitHub answers"):
+            (self.tmp / "begun").write_text(json.dumps({**json.loads(web.read_text()), "status": "running"}))
+            self.tool("gh", f"#!/bin/sh\ncp {self.tmp}/begun {web}\ncat {self.says}\n")
+            self.assertTrue(self.sweep()[0])
+
+    def test_no_run_of_its_ticket_begins_while_it_goes(self):
+        web = self.other_run("web", status="done", worktree=str(self.tmp), stages={**self.state["stages"], "approve": {"status": "done"}})
+        answer, why = self.tmp / "answer", self.text("x")
+        self.config["worktree"]["teardown"] = f"{sys.executable} {CLI} repair --run {web.parent} --pr-comments --reason {why} --user-decision {why} > {answer} || true"
+        self.save_config()
+        self.assertEqual(self.sweep()[:2], (False, None))
+        self.assertEqual(json.loads(web.read_text())["status"], "done")
+        self.assertIn("still running", json.loads(answer.read_text())["refused"])
+
+    def test_an_old_reason_goes_when_there_is_nothing_left_to_delete(self):
+        (self.tmp / "home/notify.json").unlink()  # no notice waits either
+        (self.wt / "calc.py").write_text("mine")
+        for name, change in {"a correction began": {"status": "running"}, "somebody deleted the worktree": {"worktree": "/gone"}}.items():
+            with self.subTest(name):
+                self.artifact("state.json", self.state)
+                self.assertIsNone(self.sweep(then={self.run_dir / "state.json": json.dumps({**self.state, **change})})[1])
+
+    def adopt(self, url=PR):
+        """This run becomes an adopted pull request that was given no name, and maybe the address of its ticket."""
+        self.run_dir = self.run_dir.rename(self.run_dir.with_name("PR-7"))
+        self.state.update(ticket="PR-7", url=url, adopted=True)
+        self.artifact("state.json", self.state)
+
+    def test_another_pull_request_with_its_number_does_not_stop_it(self):
+        self.adopt()
+        config = self.state["config"]
+        services = [{"name": "api", "run": "x", "url": "http://localhost:1"}, {"name": "docs", "repo": "../docs", "run": "x", "url": "http://localhost:2"}]
+        self.other_run("api", url="https://github.com/acme/api/pull/7", pr="https://github.com/acme/api/pull/7",
+                       config={**config, "qa": {"enabled": True, "services": services}, "companions": [{"repo": "../docs", "when": ["*"]}]})
+        self.other_run("old", url="https://github.com/acme/old/pull/7", pr="https://github.com/acme/old/pull/7",
+                       config={k: v for k, v in config.items() if k not in ("qa", "companions")})  # a contract from before they existed
+        self.other_run("tracker", url="https://example.com/PR-7", adopted=False)  # a ticket with that very name
+        self.assertEqual(self.sweep()[:2], (False, None))
+
+    def test_a_ticket_with_the_name_of_another_pull_request_is_not_stopped(self):
+        self.adopt(url="https://example.com/PR-7")
+        self.state["adopted"] = False
+        self.artifact("state.json", self.state)
+        api = "https://github.com/acme/api/pull/7"
+        self.other_run("api", url=api, pr=api, adopted=True)
+        self.assertEqual(self.sweep()[:2], (False, None))
+
+    def test_a_pull_request_that_works_with_it_stops_it(self):
+        api, config = "https://github.com/acme/api/pull/7", self.state["config"]
+        self.other_run("api", url=api, pr=api, adopted=True)  # filed under the name of the ticket
+        self.assertTrue(self.sweep()[0])
+        (self.run_dir.parent.parent / "api-1/SHOP-1/state.json").unlink()
+        self.adopt(url="https://example.com/1")
+        service = {"name": "shop", "repo": "../shop/web", "run": "x", "url": "http://localhost:1"}
+        for name, over in {
+            "the same ticket": {"url": "https://example.com/1"},
+            "its browser tests use this repo": {"config": {**config, "qa": {"enabled": True, "services": [service]}}},
+            "it needs this repo": {"config": {**config, "companions": [{"repo": "../shop", "when": ["*"]}]}},
+        }.items():
+            with self.subTest(name):
+                self.other_run("api", **{"url": api, "pr": api, **over})
+                self.assertTrue(self.sweep()[0])
+
+    def test_only_a_bot_that_exists(self):
+        ask = lambda *args: subprocess.run([sys.executable, str(BOARD), "notify", *args], env=self.env, capture_output=True, text=True)
+        self.assertEqual((ask("Engineer").returncode, ask("Nobody").returncode, ask().returncode), (0, 1, 2))
+        self.assertEqual(json.loads((self.tmp / "home/notify.json").read_text()), {"bot": "Engineer"})
+        self.assertEqual((ask("off").returncode, (self.tmp / "home/notify.json").exists()), (0, False))
 
 
 if __name__ == "__main__":
