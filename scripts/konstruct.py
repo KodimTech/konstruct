@@ -1110,6 +1110,15 @@ def need_locked(run, s):
         raise Refused(f"the spec was modified after the spec stage: {', '.join(changed)}")
 
 
+def only_approved_rules(s, tree_now, path):
+    """Whether all that changed in this file of the contract are rules the user approved, line by line: they already reviewed it."""
+    rules = [x["rule"] for x in s.get("lessons", []) if x["approved"] and x["rule"] and f".konstruct/{x['rule']['file']}" == path]
+    known = {"+", *(f"+{r['text']}" for r in rules), *(f"-{r['replaces']}" for r in rules if r.get("replaces"))}
+    patch = git(s["worktree"], "diff", "--no-ext-diff", "--no-color", "--no-renames", "-U0", s["base_sha"], tree_now, "--", path).split("\n")
+    start = next((n for n, line in enumerate(patch) if line.startswith("@@")), len(patch))
+    return bool(rules) and all(line in known for line in patch[start:] if not line.startswith("@@"))
+
+
 def risk(run, s):
     """Reasons that force human review. The approver may add reasons, never drop these."""
     rules, reasons = s["config"]["human_review"], []
@@ -1122,7 +1131,7 @@ def risk(run, s):
             reasons.append(f"binary file: {path}")
         else:
             lines += int(added) + int(removed)
-        if hit := matching(path, rules["paths"]):
+        if (hit := matching(path, rules["paths"])) and not only_approved_rules(s, current, path):
             reasons.append(f"sensitive path: {path} ({hit})")
     if lines > rules["max_lines"]:
         reasons.append(f"{lines} changed lines, over the limit of {rules['max_lines']}")
@@ -1442,7 +1451,7 @@ def cmd_lessons(a):
             bad.append("three rules or checks at most: keep the ones that will prevent most")
         if bad:
             raise Refused("retro.json: " + "; ".join(bad))
-        kept = [x for x in s.get("lessons", []) if x["round"] < s["reopened"]]
+        kept = [x for x in s.get("lessons", []) if x["round"] < s["reopened"] or x["approved"]]  # an approved rule is already written
         new = [{**{k: x.get(k) for k in ("comments", "stage", "cause", "rule", "check")}, "round": s["round"], "approved": None} for x in found]
         s["lessons"] = kept + new
         event(s, "approve", "lessons", f"{len(new)} causes, {sum(bool(x['rule'] or x['check']) for x in new)} proposals")
@@ -1454,8 +1463,30 @@ def this_round(s):
     return [i for i, c in s.get("comments", {}).items() if c.get("round", -1) >= s["reopened"]] if s.get("ask") else []
 
 
+def contract_file(s, name):
+    """Where a rule is written: the run's worktree, to travel in its push. Without a push, or if git does not track the contract, the main checkout."""
+    rel = f".konstruct/{name}"
+    if s["config"]["allow"]["push"] and git(s["worktree"], "ls-files", rel):
+        return inside(s["worktree"], rel)
+    return Path(s["repo"]) / rel
+
+
+def write_rules(s, texts):
+    """Write the approved rules. What was reviewed plus these files becomes the approved tree; any other change is refused."""
+    wt, before = Path(s["worktree"]).resolve(), {path: path.read_text() for path in texts}
+    for path, new in texts.items():
+        path.write_text(new)
+    after = tree(wt)
+    changed = {f for f in git(wt, "diff", "--no-renames", "--name-only", "-z", s["tree"], after).split("\0") if f}
+    if changed - {str(path.relative_to(wt)) for path in texts if path.is_relative_to(wt)}:
+        for path, old in before.items():
+            path.write_text(old)
+        raise Refused("files changed after the reviews: this is not the code they approved")
+    s["tree"] = after
+
+
 def add_rule(s, rule, texts):
-    """Put the rule in `texts`, {file: new text}. The file is the contract in the main checkout, which every later run reads."""
+    """Put the rule in `texts`, {file: new text}."""
     if not isinstance(rule, dict) or rule.get("file") not in LESSON_FILES:
         raise Refused(f"`rule.file` must be {' or '.join(LESSON_FILES)}")
     said, under, old = (rule.get(k) for k in ("text", "under", "replaces"))
@@ -1463,12 +1494,12 @@ def add_rule(s, rule, texts):
         raise Refused("`rule.text` must be one line")
     if bool(under) == bool(old):
         raise Refused("a rule needs `under`, the heading it goes below, or `replaces`, the line it improves")
-    path = Path(s["repo"]) / ".konstruct" / rule["file"]
+    path = contract_file(s, rule["file"])
     if not path.is_file():
         raise Refused(f"there is no {path}")
     lines = texts.get(path, path.read_text()).split("\n")
     if lines.count(under or old) != 1:
-        raise Refused(f"`{under or old}` must be exactly one line of {rule['file']}")
+        raise Refused(f"`{under or old}` must be exactly one line of {path}")
     at = lines.index(under or old)
     if old:
         lines[at] = said
@@ -1507,18 +1538,17 @@ def cmd_decide(a):
         add = [i for i in a.fix if i not in fixed]
         undo = [i for i in fixed if i not in a.fix]
         lessons = [x for x in s.get("lessons", []) if x["approved"] is None and x["round"] == s["round"]]
+        texts = {}
         if not delivered and not add and not undo:
             if fixed and sorted(i for x in lessons for i in x["comments"]) != sorted(fixed):
                 raise Refused("the retro of this round is missing: run it and `lessons` first")
             if wrong := [n for n in a.learn if not 1 <= n <= len(lessons) or not (lessons[n - 1]["rule"] or lessons[n - 1]["check"])]:
                 raise Refused(f"these lessons propose nothing: {', '.join(map(str, wrong))}")
-            texts = {}
             for n, x in enumerate(lessons, 1):
                 x["approved"] = n in a.learn
                 if x["approved"] and x["rule"]:
                     add_rule(s, x["rule"], texts)
-            for path, new in texts.items():
-                path.write_text(new)
+            write_rules(s, texts)
             s["permit"] = s["tree"]
         else:
             s["permit"] = None
@@ -1532,7 +1562,8 @@ def cmd_decide(a):
             s["reply_language"] = a.reply_language
         event(s, "approve", "decision", a.user_decision)
         return {"push": not delivered and not add and not undo, "add": add, "undo": undo,
-                "learned": [x["rule"] or x["check"] for x in lessons if x["approved"]], "answer_only": [i for i in current if i not in a.fix]}
+                "learned": [x["rule"] or x["check"] for x in lessons if x["approved"]], "rules_in": [str(path) for path in texts],
+                "answer_only": [i for i in current if i not in a.fix]}
 
 
 def cmd_resolve(a):
