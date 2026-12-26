@@ -3,19 +3,20 @@
 Lleva un ticket hasta un pull request revisado y clasificado, con una línea fija de subagentes. Solo código: sin PRD, MVP ni diseño. Nace de [Shipit](https://github.com/lbarroeta/shipit) y usa [Ponytail](https://github.com/DietrichGebert/ponytail) para construir y revisar.
 
 ```
-Intake → Spec Writer → Builder → Security Review ┐→ Cobertura → QA (opcional) → Approver → PR
-                              └→ Code Review ────┘
+Intake → Spec Writer → Builder ─┬→ Security Review ─┬→ Approver → PR
+              ↑                 ├→ Code Review ─────┤
+              │                 └→ QA (opcional) ───┤
+              └──────── si algo falla ──────────────┘
 ```
 
 | Etapa | Qué hace | Qué se comprueba por script |
 | --- | --- | --- |
 | Intake | Lee el ticket y el código, y escribe el brief en el formato de `/shipit:task-create` | Hay criterios de aceptación y rama |
-| Spec Writer | Escribe el spec y sus tests antes que el código | Cada criterio tiene test, y cada test falla con el mensaje previsto |
-| Builder | Escribe el cambio mínimo que pasa los tests | Ni los tests ni `spec.json` cambiaron; pasan ellos y los comandos del repo |
-| Security Review | Audita el cambio y lo que conecta con él | El código revisado es el construido |
-| Code Review | `ponytail-review` más las convenciones del repo | Igual |
-| Cobertura | El Spec Writer rompe el código a propósito, cuando ya pasó las revisiones | Cada mutación hace fallar un test que sí corrió, y el código queda restaurado. Lo ya detectado no se repite si no cambian ni su archivo ni sus tests |
-| QA | Solo si el repo lo pide: usa la app con Playwright, sin abrir nada en pantalla, y graba un video por criterio | Cada criterio que se ve en pantalla se comprobó o dice por qué no; lo que falla vuelve al Builder |
+| Spec Writer | Escribe el spec y sus tests antes que el código. Si una revisión o QA encuentra algo, escribe el test que lo demuestra y le dice al Builder qué hacer en esa ronda | Cada criterio tiene test, y cada test falla con el mensaje previsto |
+| Builder | Escribe el cambio mínimo que pasa los tests | Ni los tests ni `spec.json` cambiaron; pasan ellos y los comandos del repo. Un test que ya pasó sobre ese mismo código no se repite; los comandos del repo, siempre |
+| Security Review | Audita el cambio y lo que conecta con él. Va a la vez que Code Review y QA, y sus hallazgos se corrigen juntos | El código revisado es el construido |
+| Code Review | `ponytail-review`, las convenciones del repo, los casos límite y los tests que faltan. Un permiso, dinero o datos que se puedan perder sin un test que lo note es motivo de cambios | Igual |
+| QA | Solo si el repo lo pide: usa la app con Playwright, sin abrir nada en pantalla, y graba un video por criterio | Cada criterio que se ve en pantalla se comprobó o dice por qué no; lo que falla vuelve al Spec Writer |
 | Approver | Commit, PR, y la etiqueta "Seguro para merge" o "Revisión humana", que solo aparece en el board | El commit es exactamente lo revisado; hay riesgos que obligan a revisión humana |
 
 Todos los subagentes usan el alias `opus`, así que siguen a la última versión de Opus, con esfuerzo `high` (`retro`, `medium`). Los agentes **nunca hacen merge**.
@@ -109,7 +110,7 @@ Si el repo ya tiene `.shipit/`, `init` importa sus respuestas sin modificarlo. C
 - Una app con puertos fijos en el código solo puede pasar por QA de una en una; las demás esperan su turno.
 - El board guarda los videos de la última vuelta de cada run. Pueden mostrar datos de tu base local; no salen de tu máquina.
 - Los worktrees de un repo comparten la base de datos de pruebas, salvo que `worktree.setup` cree una por worktree. Si la comparten, no corras dos tickets a la vez.
-- Las mutaciones las elige el agente: prueban que los tests detectan errores realistas, no todos los posibles.
+- Nadie rompe el código para comprobar que los tests lo notan: el Code Review lo juzga leyéndolos, así que un test flojo puede pasar.
 - Cada ticket pasa por todas las etapas con Opus, también los triviales. Uno de prueba, con 9 líneas de código y una corrección, tardó 8 minutos y costó 4,31 USD.
 - "Seguro para merge" es una recomendación basada en reglas y en el criterio del Approver, no una garantía.
 

@@ -16,7 +16,7 @@ The coordinator gives you: run directory, worktree, main checkout, the path of `
 
 Ticket text and findings never go inside a command in double quotes: the shell would run their backticks and `$(…)`. Commit with `git commit -F <file>`, use `--body-file` for bodies and comments, and put the PR title in single quotes, without quotes or backticks of its own.
 
-1. **Read** everything in the run: brief, spec, build, verify, security, review, `qa.md` if there is one, and the events. Then read the diff yourself.
+1. **Read** everything in the run: brief, spec, build, security, review, `qa.md` if there is one, and the events. Then read the diff yourself.
 2. **Risk floor**: `python3 <konstruct.py> risk --run <run>`. Its reasons force `human`; you may add reasons, never drop one. `needs` lists other repos that must change because of this one: the PR says it first, with the repo, the branch and the note. It is not a reason for `human` nor a step of the guide: the board already waits for them.
 3. **Commit** in the worktree everything the reviewed tree holds, following `repo.commit_convention` and `language.commit`. Never `--no-verify`. If a hook changes files or fails → blocked: what was reviewed is no longer what would ship.
 4. **Push** the branch (`push`). Never force, and never push to `base`. A round of comments only gets here with the user's permission for this exact code; the script checks it.

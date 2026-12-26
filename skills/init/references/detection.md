@@ -23,7 +23,7 @@ Evidence is `path:line`, or a command with its exit code. No evidence → `unkno
 Run each candidate from the root. `test_one` keeps `{path}` as placeholder and is tried with a real test. A command that will be in `gate` runs for real once, after telling the user, because a gate that already fails on the base would block every run. Exit 0 → write it. Otherwise → `null`, `unknown[]` and the reason in the report. Never run anything that deploys, seeds or drops data.
 
 - **asdf and Ruby**: a test command that installs gems (`bundle install`, `rails new`) makes asdf rebuild its shims, and for a moment every other run on the machine loses `ruby` and `bundle`. Start those commands with `PATH="$(asdf where ruby)/bin:$PATH"; export PATH;`: without the shim there is no rebuild.
-- **`limits.parallel`** (1 when missing): how many test commands run at once. Propose 3 only when each execution of `test_one` brings its own database, ports and folders, and the worktree is small, because every mutation gets a copy of it without `.git`. Tests that share a database → leave it out.
+- **`limits.parallel`** (1 when missing): how many test commands run at once. Propose 3 only when each execution of `test_one` brings its own database, ports and folders. Tests that share a database → leave it out.
 
 ## How the app runs
 
