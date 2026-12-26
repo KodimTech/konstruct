@@ -216,6 +216,25 @@ class OlderVersion(Base):
         self.repair()
         self.assertNotIn("verify", self.k("show")["stages"])  # pending again, nobody could finish it
 
+    def test_approve_waits_for_the_repair_of_a_verify_that_asked_for_changes(self):
+        self.verify("changes")
+        self.approve_reviews()
+        self.k("stage", "approve", "start", refused="approve needs verify done first")
+        self.repair()
+        self.rebuild("def fee(x):\n    return x * 10 // 100  # repaired\n")
+        self.start_approve()
+
+    def test_the_push_is_not_decided_with_a_verify_that_asked_for_changes(self):
+        self.verify("changes")
+        self.approve_reviews()
+        self.edit_state(ask=True)  # as in a round that comes from comments
+        self.decide("yes", refused="verify must be done first")
+
+    def test_a_finished_verify_lets_approve_start(self):
+        self.verify("done")
+        self.approve_reviews()
+        self.start_approve()
+
 
 class Risk(Base):
     """What makes a person review it."""

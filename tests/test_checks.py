@@ -71,6 +71,39 @@ class Checks(Base):
         self.assertEqual(ran("red"), ["AC1", "AC2"])
         self.assertEqual(ran("green"), ["gate"])
 
+    def test_green_again_over_the_same_code_repeats_only_what_failed(self):
+        up = self.tmp / "up"  # a service that both a criterion and the gate need
+        state = self.k("show")["config"]
+        self.edit_state(config={**state, "commands": {**state["commands"], "lint": f"echo gate >> {self.tmp}/runs; [ -f {up} ]", "gate": ["lint"]}})
+        up.touch()
+        ran = self.rounds()
+        up.unlink()
+        (self.wt / "test_two.py").write_text(f"import os, unittest\nclass T(unittest.TestCase):\n    def test_up(self):\n        self.assertTrue(os.path.exists({str(up)!r}))\n")
+        self.assertEqual(ran("green", ok=False), ["AC1", "AC2", "gate"])
+        self.assertEqual(ran("green", ok=False), ["AC2", "gate"])
+        up.touch()
+        self.assertEqual(ran("green"), ["AC2", "gate"])
+        self.assertEqual(ran("green"), ["gate"])
+
+    def test_green_takes_nothing_from_a_green_over_something_else(self):
+        ran = self.rounds()
+        self.touch("test_two.py")
+        self.assertEqual(ran("green"), ["AC1", "AC2"])  # AC1 has not run over the code that ships
+        self.touch("calc.py")
+        self.assertEqual(ran("green"), ["AC1", "AC2"])
+        spec = (self.run_dir / "spec.json").read_text()
+        self.artifact("spec.json", spec.replace("unittest test_fee", "unittest -v test_fee"))
+        self.assertIn("AC1", ran("green"))
+
+    def test_green_takes_nothing_from_a_green_that_changed_the_code(self):
+        ran = self.rounds()
+        state = self.k("show")["config"]
+        formatter = "grep -q formatted calc.py || echo '# formatted' >> calc.py"
+        self.edit_state(config={**state, "limits": {**state["limits"], "parallel": 1}, "commands": {**state["commands"], "lint": formatter, "gate": ["lint"]}})
+        self.touch("calc.py")
+        self.assertEqual(ran("green", ok=False), ["AC1", "AC2"])
+        self.assertEqual(ran("green"), ["AC1", "AC2"])  # they ran before the formatter changed the code
+
     def test_a_command_that_vanished_for_a_moment_is_tried_again(self):
         self.criteria({**AC1, "run": f"[ -f {self.tmp}/there ] || {{ touch {self.tmp}/there; exit 127; }}; {AC1['run']}"})
         self.assertTrue(self.k("check", "green")["ok"])

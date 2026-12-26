@@ -38,7 +38,7 @@ STAGES = {  # stage: (stages that must be done first, artifact it must write)
     "security": (["build"], "security.md"),
     "review": (["build"], "review.md"),
     "qa": (["build"], "qa.md"),  # only in runs of a repo with `qa.enabled`
-    "approve": (["security", "review", "qa"], "pr.md"),
+    "approve": (["security", "review", "verify", "qa"], "pr.md"),  # `verify`: only in runs of an older version
 }
 ALLOW = {  # permission: the one it depends on
     "push": None, "pr": "push", "pr_ready": "pr", "thread_replies": "pr", "thread_resolve": "pr",
@@ -1018,7 +1018,8 @@ def already_passed(run, kind, criteria, wt, tree_now, contracts):
     """Results of the last check `kind` that running the same command again would only repeat, by criterion.
 
     `check red` takes them from the last green although the tests of other criteria changed. `check green` takes them
-    only from a red over this same code that did run them, so each criterion runs at least once over the code that ships.
+    from a red over this same code that did run them, and from the last green only if `run_check` sees that no file
+    changed: so each criterion runs at least once over the code that ships.
     """
     last = last_check(run, kind)
     if "tree" not in last or last["tree_changed"] or last.get("contracts") != contracts:
@@ -1081,7 +1082,10 @@ def run_check(a):
     if a.kind == "red":
         results = check_red(criteria, wt, timeout, parallel, already_passed(run, "green", criteria, wt, before, contracts))
     else:
-        results = check_green(criteria, wt, timeout, config["commands"], parallel, already_passed(run, "red", criteria, wt, before, contracts))
+        reusable = already_passed(run, "red", criteria, wt, before, contracts)
+        if last_check(run, "green").get("tree") == before:
+            reusable |= already_passed(run, "green", criteria, wt, before, contracts)
+        results = check_green(criteria, wt, timeout, config["commands"], parallel, reusable)
     after = tree(wt)
     ok = all(r["ok"] for r in results) and before == after
     write_json(run / f"check-{a.kind}.json",
