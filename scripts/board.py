@@ -318,20 +318,44 @@ def clean_merged():
     owed = [run for run in found if run["status"] == "done" and run.get("pr") and is_owed(run, folders[run["id"]])]
     pulls = read_pulls(owed)
     for run in owed:
-        if pulls.get(run["pr"], {}).get("state") == "MERGED" and not is_in_use(run, found):
+        if pulls.get(run["pr"], {}).get("state") == "MERGED":
             clean_one(run, folders[run["id"]], bot)
 
 
-def is_in_use(run, found):
-    """The run of another repo for the same ticket tests against this worktree."""
-    return any(other["id"] != run["id"] and other["status"] in ("running", "blocked") and is_same_ticket(other, run) for other in found)
+def repo_that_uses(run):
+    """The repo of an unfinished run for the same ticket, which may test against this worktree."""
+    def is_using(other):
+        if other["id"] == run["id"] or other["status"] not in ("running", "blocked") or not is_same_ticket(other, run):
+            return False
+        if not has_no_name(run) and not has_no_name(other):
+            return True
+        return is_same_ticket({**other, "ticket": ""}, run) or works_with(other, run["repo"])  # without a ticket, only the address is compared
+    return next((other["repo_name"] for other in runs() if is_using(other)), None)
+
+
+def has_no_name(run):
+    """An adopted pull request that nobody filed under a ticket: another repo may have one with its number."""
+    return bool(run.get("adopted")) and run["ticket"] == f"PR-{run['pr'].rsplit('/', 1)[1]}"
+
+
+def works_with(other, repo):
+    """Whether the contract of a run names this repo: its tests look there for a worktree with the name of its ticket."""
+    config = read_json(home() / "runs" / other["id"] / "state.json", {}).get("config") or {}
+    named = [*((config.get("qa") or {}).get("services") or []), *(config.get("companions") or [])]
+    return any((Path(other["repo"]) / x["repo"]).resolve().is_relative_to(repo) for x in named if x.get("repo"))
 
 
 def clean_one(run, folder, bot):
     notice = folder / "notice.json"  # until the bot is told, also if Orca is closed now
     try:
         with konstruct.no_check_running(folder), konstruct.no_browser_running(folder):
+            now = konstruct.read_json(folder / "state.json")  # a correction may have begun while GitHub answered
+            if (now["status"], now["pr"]) != ("done", run["pr"]):
+                leftovers.pop(run["id"], None)
+                return
             if konstruct.has_worktree(folder, run):
+                if repo := repo_that_uses(run):
+                    raise konstruct.Refused(f"the run of this ticket in {repo} is not finished and may use this worktree")
                 if bot:
                     notice.write_text("{}")
                 konstruct.clean(folder)

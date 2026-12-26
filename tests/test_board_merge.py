@@ -164,8 +164,8 @@ class Merged(BoardBase):
     def setUp(self):
         super().setUp()
         self.intake()
-        self.says, self.sent, self.closed = self.tmp / "gh-says", self.tmp / "sent", self.tmp / "orca-closed"
-        self.tool("gh", f"#!/bin/sh\ncat {self.says}\n")
+        self.says, self.sent, self.closed, self.meanwhile = self.tmp / "gh-says", self.tmp / "sent", self.tmp / "orca-closed", self.tmp / "meanwhile"
+        self.tool("gh", f"#!/bin/sh\n[ -f {self.meanwhile} ] && cp {self.meanwhile} {self.run_dir}/state.json\ncat {self.says}\n")
         self.tool("orca", f"""#!{sys.executable}
 import json, os, sys
 if os.path.exists({str(self.closed)!r}): sys.exit(1)
@@ -179,13 +179,28 @@ else:
         self.artifact("state.json", self.state)
         (self.tmp / "home/notify.json").write_text('{"bot": "Engineer"}')
 
-    def sweep(self, state="MERGED"):
-        """Whether the worktree is still there, why, and what the bot was told."""
+    def other_run(self, name, **over):
+        """The same ticket in another repo, where the agents work. Returns its state.json."""
+        state = {**self.state, "repo": str(self.tmp / name), "repo_name": name, "pr": None, "worktree": "/gone", "status": "running", "updated": "2020-01-01T00:00:00+00:00", **over}
+        path = self.run_dir.parent.parent / f"{name}-1" / state["ticket"] / "state.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(state))
+        return path
+
+    def sweep(self, state="MERGED", then=()):
+        """Whether the worktree is still there, why, and what the bot was told. `then`: files that change, {path: text}, before the same board looks again."""
         self.says.write_text(json.dumps({"data": {"p0": {"viewerDefaultMergeMethod": "SQUASH", "pullRequest": {
             "id": "PR_7", "state": state, "isDraft": False, "baseRefName": "main", "mergeStateStatus": "CLEAN", "reviewDecision": None,
             "reviewThreads": {"nodes": []}, "commits": {"nodes": []}}}}}))
-        code = f"import sys, json; sys.path.insert(0, {str(BOARD.parent)!r}); sys.dont_write_bytecode = True; import board; board.clean_merged(); print(json.dumps([r['leftover'] for r in board.runs()]))"
-        r = subprocess.run([sys.executable, "-c", code], env=self.env, capture_output=True, text=True)
+        code = f"""import json, pathlib, sys
+sys.path.insert(0, {str(BOARD.parent)!r}); sys.dont_write_bytecode = True
+import board
+board.clean_merged()
+if then := json.loads(sys.argv[1]):
+    [pathlib.Path(path).write_text(text) for path, text in then.items()]
+    board.clean_merged()
+print(json.dumps([r["leftover"] for r in board.runs()]))"""
+        r = subprocess.run([sys.executable, "-c", code, json.dumps({str(path): text for path, text in dict(then).items()})], env=self.env, capture_output=True, text=True)
         self.assertEqual(r.stderr, "")
         return self.wt.exists(), json.loads(r.stdout)[0], self.sent.read_text().splitlines() if self.sent.exists() else []
 
@@ -216,17 +231,78 @@ else:
         self.assertEqual((exists, told, (self.wt / "calc.py").read_text()), (True, [], "mine"))
         self.assertIn("uncommitted work", why)
 
+    def test_not_if_it_changes_while_github_answers(self):
+        """A correction may begin after the board read the runs."""
+        for change in {"status": "running"}, {"pr": "https://github.com/acme/shop/pull/9"}:
+            with self.subTest(change):
+                self.artifact("state.json", self.state)
+                self.meanwhile.write_text(json.dumps({**self.state, **change}))
+                self.assertEqual(self.sweep(), (True, None, []))
+                now = json.loads((self.run_dir / "state.json").read_text())
+                self.assertEqual((now["status"], now["pr"]), (change.get("status", "done"), change.get("pr", PR)))
+                self.assertFalse((self.run_dir / "notice.json").exists())
+
+    def test_a_correction_that_begins_forgets_the_old_reason(self):
+        (self.wt / "calc.py").write_text("mine")
+        waiting = self.other_run("docs", ticket="DOCS-1", url="https://example.com/2", status="done", pr="https://github.com/acme/docs/pull/8")
+        (waiting.parent / "notice.json").write_text("{}")  # the board asks GitHub for this one in both rounds
+        self.assertEqual(self.sweep(then={self.meanwhile: json.dumps({**self.state, "status": "running"})})[:2], (True, None))
+
     def test_not_while_it_is_in_use(self):
         self.artifact("state.json", {**self.state, "status": "running"})
         self.assertEqual(self.sweep(), (True, None, []))
         self.artifact("state.json", self.state)
-        web = self.run_dir.parent.parent / "web-1/SHOP-1/state.json"
-        web.parent.mkdir(parents=True)
-        other = {**self.state, "repo": "/web", "repo_name": "web", "pr": None, "worktree": "/gone", "status": "running", "updated": "2020-01-01T00:00:00+00:00"}
-        web.write_text(json.dumps(other))
-        self.assertEqual(self.sweep(), (True, None, []))
-        web.write_text(json.dumps({**other, "status": "done"}))
-        self.assertFalse(self.sweep()[0])
+        for status in "running", "blocked":
+            with self.subTest(status):
+                web = self.other_run("web", status=status)
+                exists, why, told = self.sweep()
+                self.assertEqual((exists, told), (True, []))
+                self.assertIn("web", why or "no reason")
+        self.closed.touch()
+        self.assertEqual(self.sweep(then={web: json.dumps({**json.loads(web.read_text()), "status": "done"})}), (False, None, []))
+        self.other_run("web")
+        self.assertEqual(self.sweep()[:2], (False, None))  # only the notice waits: there is no worktree to delete
+
+    def adopt(self, url=PR):
+        """This run becomes an adopted pull request that was given no name, and maybe the address of its ticket."""
+        self.run_dir = self.run_dir.rename(self.run_dir.with_name("PR-7"))
+        self.state.update(ticket="PR-7", url=url, adopted=True)
+        self.artifact("state.json", self.state)
+
+    def test_another_pull_request_with_its_number_does_not_stop_it(self):
+        self.adopt()
+        config = self.state["config"]
+        services = [{"name": "api", "run": "x", "url": "http://localhost:1"}, {"name": "docs", "repo": "../docs", "run": "x", "url": "http://localhost:2"}]
+        self.other_run("api", url="https://github.com/acme/api/pull/7", pr="https://github.com/acme/api/pull/7",
+                       config={**config, "qa": {"enabled": True, "services": services}, "companions": [{"repo": "../docs", "when": ["*"]}]})
+        self.other_run("old", url="https://github.com/acme/old/pull/7", pr="https://github.com/acme/old/pull/7",
+                       config={k: v for k, v in config.items() if k not in ("qa", "companions")})  # a contract from before they existed
+        self.other_run("tracker", url="https://example.com/PR-7", adopted=False)  # a ticket with that very name
+        self.assertEqual(self.sweep()[:2], (False, None))
+
+    def test_a_ticket_with_the_name_of_another_pull_request_is_not_stopped(self):
+        self.adopt(url="https://example.com/PR-7")
+        self.state["adopted"] = False
+        self.artifact("state.json", self.state)
+        api = "https://github.com/acme/api/pull/7"
+        self.other_run("api", url=api, pr=api, adopted=True)
+        self.assertEqual(self.sweep()[:2], (False, None))
+
+    def test_a_pull_request_that_works_with_it_stops_it(self):
+        api, config = "https://github.com/acme/api/pull/7", self.state["config"]
+        self.other_run("api", url=api, pr=api, adopted=True)  # filed under the name of the ticket
+        self.assertTrue(self.sweep()[0])
+        (self.run_dir.parent.parent / "api-1/SHOP-1/state.json").unlink()
+        self.adopt(url="https://example.com/1")
+        service = {"name": "shop", "repo": "../shop/web", "run": "x", "url": "http://localhost:1"}
+        for name, over in {
+            "the same ticket": {"url": "https://example.com/1"},
+            "its browser tests use this repo": {"config": {**config, "qa": {"enabled": True, "services": [service]}}},
+            "it needs this repo": {"config": {**config, "companions": [{"repo": "../shop", "when": ["*"]}]}},
+        }.items():
+            with self.subTest(name):
+                self.other_run("api", **{"url": api, "pr": api, **over})
+                self.assertTrue(self.sweep()[0])
 
     def test_only_a_bot_that_exists(self):
         ask = lambda *args: subprocess.run([sys.executable, str(BOARD), "notify", *args], env=self.env, capture_output=True, text=True)
