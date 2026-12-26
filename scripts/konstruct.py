@@ -1343,7 +1343,7 @@ def cmd_stage(a):
                     run_graph(run, s)  # the reviewers must see the new code in it
             st.update(ended=now(), note=a.note)
         event(s, a.stage, s["stages"][a.stage]["status"], a.note or "")
-        result = {"stage": a.stage, "status": s["stages"][a.stage]["status"], "round": s["round"]}
+        result = {"stage": a.stage, "status": s["stages"][a.stage]["status"], "round": s["round"], "repairs_left": repairs_left(s)}
     return result
 
 
@@ -1640,6 +1640,10 @@ def cmd_resolve(a):
     return {"resolved": closed, "skipped": skipped}
 
 
+def repairs_left(s):
+    return max(0, s["config"]["limits"]["repair_rounds"] - (s["round"] - s["reopened"]))
+
+
 def cmd_repair(a):
     with no_check_running(a.run), state_of(a.run) as s:
         limit = s["config"]["limits"]["repair_rounds"]
@@ -1650,7 +1654,7 @@ def cmd_repair(a):
             raise Refused(f"worktree {s['worktree']} is gone")
         if any(x["status"] == "running" for x in s["stages"].values()):
             raise Refused("a stage is still running; finish it first")
-        if not delivered and s["round"] - s["reopened"] >= limit and not a.user_decision:
+        if not delivered and not repairs_left(s) and not a.user_decision:
             raise Refused(f"{limit} repair rounds used; ask the user, then pass --user-decision")
         comments = s.get("comments", {})
         if any(c["approved"] is None and not c["verdict"] for c in comments.values()):

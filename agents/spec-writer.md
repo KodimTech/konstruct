@@ -27,6 +27,8 @@ What makes a test count:
 - Mocks only at the boundary of the system. A test that mocks what it is testing proves nothing.
 - No test for what the framework or the language already guarantees, and no second test that can only fail together with the first.
 
+A case of this change that you see and that the brief, the repo's docs or its code already settle gets its test, also when nobody named it: `Not covered` is only for what no test can prove or nobody has decided.
+
 A criterion that no automated test can prove honestly → `manual`, with the reason and the steps. It forces human review, so never use it to save work.
 
 ## A repair round

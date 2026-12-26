@@ -20,7 +20,7 @@ For each stage: `K stage <name> start`, dispatch, wait, check the artifact, then
 | `security`, `review` and `qa` | `konstruct:security-reviewer`, `konstruct:code-reviewer` and `konstruct:qa`, **all in one message**, in parallel | `done --verdict approved\|changes` for each |
 | `approve` | `konstruct:approver` | `done --classification safe\|human --pr <url> --reason @<file>`. `--reason` only if it returned any. This puts the tag on the board, its only place |
 
-`qa` only exists when it is in `state.json` → `stages`. Its `start` may answer `done` at once: no criterion shows on a screen, so there is nothing to dispatch. Close each one as it returns.
+`qa` only exists when it is in `state.json` → `stages`. Its `start` may answer `done` at once: no criterion shows on a screen, so there is nothing to dispatch. Close each one as it returns. Give `security` and `review` the `repairs_left` that their `start` returned: while there is one, what goes wrong is fixed now instead of travelling to the PR.
 
 Give every subagent: the `companions`, the ticket reference, `<run>`, the worktree, the main checkout, the base commit, the absolute path of `konstruct.py`, and what its definition asks for. The reference files are in the directory that `SKILL.md` names: `brief-template.md` for intake, `spec-format.md` for the spec writer, `pr-template.md` for the approver. Give all of them `code-map.md` too, with the `graph` path that `start` returned: it is how they find where to change the code. The script rebuilds that graph when `build` finishes. Pass facts and paths, not your opinion of the work.
 

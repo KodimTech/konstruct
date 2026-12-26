@@ -106,6 +106,20 @@ class Review(Base):
         self.repair(reason="again", refused="ask the user")
         self.repair(reason="again", decision="one more")
 
+    def test_the_reviews_know_how_many_repairs_are_left(self):
+        def left_after(**repair):
+            self.repair(**repair)
+            left = self.k("stage", "spec", "start")["repairs_left"]
+            self.k("stage", "spec", "blocked", "--note", self.text("x"))
+            return left
+        self.to_review()
+        self.k("stage", "security", "done", "--verdict", "approved")
+        self.assertEqual(self.k("stage", "review", "done", "--verdict", "changes")["repairs_left"], 1)
+        self.assertEqual(left_after(), 0)
+        self.assertEqual(left_after(decision="one more"), 0)
+        self.edit_state(reopened=3)  # what people ask for on the pull request starts the count again
+        self.assertEqual(left_after(), 1)
+
     def test_a_run_of_an_older_version_goes_on_without_its_verify_stage(self):
         self.to_review()
         self.edit_state(stages={**self.k("show")["stages"], "verify": {"status": "pending"}})
