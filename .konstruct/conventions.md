@@ -28,15 +28,17 @@ Líneas de `main` en `4243e8c`. Qué hace cada parte del board: `README.md`, sec
 - El texto libre llega a la CLI como `@archivo`, nunca dentro del comando (`scripts/konstruct.py:1795`).
 - `git` solo por `git(...)` y `gh` solo por `github.gh(...)`, que ponen el tiempo máximo y traducen el error (`scripts/konstruct.py:89`, `scripts/github.py:40`). Excepción: cuando interesa el código de salida, como `git check-ignore` (`scripts/konstruct.py:232`).
 - Todo lo que se guarda va en `home()`, que respeta `KONSTRUCT_HOME`; nunca en el repo (`scripts/konstruct.py:81`, `scripts/board.py:42`).
+- Un run a medias sobrevive a la actualización del plugin: quien quita o cambia una etapa, un campo o un archivo del run trata lo que dejó la versión anterior al leerlo, no solo al guardar, y conserva la recuperación de lo que pudo quedar a medias. Se prueba con `start`, `stage` y `repair` sobre ese run (`drop_old_stages`, `scripts/konstruct.py:121`; `already_passed`, `:1017`).
 
 ## Servidor del board
 
 - Una ruta nueva es un método `get_…` o `post_…` en la tabla de `do_GET` o `do_POST` (`scripts/board.py:314`, `:324`).
 - Escribir solo por POST, que ya exige venir de la propia página; `is_local` rechaza otros `Host` (`scripts/board.py:343`, `:347`).
 - Un archivo se sirve solo si está en una lista conocida; cualquier otro nombre da 404 (`find_document`, `scripts/board.py:117`).
-- El servidor decide si algo se puede hacer y vuelve a mirarlo al hacerlo; la página solo lo muestra (`merge_stop`, `scripts/board.py:182`; `scripts/web/js/model/merge.js:1`).
-- `is_same_ticket` existe también en la página: se cambian las dos (`scripts/board.py:218`, `scripts/web/js/model/related.js`).
+- El servidor decide si algo se puede hacer y vuelve a mirarlo al hacerlo; la página solo lo muestra (`merge_stop`, `scripts/board.py:182`; `scripts/web/js/model/merge.js:1`). Lo leído antes de preguntar a GitHub o de tomar un candado ya es viejo: antes de borrar o cambiar un run, su `state.json` se lee otra vez con el candado tomado, como hace `cmd_repair` con `no_check_running` y `state_of` (`scripts/konstruct.py:1572`).
+- `is_same_ticket` existe también en la página: se cambian las dos (`scripts/board.py:218`, `scripts/web/js/model/related.js`). Da por iguales dos PR adoptados sin ticket que se llaman `PR-7` en repos sin relación: quien la use para frenar, permitir o borrar algo exige además la misma `url` o que un repo nombre al otro en su contrato, y lo prueba con dos `PR-7` ajenos.
 - Un módulo Python nuevo que use el board se añade a `copy_code`, o el servicio de macOS no lo tendrá (`scripts/board.py:513`).
+- El worktree de un run lo usan también las comprobaciones de los otros repos de su ticket (`sibling`, `scripts/konstruct.py:290`), incluso con su run en `done`: quien lo borra toma antes los candados de comprobación y de navegador de esos runs, sin esperar, y los mantiene hasta terminar, `teardown` incluido (`no_other_using`, `scripts/board.py:329`, PR #12).
 
 ## Página
 
@@ -56,7 +58,7 @@ Líneas de `main` en `4243e8c`. Qué hace cada parte del board: `README.md`, sec
 
 - Un agente declara `name`, `description`, `model: opus`, `effort` y `disallowedTools`; todos bloquean `Agent`, y solo Builder y Spec Writer pueden editar (`agents/builder.md`, `agents/qa.md`).
 - Las rutas de un skill usan `${CLAUDE_PLUGIN_ROOT}` y se escriben enteras en cada llamada (`skills/run/SKILL.md`, `skills/board/SKILL.md`).
-- Las instrucciones van en inglés, en imperativo. Una regla que el script puede comprobar se comprueba en el script.
+- Las instrucciones van en inglés, en imperativo. Una regla que el script puede comprobar se comprueba en el script: si algo sin corregir puede llegar a `approve` o al push, `cmd_stage` o `cmd_decide` se niegan, como `cmd_decide` cuando falta el retro (`scripts/konstruct.py:1525`). Dejarlo a cargo del coordinador no es un límite conocido, es un defecto.
 
 ## Configuración
 
