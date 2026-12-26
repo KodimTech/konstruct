@@ -165,6 +165,26 @@ answer([list(api), list(api, web), list(api, { ...web, pr: 'https://x' }), show(
             with self.subTest(name):
                 self.assertShows(shown, "Espera a web", *(f"{title} {int(title == phase)}" for title in ("Te toca", "En curso")))
 
+    def test_what_is_under_way_says_how_long_ago_it_changed(self):
+        """Every card in "En curso", also the one that waits for another repo; the rest say the day and the hour."""
+        api = lambda base, **over: {**base, "id": "api", "repo": "/api", "repo_name": "api", "updated": "2026-01-01T15:30:00", **over}
+        web = lambda base: {**base, "id": "web", "repo": "/web", "repo_name": "web", "pr": None}
+        waits, safe = api(DELIVERED, needs=NEEDS_WEB), api(DELIVERED, classification="safe")
+        ago, day = "Última novedad: hace", "1 ene, 15:30"
+        cases = [
+            ("the agents work", [api(STARTED)], None, "En curso", ago),
+            ("the comments are being judged", [api(ATTENDED, comments={"T1": {**JUDGED, "verdict": None}})], pull("T1"), "En curso", ago),
+            ("the agents work in the repo it waits for", [waits, web(STARTED)], pull(), "En curso", ago),
+            ("nobody works in the repo it waits for", [waits, web(a_run("blocked", []))], pull(), "Te toca", day),
+            ("waits for permission", [api(FIXING, lessons=[LESSON])], pull("T1"), "Te toca", day),
+            ("can be merged", [safe], pull(), "Por unir", day),
+            ("is merged", [safe], pull(state="MERGED"), "Terminadas", day)]
+        lists = self.draw("answer(args[0].map(([runs, api]) => show(runs, api ? { api } : {}, '#repo=/api')))", [[runs, pull] for _, runs, pull, *_ in cases])
+        for (name, _, _, phase, when), shown in zip(cases, lists, strict=True):
+            with self.subTest(name):
+                self.assertShows(shown, f"{phase} 1")
+                self.assertEqual([text for text in (ago, day) if text in shown], [when])
+
     def test_adopted_prs_of_one_ticket_go_together(self):
         """Their names differ, PR-7 and PR-8: the address of the ticket joins them, with what was tried before in the same repo."""
         place = {"client": "Acme", "project": "Store"}

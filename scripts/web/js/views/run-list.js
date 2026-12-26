@@ -217,7 +217,7 @@ function entry(run, heading, ticket) {
 }
 
 function row(run, heading, ticket) {
-  const { text, tone } = currentStatus(run)
+  const { phase, text, tone } = currentStatus(run)
   return el(
     'button',
     { class: 'run', 'data-key': `run-${run.id}`, onclick: () => goTo({ run: run.id }) },
@@ -230,7 +230,7 @@ function row(run, heading, ticket) {
       unseenCount(run) > 0 && !text.includes(waitingText(run)) && el('span', { class: 'waiting' }, waitingText(run)),
       run.status === 'done' && run.pr && !pullOf(run) && el('span', 'Sin datos de GitHub'),
       run.round > 0 && el('span', corrections(run.round)),
-      tone === 'running'
+      phase === 'working'
         ? el('span', 'Última novedad: hace ', el('time', { 'data-since': run.updated }, timeSince(run.updated)))
         : el('span', dateAndHour(run.updated)),
     ),
