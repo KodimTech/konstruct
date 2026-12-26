@@ -1,4 +1,5 @@
 """After fixing the comments: the user sees the code and what was learned, and says yes once, before the push."""
+import os
 import sys
 import unittest
 from unittest import mock
@@ -235,6 +236,20 @@ class RulesInTheBranch(Judged):
         self.write(s, just_before=link)
         self.assertEqual((outside.read_text(), self.ours.is_symlink(), self.ours.read_text()), ("mine\n", False, ruled))
         self.assertEqual(sorted(p.name for p in self.ours.parent.iterdir()), ["config.json", "conventions.md"])  # nothing temporary stays
+
+    def test_the_temporary_file_is_always_new_and_never_stays(self):
+        s = self.ready()
+        outside, planted = self.tmp / "outside.md", self.ours.with_name(f"conventions.md.{os.getpid()}.tmp")
+        outside.write_text("mine\n")
+        planted.symlink_to(outside)
+        (self.repo / ".git/info/exclude").write_text("*.tmp\n")  # git does not show it
+        files = sorted(self.ours.parent.iterdir())
+        with mock.patch.object(konstruct.os, "replace", side_effect=OSError("disk full")), self.assertRaisesRegex(OSError, "disk full"):
+            self.write(s)
+        self.assertEqual((outside.read_text(), self.ours.read_text(), sorted(self.ours.parent.iterdir())), ("mine\n", CONTRACT, files))
+        self.write(s)
+        self.assertEqual((outside.read_text(), self.ours.is_symlink(), sorted(self.ours.parent.iterdir())), ("mine\n", False, files))
+        self.assertIn("- Round down.", self.ours.read_text())
 
     def test_the_mode_of_the_file_and_a_link_of_the_users_checkout_stay(self):
         real = self.tmp / "real.md"

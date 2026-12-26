@@ -1505,10 +1505,16 @@ def contract_file(s, name):
 
 def swap_in(path, data):
     """Change a file whole, with the same mode. If it became a link, the link is replaced: what it points to is never written."""
-    mode, tmp = path.stat().st_mode, Path(f"{path}.{os.getpid()}.tmp")
-    tmp.write_bytes(data)
-    tmp.chmod(mode)
-    os.replace(tmp, path)
+    mode = path.stat().st_mode
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f"{path.name}.", suffix=".tmp")  # always a new file: a name somebody can guess may be a link
+    try:
+        with open(fd, "wb") as f:
+            f.write(data)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
 
 
 def write_rules(s, texts):
