@@ -1,4 +1,5 @@
 // One ticket may change several repos, with a run in each.
+import { list } from '../lib/format.js'
 import { state } from './state.js'
 
 const sameProject = (a, b) => a.client != null && a.client === b.client && a.project === b.project
@@ -26,6 +27,8 @@ export function missingRepos(run) {
   const hasPull = need => relatedRuns(run).some(other => other.repo === need.repo && other.pr)
   return (run.needs || []).filter(need => !need.met && !hasPull(need))
 }
+
+export const missingText = run => `Espera a ${list(missingRepos(run).map(need => need.name))}`
 
 // Lists of runs, one for each ticket, with the oldest run first.
 export function groupByTicket(runs) {

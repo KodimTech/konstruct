@@ -7,6 +7,7 @@ import { readPulls } from './model/pulls.js'
 import { change, onChange, state } from './model/state.js'
 import { draw } from './page.js'
 import { setUpReader } from './views/reader.js'
+import { setUpFilters } from './views/run-list.js'
 import { setUpSidebar } from './views/sidebar.js'
 
 const READ_RUNS_EVERY = 2000
@@ -57,6 +58,7 @@ function updateClocks() {
 
 setUpSidebar()
 setUpReader()
+setUpFilters()
 onChange(draw)
 followAddress()
 readRuns()

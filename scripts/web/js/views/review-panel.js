@@ -6,9 +6,18 @@ import { githubError } from '../model/labels.js'
 import { reasonsInWords } from '../model/reasons.js'
 import { canMerge, mergeOffer, questionOf } from '../model/merge.js'
 import { readPulls } from '../model/pulls.js'
-import { missingRepos } from '../model/related.js'
-import { answerTone, hasAnswer, isDraft, isMerged, readyText, reviewProgress } from '../model/review.js'
-import { isSafe, statusText } from '../model/run.js'
+import { missingRepos, missingText } from '../model/related.js'
+import {
+  answerTone,
+  hasAnswer,
+  isDraft,
+  isMerged,
+  isOverWithoutPull,
+  NO_PULL,
+  readyText,
+  reviewProgress,
+} from '../model/review.js'
+import { isOfOthers, isSafe } from '../model/run.js'
 import { situationOf } from '../model/situation.js'
 import { change, pullOf, state, unfolded } from '../model/state.js'
 import { mergeButton, mergeQuestion } from './merge.js'
@@ -32,11 +41,11 @@ export function reviewPanel(run) {
 // --- without steps to follow
 
 function plainReview(run) {
-  const { title, about } = plainText(run)
+  const { tone = 'changes', title, about } = plainText(run)
   const reasons = reasonsInWords(run.reasons)
   const action = canFinishHere(run) ? finishButton(run) : pullLink(run)
   return {
-    tone: isMerged(run) || isSafe(run) ? 'done' : 'changes',
+    tone,
     body: [ask(title, about, action), mergeQuestion(run), reasons.length > 0 && reasonList(reasons)],
   }
 }
@@ -45,17 +54,27 @@ function plainReview(run) {
 const canFinishHere = run => isSafe(run) && mergeOffer(run)
 
 function plainText(run) {
-  if (isMerged(run)) return { title: 'El PR ya está unido', about: 'No queda nada por hacer.' }
+  if (isMerged(run)) return { tone: 'done', title: 'El PR ya está unido', about: 'No queda nada por hacer.' }
   if (missingRepos(run).length) {
     return {
-      title: statusText(run),
+      title: missingText(run),
       about: 'Este cambio necesita otro en ese repositorio antes de unirse.',
     }
   }
   if (isSafe(run)) {
+    const clean = 'Los agentes no encontraron nada que deba mirar una persona.'
+    if (!run.pr) return { tone: 'done', title: 'Entregada sin PR', about: `${clean} ${NO_PULL}` }
     return {
+      tone: 'done',
       title: 'Listo para unir',
-      about: `Los agentes no encontraron nada que deba mirar una persona.${mergeOffer(run) ? ` ${readyText(run)}` : ''}`,
+      about: `${clean}${mergeOffer(run) ? ` ${readyText(run)}` : ''}`,
+    }
+  }
+  if (isOfOthers(run)) {
+    return {
+      tone: 'pending',
+      title: 'La revisión es de quien abrió el PR',
+      about: 'Antes de unirlo, tiene que mirar esto:',
     }
   }
   return {
@@ -72,7 +91,7 @@ function guidedReview(run) {
   const reasons = reasonsInWords(run.reasons)
   const isFinished = isMerged(run) || (!progress.left && !progress.fixes)
   return {
-    tone: isMerged(run) ? 'done' : 'changes',
+    tone: isMerged(run) || isOverWithoutPull(run) ? 'done' : 'changes',
     body: [
       ask(
         progress.title,
