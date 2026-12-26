@@ -50,7 +50,7 @@ Líneas de `main` en `4243e8c`. Qué hace cada parte del board: `README.md`, sec
 - Sin punto y coma, comillas simples, 2 espacios, `function` para lo principal y flechas para lo corto.
 - Los colores salen de las variables de `css/base.css:3`, que tienen modo oscuro. Una hoja nueva se enlaza en `index.html`.
 - Un dato vacío no es un «sí», y el texto no afirma lo que no se sabe: con `run.pr` nulo la entrega es un commit, sin PR que unir; sin `pullOf(run)`, GitHub no ha contestado; con `merge` nulo, el board no sabe si algo frena el PR (`scripts/web/js/model/stage-result.js:56`, `scripts/web/js/model/comments.js:38`).
-- El estado de un run se cuenta en cinco sitios, que no se deben contradecir: listado (`model/situation.js`), pasos (`model/steps.js`), panel de ahora (`views/now-panel.js`), panel de revisión (`views/review-panel.js`) e informe (`views/report.js`). Un caso nuevo es una condición de `model` que usan todos los que lo cuentan, como `isOfOthers` (`scripts/web/js/model/run.js:37`), y su test los compara con `assertScreens` (`tests/test_page_run.py:277`), también con otro repo pendiente, un comentario por responder y el PR unido o cerrado.
+- El estado de un run se cuenta en cinco sitios, que no se deben contradecir: listado (`model/situation.js`), pasos (`model/steps.js`), panel de ahora (`views/now-panel.js`), panel de revisión (`views/review-panel.js`) e informe (`views/report.js`). Un caso nuevo es una condición de `model` que usan todos los que lo cuentan, como `isOfOthers` (`scripts/web/js/model/run.js:37`), y su test los compara con `assertScreens` (`tests/test_page_run.py:297`), también con otro repo pendiente, un comentario por responder y el PR unido o cerrado.
 
 ## Agentes y skills
 
