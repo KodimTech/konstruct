@@ -3,10 +3,10 @@ import { corrections, count, list, uncapitalize } from '../lib/format.js'
 import { answersOf } from './answers.js'
 import { commentsState, isUnanswered, unseenCount, waitingText } from './comments.js'
 import { stageName } from './labels.js'
-import { stopText } from './merge.js'
+import { mergeOffer, stopText } from './merge.js'
 import { missingRepos, missingText, relatedRuns } from './related.js'
-import { isDraft, reviewProgress } from './review.js'
-import { commentsOf, isOpen, isSafe, needsPermission, stagesOf } from './run.js'
+import { isDraft, isOverWithoutPull, reviewProgress } from './review.js'
+import { commentsOf, isOfOthers, isOpen, isSafe, needsPermission, stagesOf } from './run.js'
 import { pullOf } from './state.js'
 import { currentStep } from './steps.js'
 
@@ -60,19 +60,20 @@ const ENDED = {
   MERGED: { phase: 'over', text: 'PR unido', tone: 'done' },
   CLOSED: { phase: 'over', text: 'PR cerrado sin unir', tone: 'abandoned' },
 }
+const endOf = run => run.status === 'done' && ENDED[pullOf(run)?.state]
 
 // { phase, text, tone }: where the run is now.
 export function currentStatus(run) {
   const missing = missingRepos(run)
-  const ended = run.status === 'done' && ENDED[pullOf(run)?.state]
-  if (ended && !missing.length) return ended
+  if (endOf(run) && !missing.length) return endOf(run)
   const { kind, tone, title } = situationOf(run) || {}
   if (kind in PHASE_OF) return { phase: PHASE_OF[kind], text: title, tone }
   if (missing.length) {
-    const isStarted = need => relatedRuns(run).some(other => other.repo === need.repo)
-    return { phase: missing.every(isStarted) ? 'working' : 'turn', text: missingText(run), tone: 'changes' }
+    const isWorking = other => situationOf(other)?.tone === 'running'
+    const isOnItsWay = need => relatedRuns(run).some(other => other.repo === need.repo && isWorking(other))
+    return { phase: missing.every(isOnItsWay) ? 'working' : 'turn', text: missingText(run), tone: 'changes' }
   }
-  return kind === 'nothing' ? { phase: 'over', text: 'PR de otros', tone } : reviewStatus(run)
+  return isOfOthers(run) ? { phase: 'over', text: 'PR de otros', tone: 'pending' } : reviewStatus(run)
 }
 
 function reviewStatus(run) {
@@ -86,8 +87,11 @@ function reviewStatus(run) {
     }
     if (fixes) return { phase: 'turn', text: `Falta pedir ${corrections(fixes)}`, tone: 'changes' }
   }
+  if (isOverWithoutPull(run)) return { phase: 'over', text: 'Entregada sin PR', tone: 'done' }
   const stop = stopText(run) || (isDraft(run) && 'Todavía es un borrador.')
   if (stop) return { phase: 'ready', text: `Por unir: ${uncapitalize(stop).slice(0, -1)}`, tone: 'changes' }
+  // Without an offer the board does not know whether something stops it.
+  if (!mergeOffer(run)) return { phase: 'ready', text: 'Falta unir el PR', tone: 'pending' }
   return { phase: 'ready', text: 'Listo para unir', tone: 'done' }
 }
 
@@ -95,8 +99,9 @@ function reviewStatus(run) {
 export const phaseOf = (runs, phases = Object.keys(PHASES)) =>
   phases.find(phase => runs.some(run => currentStatus(run).phase === phase))
 
-// A session of Claude Code may be working on it.
-export const isUnderWay = run => isOpen(run) || currentStatus(run).tone === 'running'
+// A session of Claude Code may be working on it, or waiting for the answer about the comments.
+export const isUnderWay = run =>
+  isOpen(run) || (!endOf(run) && ['judging', 'unanswered'].includes(situationOf(run)?.kind))
 
 export const blockedStage = run => stagesOf(run).find(stage => run.stages[stage].status === 'blocked')
 

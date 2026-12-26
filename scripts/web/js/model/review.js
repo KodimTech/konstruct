@@ -1,12 +1,16 @@
 // The review of a delivered run: the steps that only a person can settle, and how far the person is.
 import { corrections, count } from '../lib/format.js'
-import { unsentAnswers } from './answers.js'
-import { waitingText } from './comments.js'
+import { answersOf, unsentAnswers } from './answers.js'
+import { isUnanswered, waitingText } from './comments.js'
 import { mergeOffer, mergeText } from './merge.js'
+import { missingRepos } from './related.js'
+import { commentsOf, isSafe } from './run.js'
 import { pullOf } from './state.js'
 
 export const isMerged = run => pullOf(run)?.state === 'MERGED'
 export const isDraft = run => pullOf(run)?.state === 'OPEN' && pullOf(run).draft
+
+export const NO_PULL = 'No hay PR que unir.'
 
 export const hasAnswer = answer => Boolean(answer?.label)
 
@@ -14,6 +18,17 @@ export function answerTone(answer) {
   if (!hasAnswer(answer)) return ''
   return answer.fix ? 'changes' : 'done'
 }
+
+const isReviewed = run =>
+  run.guide?.length > 0 && run.guide.every((_, i) => answerTone(answersOf(run)[i]) === 'done')
+
+// Delivered as a commit, with nothing left for the person: there is no pull request to merge.
+export const isOverWithoutPull = run =>
+  run.status === 'done' &&
+  !run.pr &&
+  !missingRepos(run).length &&
+  !commentsOf(run).some(isUnanswered) &&
+  (isSafe(run) || isReviewed(run))
 
 // `left`: steps without an answer. `fixes`: answers that ask for a change. `title` and `about`: what to do now.
 export function reviewProgress(run, answers) {
@@ -52,7 +67,7 @@ function reviewText(run, left, fixes) {
       about: 'Pega el pedido en Claude Code, en el repositorio. Los agentes lo corrigen y actualizan el PR.',
     }
   }
-  return { title: 'Terminaste. No pediste cambios', about: readyText(run) }
+  return { title: 'Terminaste. No pediste cambios', about: run.pr ? readyText(run) : NO_PULL }
 }
 
 // Once nothing is left to review.

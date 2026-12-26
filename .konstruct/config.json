@@ -1,0 +1,109 @@
+{
+  "repo": {
+    "default_branch": "main",
+    "remote": "origin",
+    "local_only": [],
+    "branch_pattern": "{type}/{ticket}-{slug}",
+    "commit_convention": "Conventional Commits in English, lower case, no scope: `feat: …`, `fix: …`, `test: …`, `feat!: …` when it breaks something"
+  },
+  "language": {
+    "chat": "es",
+    "artifacts": "es",
+    "pr": "es",
+    "commit": "en",
+    "code": "en",
+    "tracker": "es"
+  },
+  "allow": {
+    "push": true,
+    "pr": true,
+    "pr_ready": true,
+    "thread_replies": true,
+    "thread_resolve": true,
+    "tracker_status": true,
+    "tracker_comment": true,
+    "issue_create": true
+  },
+  "rules": {
+    "new_dependencies": "ask",
+    "migrations": "ask"
+  },
+  "commands": {
+    "test_all": "tests/run.sh",
+    "test_one": "python3 {path}",
+    "lint": "claude plugin validate .",
+    "typecheck": null,
+    "security": null,
+    "build": null,
+    "gate": [
+      "lint",
+      "test_all"
+    ]
+  },
+  "tracker": {
+    "adapter": "plane",
+    "workspace": "kodim-tech",
+    "project": "KONSTRUCT",
+    "in_progress_state": "In Progress",
+    "review_state": "Pending Approvals"
+  },
+  "human_review": {
+    "paths": [
+      "**/migrations/**",
+      "**/migrate/**",
+      "**/schema.rb",
+      "**/*.sql",
+      "**/*auth*",
+      "**/*session*",
+      "**/*password*",
+      "**/*secret*",
+      "**/*permission*",
+      "**/*policy*",
+      "**/*payment*",
+      "**/*billing*",
+      "**/Dockerfile*",
+      "**/.github/**",
+      "**/.gitlab-ci.yml",
+      "**/.env*",
+      "**/.konstruct/**",
+      "**/.claude/**",
+      "**/AGENTS.md",
+      "**/CLAUDE.md",
+      "**/package.json",
+      "**/*lock.yaml",
+      "**/*lock.json",
+      "**/*.lock",
+      "**/Gemfile",
+      "**/pyproject.toml",
+      "**/requirements*.txt",
+      "**/go.mod",
+      "**/Cargo.toml",
+      "**/agents/**",
+      "**/skills/**"
+    ],
+    "max_lines": 800
+  },
+  "limits": {
+    "repair_rounds": 2,
+    "command_timeout": 1800,
+    "parallel": 3
+  },
+  "worktree": {
+    "root": null,
+    "setup": null,
+    "teardown": null,
+    "copy": []
+  },
+  "qa": {
+    "enabled": true,
+    "services": [
+      {
+        "name": "board",
+        "run": "export KONSTRUCT_HOME=\"$(mktemp -d)\" GH_TOKEN=none; PYTHONPATH=tests python3 -c \"import json, os, pathlib; from support import page\nfor name, run in dict(started=page.STARTED, delivered=page.DELIVERED, attended=page.ATTENDED, fixing=page.FIXING).items():\n    folder = pathlib.Path(os.environ['KONSTRUCT_HOME'], 'runs/x', name); folder.mkdir(parents=True)\n    (folder / 'state.json').write_text(json.dumps(dict(run, ticket=name, title='Sample ' + name, worktree='/nonexistent')))\" && exec python3 scripts/board.py serve --port {board}",
+        "url": "http://localhost:{board}"
+      }
+    ]
+  },
+  "companions": [],
+  "unknown": []
+}

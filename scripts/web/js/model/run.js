@@ -29,3 +29,10 @@ export const needsPermission = run =>
   !owesRetro(run)
 
 export const isSafe = run => run.classification === 'safe' && !missingRepos(run).length
+
+// Whoever opened the pull request reviews and merges it: konstruct only attends its comments, and leaves no guide to follow.
+export const endsWithOthers = run => run.adopted && !run.guide?.length && !missingRepos(run).length
+
+// The same, once it is delivered.
+export const isOfOthers = run =>
+  run.status === 'done' && (endsWithOthers(run) || (!run.classification && !missingRepos(run).length))

@@ -4,7 +4,7 @@ import { capitalize, count, list, timeSince } from '../lib/format.js'
 import { isUnanswered, unseenCount } from '../model/comments.js'
 import { sentBackText } from '../model/round-words.js'
 import { repairOf, roundsOf } from '../model/rounds.js'
-import { commentsOf, isPermitted, wasCorrectedNow } from '../model/run.js'
+import { commentsOf, endsWithOthers, isPermitted, wasCorrectedNow } from '../model/run.js'
 import { blockedStage, situationOf } from '../model/situation.js'
 import { pullOf } from '../model/state.js'
 import { stepText, stepsOf } from '../model/steps.js'
@@ -41,17 +41,10 @@ const BODIES = {
   ],
 
   working: run => {
-    const yourTurn =
-      run.ask && !isPermitted(run) ? 'dar tu permiso para subir las correcciones.' : 'revisar el PR y unirlo.'
     const news = el('time', { 'data-since': run.updated }, timeSince(run.updated))
     const resume = `. Si cerraste la sesión de Claude Code, retómala en ${run.repo_name}:`
     return [
-      el(
-        'p',
-        ...sentBackNotice(run),
-        'Por ahora no tienes que hacer nada: lo próximo que te toca es ',
-        yourTurn,
-      ),
+      el('p', ...sentBackNotice(run), 'Por ahora no tienes que hacer nada: ', nextText(run)),
       commandToPaste(run, el('span', 'Última novedad: hace ', news, resume), 'open'),
     ]
   },
@@ -84,6 +77,14 @@ const BODIES = {
       'open',
     ),
   ],
+}
+
+function nextText(run) {
+  if (run.ask && !isPermitted(run)) {
+    return 'lo próximo que te toca es dar tu permiso para subir las correcciones.'
+  }
+  if (endsWithOthers(run)) return 'el PR lo revisa y lo une quien lo abrió.'
+  return 'lo próximo que te toca es revisar el PR y unirlo.'
 }
 
 const askedInChat = run =>
