@@ -1,6 +1,6 @@
 {
   "name": "konstruct",
-  "version": "0.22.0",
+  "version": "0.23.0",
   "description": "Takes one ticket to a reviewed pull request with a fixed line of subagents: intake, spec writer, builder, security review, code review, browser QA where the repository asks for it, and approver. Tests are proven red before the code and proven useful after it; the PR is classified as safe to merge or needing human review. The comments on that PR, or brought in a file, are judged with evidence; what holds is fixed, reviewed and shown with its lessons before a single permission to push. Includes a local board to watch each run.",
   "author": { "name": "Kodim Tech", "url": "https://github.com/KodimTech" },
   "license": "MIT",
