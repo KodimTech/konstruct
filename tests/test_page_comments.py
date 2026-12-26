@@ -27,12 +27,12 @@ class State(PageBase):
             ({**FIXING, "lessons": [LESSON], "permit": "b"}, True, ["running", "Respondiendo"]), (attended(approved=True), True, ["done", "Atendidos"]),
             ({**ATTENDED, "pr": None}, False, None)]
         got = self.draw("""
-const { commentsState } = await import('./model/comments.js'), { statusText } = await import('./model/run.js')
+const { commentsState } = await import('./model/comments.js'), { currentStatus } = await import('./model/situation.js')
 const pulls = { r: { state: 'OPEN', open: 1, last: { T1: 'a' } } }
 answer(args[0].map(([run, isLive]) => {
   show([run], isLive ? pulls : {})
   const { tone, text } = commentsState(run) || {}
-  return [tone ? [tone, text] : null, statusText(run) === 'Espera tu permiso para el push']
+  return [tone ? [tone, text] : null, currentStatus(run).text === 'Falta tu permiso para subir las correcciones']
 }))""", [[run, is_live] for run, is_live, _ in cases])
         self.assertEqual(got, [[want, want == ["changes", "Espera tu permiso"]] for _, _, want in cases])
 

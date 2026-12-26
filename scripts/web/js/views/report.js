@@ -19,7 +19,7 @@ import { CHECKS, STATUS, stageName } from '../model/labels.js'
 import { isMerged } from '../model/review.js'
 import { endingTag, endingText, roundTitle, senderInSentence, sentBackText } from '../model/round-words.js'
 import { deliveriesOf, repairOf, repairsOf } from '../model/rounds.js'
-import { isOpen, statusText } from '../model/run.js'
+import { isOpen } from '../model/run.js'
 import { situationOf } from '../model/situation.js'
 import { unfolded } from '../model/state.js'
 import { longText } from './pieces.js'
@@ -65,7 +65,7 @@ function progressText(run) {
     human: 'Entregado: falta que lo revise una persona',
     safe: 'Entregado: listo para unir',
   }
-  return situationOf(run)?.title || delivered[run.classification] || statusText(run)
+  return situationOf(run)?.title || delivered[run.classification] 
 }
 
 function repairsText(repairs) {

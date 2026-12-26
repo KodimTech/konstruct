@@ -2,7 +2,7 @@
 // The comments open a new round, and the permission comes before the push.
 import { commentsState, isUnanswered } from './comments.js'
 import { STAGES } from './labels.js'
-import { commentsOf, isPermitted, needsPermission, owesRetro, reviewsPassed, wasCorrectedNow } from './run.js'
+import { commentsOf, isOfOthers, isPermitted, needsPermission, owesRetro, reviewsPassed, wasCorrectedNow } from './run.js'
 import { pullOf } from './state.js'
 
 // `changes` is always the person's turn.
@@ -101,9 +101,8 @@ function mergeOutcome(run) {
   const pull = pullOf(run)?.state
   if (pull === 'MERGED') return { status: 'done', says: 'Unido' }
   if (pull === 'CLOSED') return { status: 'skipped', says: 'Cerrado sin unir' }
-  const isOfOthers = run.status === 'done' && !run.classification
   const hasNothingLeft = commentsState(run)?.tone !== 'changes'
-  return isOfOthers && hasNothingLeft ? { status: 'skipped', says: 'Lo une quien lo abrió' } : null
+  return isOfOthers(run) && hasNothingLeft ? { status: 'skipped', says: 'Lo une quien lo abrió' } : null
 }
 
 // --- the crew of a step

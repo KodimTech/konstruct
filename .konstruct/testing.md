@@ -35,3 +35,4 @@ Líneas de `main` en `4243e8c`. Todo es `unittest` de la biblioteca estándar, e
 - Git, archivos y procesos son reales. Falsos, solo los programas externos: `gh`, `graphify`, `uv`, Playwright y, desde el PR #12, `orca`.
 - Cada test crea su repo, su `KONSTRUCT_HOME` y su puerto, porque corren a la vez. Nunca `~/.konstruct` ni un puerto fijo.
 - Un archivo nuevo empieza con un docstring de una línea y termina con `unittest.main()`: `run.sh` lo encuentra por `class` y `def test_`.
+- Un run de mentira lleva los datos que la CLI guarda en ese caso, no solo la marca que se prueba: un PR adoptado y corregido se entrega con `classification` `human` y `guide` vacía (`scripts/konstruct.py:1317`), pero `ATTENDED` trae una guía de dos pasos. Se cambia como en `SAFE` (`tests/test_page_merge.py:7`).

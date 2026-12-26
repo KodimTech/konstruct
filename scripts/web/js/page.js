@@ -6,12 +6,15 @@ import { drawRunList } from './views/run-list.js'
 import { drawRunPage, placeOf } from './views/run-page.js'
 import { drawSidebar } from './views/sidebar.js'
 
+let listStatus // the filter of the last list: the address of a task does not have it
+
 export function draw() {
-  const { run: id, file, ...place } = address()
+  const { run: id, file, status, ...place } = address()
   const run = state.runs.find(run => run.id === id)
   const current = run ? placeOf(run) : place
-  drawSidebar(current)
+  if (!run) listStatus = status
+  drawSidebar(current, listStatus)
   showInReader(run, file)
   if (run) drawRunPage(run)
-  else drawRunList(current)
+  else drawRunList(current, status)
 }

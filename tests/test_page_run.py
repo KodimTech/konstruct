@@ -69,7 +69,7 @@ class States(PageBase):
         """The stages it never went through do not look done."""
         skipped = {name: {"status": "done", "skipped": True} for name in stages("done")}
         run = {**ATTENDED, "adopted": True, "classification": None, "stages": {**skipped, "intake": {"status": "done"}}}
-        shown, state = self.draw("const { statusText } = await import('./model/run.js'); answer([show(args), statusText(args[0])])", run)
+        shown, state = self.draw("const { currentStatus } = await import('./model/situation.js'); answer([show(args), currentStatus(args[0]).text])", run)
         self.assertEqual((shown.count("Fuera de konstruct"), shown.count("Listo"), state), (3, 1, "PR de otros"))
         self.assertShows(shown, "PR adoptado")
 
@@ -133,12 +133,30 @@ class TwoRepos(PageBase):
         alone, both, met, shown = self.draw("""
 const [api, web] = args, list = (...runs) => show(runs, {}, '')
 answer([list(api), list(api, web), list(api, { ...web, pr: 'https://x' }), show([api, web], {}, '#run=web')])""", api, web)
-        self.assertShows(alone, "En curso (1)", "Falta su PR", "Espera a web", "feat/x", "/konstruct:run T-1")
-        self.assertShows(both, "En curso (1)")
+        self.assertShows(alone, "Te toca 1", "Falta su PR", "Espera a web", "feat/x", "/konstruct:run T-1")
+        self.assertShows(both, "Te toca 0", "En curso 1", "Espera a web")
         self.assertHides(both, "Falta su PR")
         self.assertShows(met, "Une primero api")
         self.assertHides(met, "Espera a")
         self.assertShows(shown, "Prueba la app en un navegador", "También en")
+
+    def test_waiting_for_a_repo_where_no_agent_works_is_up_to_the_person(self):
+        """The change of `api` needs others: it is only under way while the agents work in every repo that has no pull request yet."""
+        need = lambda name: {"repo": f"/{name}", "name": name, "branch": "feat/x", "files": ["schema.graphql"], "met": None}
+        run = lambda name, base, **over: {**base, "id": name, "repo": f"/{name}", "repo_name": name, "pr": None, **over}
+        working, stopped = run("web", STARTED), run("web", a_run("blocked", []))
+        asks = run("web", FIXING, lessons=[LESSON])
+        unpublished = run("web", DELIVERED, classification="safe")
+        cases = [
+            ("the agents work", ["web"], [working], "En curso"), ("stopped", ["web"], [stopped], "Te toca"),
+            ("waits for permission", ["web"], [asks], "Te toca"), ("ended without a PR", ["web"], [unpublished], "Te toca"),
+            ("one of two is stopped", ["web", "ios"], [working, {**stopped, "id": "ios", "repo": "/ios"}], "Te toca"),
+            ("stopped once, and now they work", ["web"], [{**stopped, "id": "old"}, working], "En curso")]
+        lists = self.draw("answer(args[0].map(runs => show(runs, {}, '#repo=/api')))",
+                          [[{**run("api", DELIVERED, needs=[need(name) for name in names]), "pr": "https://x"}, *others] for _, names, others, _ in cases])
+        for (name, _, _, phase), shown in zip(cases, lists, strict=True):
+            with self.subTest(name):
+                self.assertShows(shown, "Espera a web", *(f"{title} {int(title == phase)}" for title in ("Te toca", "En curso")))
 
     def test_adopted_prs_of_one_ticket_go_together(self):
         """Their names differ, PR-7 and PR-8: the address of the ticket joins them, with what was tried before in the same repo."""
@@ -150,9 +168,9 @@ answer([list(api), list(api, web), list(api, { ...web, pr: 'https://x' }), show(
         shown, inside, page = self.draw("""
 const pulls = { api: { state: 'MERGED' }, web: { state: 'CLOSED' } }
 answer([show(args, pulls, ''), show(args, pulls, '#client=Acme&project=Store'), show(args, pulls, '#run=api')])""", old, api, web, other)
-        self.assertShows(shown, "Historial (2)", "Acme / Store", "Zeta / Store", "PR unido", "PR cerrado sin unir", "Abandonada", "Revisión humana")
-        self.assertShows(inside, "Historial (1)", "LAW-1 Title", "PR-7", "PR-8")
-        self.assertHides(inside, "Acme / Store")
+        self.assertShows(shown, "Te toca 1", "Terminadas 1", "Acme / Store", "Zeta / Store", "PR unido", "PR cerrado sin unir", "Abandonada", "Falta tu revisión: 2 puntos")
+        self.assertShows(inside, "Terminadas 1", "LAW-1 Title", "PR-7", "PR-8")
+        self.assertHides(inside, "· Acme / Store")
         self.assertEqual(page.count("También en"), 1)
 
     def test_the_comments_of_a_delivered_pr_are_work_in_progress(self):
@@ -162,12 +180,119 @@ answer([show(args, pulls, ''), show(args, pulls, '#client=Acme&project=Store'), 
         nobody, judge, person, over, merged = self.draw("""
 const list = (run, state = 'OPEN') => show([run], { r: { state, open: 0, last: {} } }, '')
 answer([...args.map(run => list(run)), list(args[2], 'MERGED')])""", *runs)
-        self.assertShows(nobody, "Historial (1)", "PR de otros")
-        self.assertShows(judge, "En curso (1)", "Revisando los comentarios", "Paso 1 de 5: Juzgar comentarios")
-        self.assertShows(person, "En curso (1)", "Falta tu respuesta")
+        self.assertShows(nobody, "Terminadas 1", "PR de otros")
+        self.assertShows(judge, "En curso 1", "Revisando los comentarios", "Paso 1 de 5: Juzgar comentarios")
+        self.assertShows(person, "Te toca 1", "Falta tu respuesta")
         self.assertHides(person, "Paso")
-        self.assertShows(over, "Historial (1)", "PR de otros")
-        self.assertShows(merged, "Historial (1)", "PR unido")
+        self.assertShows(over, "Terminadas 1", "PR de otros")
+        self.assertShows(merged, "Terminadas 1", "PR unido")
+
+    def assertPhases(self, cases):
+        """Each case: the run, what GitHub says of its pull request, and the phase and the label it must have."""
+        got = self.js("""
+const { state } = await import('./model/state.js'), { currentStatus } = await import('./model/situation.js')
+answer(args[0].map(([run, pull]) => { Object.assign(state, { runs: [run], pulls: pull ? { r: pull } : {} }); const { phase, text } = currentStatus(run); return [phase, text] }))""",
+                      [[run, pull] for run, pull, *_ in cases])
+        self.assertEqual(got, [want for _, _, *want in cases])
+
+    def test_the_phase_says_who_has_to_do_something(self):
+        """A delivered pull request is not over until it is merged or closed."""
+        guide = lambda *answers: {**DELIVERED, "answers": {str(i): a for i, a in enumerate(answers)}}
+        yes, fix, safe = {"label": "Yes"}, {"label": "No", "fix": True}, {**DELIVERED, "classification": "safe"}
+        busy = {**STARTED, "stages": stages("done", security={"status": "running"}, review={"status": "running"}, approve={"status": "pending"})}
+        open_, draft = pull(), {**pull(), "draft": True}
+        cases = [
+            (busy, None, "working", "En curso: Security Review y Code Review"), (a_run("blocked", []), None, "turn", "Detenida en Intake: te necesita"),
+            (guide(), open_, "turn", "Falta tu revisión: 2 puntos"), (guide(yes), open_, "turn", "Falta tu revisión: 1 de 2 puntos"),
+            ({**DELIVERED, "guide": []}, open_, "turn", "Falta tu revisión"), (guide(yes, fix), open_, "turn", "Falta pedir 1 corrección"),
+            (guide(yes, yes), open_, "ready", "Falta unir el PR"), (guide(yes, yes), draft, "ready", "Por unir: todavía es un borrador"),
+            # Only where the board merges it knows that nothing stops the pull request.
+            (safe, {**open_, "merge": None}, "ready", "Falta unir el PR"), (safe, None, "ready", "Falta unir el PR"),
+            (safe, {**open_, "merge": {"stop": None}}, "ready", "Listo para unir"), (safe, {**open_, "merge": {"stop": "ci_failed"}}, "ready", "Por unir: el CI falla"),
+            (safe, pull("T1"), "turn", "Hay 1 comentario sin revisar en el PR"), (guide(), pull(state="MERGED"), "over", "PR unido"),
+            (a_run("abandoned", []), None, "over", "Abandonada")]
+        self.assertPhases(cases)
+
+    def test_a_delivery_without_a_pr_is_over_once_it_is_reviewed(self):
+        """Where nobody allowed pull requests the delivery is a commit: there is nothing to merge."""
+        local = {**DELIVERED, "pr": None}
+        yes, fix = {"label": "Yes"}, {"label": "No", "fix": True}
+        self.assertPhases([
+            ({**local, "classification": "safe"}, None, "over", "Entregada sin PR"),
+            ({**local, "answers": {"0": yes, "1": yes}}, None, "over", "Entregada sin PR"),
+            (local, None, "turn", "Falta tu revisión: 2 puntos"),
+            ({**local, "answers": {"0": yes, "1": fix}}, None, "turn", "Falta pedir 1 corrección")])
+
+    def test_an_attended_pr_of_somebody_else_is_over(self):
+        """Its review belongs to who opened it. The list and the steps of the task say the same."""
+        fixed = {**ATTENDED, "adopted": True, "guide": [], "comments": {"T1": {**JUDGED, "approved": True}}}
+        needs = [{"repo": "/web", "name": "web", "branch": "feat/x", "files": ["schema.graphql"], "met": None}]
+        cases = [
+            ("nothing is left", fixed, pull("T1"), "over", "PR de otros"),
+            ("a new comment", fixed, pull("T1", "T2"), "turn", "Hay 1 comentario sin revisar en el PR"),
+            ("another repo has no PR", {**fixed, "needs": needs}, pull("T1"), "turn", "Espera a web"),
+            ("another repo has no PR and nothing was fixed", {**fixed, "needs": needs, "classification": None}, pull("T1"), "turn", "Espera a web"),
+            ("a guide with one answer of two", {**fixed, "guide": DELIVERED["guide"]}, pull("T1"), "turn", "Falta tu revisión: 1 de 2 puntos"),
+            ("the PR is konstruct's", {**fixed, "adopted": False}, pull("T1"), "turn", "Falta tu revisión")]
+        found = self.draw("""
+const { currentStatus } = await import('./model/situation.js')
+answer(args[0].map(([run, pull]) => { const page = show([run], { r: pull }), { phase, text } = currentStatus(run); return [phase, text, page.includes('Lo une quien lo abrió')] }))""",
+                          [[run, pull] for _, run, pull, *_ in cases])
+        for (name, _, _, phase, text), got in zip(cases, found, strict=True):
+            with self.subTest(name):
+                self.assertEqual(got, [phase, text, phase == "over"])
+
+    def test_filters_by_phase_and_project(self):
+        """Each one keeps the other, and a ticket is found by the phase of any of its repos."""
+        law, shop = {"client": "Acme", "project": "Law"}, {"client": "Acme", "project": "Shop"}
+        api = {**DELIVERED, **law, "id": "api", "repo": "/api", "repo_name": "api", "title": "Two repos"}
+        web = {**STARTED, **law, "id": "web", "repo": "/web", "repo_name": "web", "title": "Two repos"}
+        cart = {**STARTED, **shop, "id": "cart", "repo": "/cart", "repo_name": "cart", "ticket": "T-2", "title": "Cart"}
+        loose = {**DELIVERED, "id": "loose", "repo": "/loose", "ticket": "T-3", "title": "Loose"}
+        every, working, both, none, several, unplaced, hashes = self.draw("""
+const list = hash => show(args, {}, hash)
+const find = (node, text) => (node.childNodes || []).flatMap(child => (child.tagName === 'BUTTON' && child.text.trim().startsWith(text) ? [child] : find(child, text)))
+const click = (hash, text, root = 'main', n = 0) => { list(hash); find(byId[root], text)[n].onclick(); return location.hash }
+answer([list(''), list('#status=working'), list('#status=working&client=Acme&project=Shop'), list('#status=ready'), list('#status=turn,working'), list('#client='),
+  [click('#client=Acme&project=Law', 'En curso'), click('#status=working', 'Shop'), click('#status=working&client=Acme&project=Shop', 'En curso'), click('#status=working', 'Te toca'),
+   click('#status=working&client=Acme&project=Shop', 'Todos', 'main', 1), click('#status=turn', 'Sin clasificar'), click('#status=turn&client=', 'Todas las tareas', 'nav')]])""", api, web, cart, loose)
+        self.assertShows(" ".join(every.split()), "Todos 3", "Te toca 2", "En curso 2", "Law 1", "Shop 1", "Sin clasificar 1", "Loose")
+        self.assertEqual([every.count("Two repos"), several.count("Two repos"), several.count("Loose")], [1, 1, 1])
+        self.assertShows(working, "Two repos", "Cart", "Sin clasificar 0")
+        self.assertHides(working, "Loose")
+        self.assertShows(both, "Todos 1", "Cart")
+        self.assertHides(both, "Two repos")
+        self.assertShows(" ".join(every.split()), "Estado Todos", "Proyecto Todos")
+        self.assertShows(" ".join(both.split()), "Estado En curso", "Proyecto Shop")
+        self.assertShows(several, "Te toca y En curso")
+        self.assertShows(none, "Ninguna tarea está en los estados elegidos")
+        self.assertShows(unplaced, "Loose")
+        self.assertHides(unplaced, "Cart")
+        self.assertEqual(hashes, ["#client=Acme&project=Law&status=working", "#client=Acme&project=Shop&status=working", "#client=Acme&project=Shop", "#status=working%2Cturn", "#status=working", "#client=&status=turn", "#status=turn"])
+
+    def test_two_projects_that_read_the_same_are_two_options(self):
+        """A name may have a slash. Each option has its own key too, or it would lose the focus to the other when the list is drawn again."""
+        runs = [{**STARTED, "id": repo, "repo": f"/{repo}", "ticket": repo, "client": client, "project": project} for repo, client, project in (("one", "A / B", "C"), ("two", "A", "B / C"))]
+        options, keys = self.draw("""
+const find = (node, isWanted) => (node.childNodes || []).flatMap(child => [...(isWanted(child) ? [child] : []), ...find(child, isWanted)])
+show(args, {}, '')
+const [menu] = find(byId.main, node => node.attributes?.includes('data-menu="menu-Proyecto"'))
+const buttons = find(menu || {}, node => node.tagName === 'BUTTON')
+const keyOf = button => button.attributes.split(' aria-pressed=')[0]
+answer([buttons.map(button => { button.onclick(); return [button.text.trim().replace(/ +/g, ' '), location.hash] }), new Set(buttons.map(keyOf)).size])""", *runs)
+        self.assertEqual(options, [["Todos 2", "#"], ["B / C 1", "#client=A&project=B+%2F+C"], ["C 1", "#client=A+%2F+B&project=C"]])
+        self.assertEqual(keys, 3)
+
+    def test_opening_a_task_keeps_the_filter_of_the_last_list(self):
+        """The sidebar goes back to the list as it was, with its filter or without any."""
+        hashes = self.draw("""
+const backFrom = list => {
+  for (const hash of [list, '#run=r', '#run=r']) show(args, {}, hash) // the open task is drawn again with every change
+  byId.nav.childNodes[0].childNodes[0].onclick()
+  return location.hash
+}
+answer([backFrom('#status=working'), backFrom('#')])""", STARTED)
+        self.assertEqual(hashes, ["#status=working", "#"])
 
     def test_a_run_joins_the_groups_it_connects(self):
         place = {**ATTENDED, "client": "Acme", "project": "Store"}

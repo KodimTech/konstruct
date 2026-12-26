@@ -1,7 +1,8 @@
-// The clients, their projects and their repos, each with its number of runs.
+// The clients, their projects and their repos, each with its number of tickets.
 import { el } from '../lib/dom.js'
 import { goTo, isInside } from '../model/address.js'
-import { isUnderWay } from '../model/situation.js'
+import { groupByTicket } from '../model/related.js'
+import { currentStatus } from '../model/situation.js'
 import { state } from '../model/state.js'
 
 const CHEVRON =
@@ -45,8 +46,11 @@ export function setUpSidebar() {
   show()
 }
 
+let kept = {} // the filter by status, which stays when going to another place
+
 // `current`: the place on screen.
-export function drawSidebar(current) {
+export function drawSidebar(current, status) {
+  kept = status ? { status } : {}
   const all = node(current, { kind: 'all', label: 'Todas las tareas', place: {} })
   const clients = namesOf(state.repos, 'client').flatMap(client => clientNodes(current, client))
   document.getElementById('nav').replaceChildren(all, ...clients)
@@ -91,28 +95,31 @@ const group = (current, item, inside) => [
 
 function node(current, { kind, label, owner, place }, isGroup = false) {
   const runs = state.runs.filter(run => isInside(run, place))
-  const open = runs.filter(isUnderWay)
+  const { tone, title } = newsOf(runs)
   const isCurrent = isSamePlace(place, current)
   // A folded group stands in for what it hides: it is highlighted when you are inside it.
   const isHere = isCurrent || (folded.has(keyOf(place)) && isInside(current, place))
   return el(
     'div',
-    { class: `node ${kind} ${isHere ? 'here' : ''} ${toneOf(open)}` },
+    { class: `node ${kind} ${isHere ? 'here' : ''} ${tone}` },
     isGroup && foldButton(current, label, place),
     el(
       'button',
-      { 'aria-current': isCurrent, onclick: () => goTo(place) },
+      { 'aria-current': isCurrent, onclick: () => goTo({ ...place, ...kept }) },
       el('span', label),
       owner && el('span', { class: 'owner' }, owner),
-      open.length > 0 && el('span', { class: 'dot', title: `${open.length} en curso` }),
-      runs.length > 0 && el('small', runs.length),
+      tone && el('span', { class: 'dot', role: 'img', title, 'aria-label': title }),
+      runs.length > 0 && el('small', groupByTicket(runs).length),
     ),
   )
 }
 
-function toneOf(openRuns) {
-  if (openRuns.some(run => run.status === 'blocked')) return 'blocked'
-  return openRuns.length ? 'running' : ''
+// What waits for the person goes before what the agents do.
+function newsOf(runs) {
+  const phases = runs.map(run => currentStatus(run).phase)
+  if (runs.some(run => run.status === 'blocked')) return { tone: 'blocked', title: 'Hay algo detenido' }
+  if (phases.includes('turn')) return { tone: 'changes', title: 'Algo espera por ti' }
+  return phases.includes('working') ? { tone: 'running', title: 'En curso' } : { tone: '' }
 }
 
 function foldButton(current, label, place) {
@@ -122,7 +129,7 @@ function foldButton(current, label, place) {
     if (isFolded) folded.delete(key)
     else folded.add(key)
     localStorage.folded = JSON.stringify([...folded])
-    drawSidebar(current)
+    drawSidebar(current, kept.status)
     document.querySelector(`.fold[data-key="${CSS.escape(key)}"]`).focus()
   }
   const button = el('button', {
