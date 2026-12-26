@@ -10,6 +10,7 @@ board.py notify "<bot of Orca>" | off    who is told when the worktree of a merg
 The page itself is in web/.
 """
 import argparse
+import contextlib
 import http.client
 import json
 import os
@@ -316,21 +317,44 @@ def clean_merged():
     folders = run_folders()
     is_owed = lambda run, folder: konstruct.has_worktree(folder, run) or bot and (folder / "notice.json").exists()
     owed = [run for run in found if run["status"] == "done" and run.get("pr") and is_owed(run, folders[run["id"]])]
+    for id in leftovers.keys() - {run["id"] for run in owed}:  # a correction began, or somebody deleted the worktree
+        del leftovers[id]
     pulls = read_pulls(owed)
     for run in owed:
         if pulls.get(run["pr"], {}).get("state") == "MERGED":
             clean_one(run, folders[run["id"]], bot)
 
 
-def repo_that_uses(run):
-    """The repo of an unfinished run for the same ticket, which may test against this worktree."""
-    def is_using(other):
-        if other["id"] == run["id"] or other["status"] not in ("running", "blocked") or not is_same_ticket(other, run):
-            return False
-        if not has_no_name(run) and not has_no_name(other):
-            return True
-        return is_same_ticket({**other, "ticket": ""}, run) or works_with(other, run["repo"])  # without a ticket, only the address is compared
-    return next((other["repo_name"] for other in runs() if is_using(other)), None)
+@contextlib.contextmanager
+def no_other_using(run):
+    """Hold the locks of the delivered runs that may test against this worktree, so none begins while it goes.
+    A busy lock refuses at once: whoever takes several and waits could wait forever."""
+    with contextlib.ExitStack() as locks:
+        for other in runs():
+            if not may_use(other, run):
+                continue
+            unfinished = konstruct.Refused(f"the run of this ticket in {other['repo_name']} is not finished and may use this worktree")
+            if other["status"] != "done":  # its locks are left alone: taking them could refuse one of its commands
+                raise unfinished
+            folder = home() / "runs" / other["id"]
+            try:
+                locks.enter_context(konstruct.no_check_running(folder))
+                locks.enter_context(konstruct.no_browser_running(folder))
+                now = konstruct.read_json(folder / "state.json")  # it may have begun before its locks were taken
+            except konstruct.Refused as e:
+                raise konstruct.Refused(f"the run of this ticket in {other['repo_name']} may use this worktree: {e}")
+            if now["status"] != "done":
+                raise unfinished
+        yield
+
+
+def may_use(other, run):
+    """Another run for the same ticket, which may test against the worktree of this one."""
+    if other["id"] == run["id"] or not is_same_ticket(other, run):
+        return False
+    if not has_no_name(run) and not has_no_name(other):
+        return True
+    return is_same_ticket({**other, "ticket": ""}, run) or works_with(other, run["repo"])  # without a ticket, only the address is compared
 
 
 def has_no_name(run):
@@ -354,11 +378,10 @@ def clean_one(run, folder, bot):
                 leftovers.pop(run["id"], None)
                 return
             if konstruct.has_worktree(folder, run):
-                if repo := repo_that_uses(run):
-                    raise konstruct.Refused(f"the run of this ticket in {repo} is not finished and may use this worktree")
-                if bot:
-                    notice.write_text("{}")
-                konstruct.clean(folder)
+                with no_other_using(run):
+                    if bot:
+                        notice.write_text("{}")
+                    konstruct.clean(folder)
         leftovers.pop(run["id"], None)
     except (konstruct.Refused, OSError, subprocess.SubprocessError) as e:
         leftovers[run["id"]] = str(e)

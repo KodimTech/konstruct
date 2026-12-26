@@ -1,10 +1,11 @@
 """Merging from the board: only where the user turned it on, only what was reviewed, and never against what GitHub or the review say."""
+import fcntl
 import json
 import subprocess
 import sys
 import unittest
 
-from support.base import PR
+from support.base import CLI, PR
 from support.board import BOARD, BoardBase
 
 MERGED = ({"error": None, "stop": None}, True)
@@ -200,7 +201,8 @@ if then := json.loads(sys.argv[1]):
     [pathlib.Path(path).write_text(text) for path, text in then.items()]
     board.clean_merged()
 print(json.dumps([r["leftover"] for r in board.runs()]))"""
-        r = subprocess.run([sys.executable, "-c", code, json.dumps({str(path): text for path, text in dict(then).items()})], env=self.env, capture_output=True, text=True)
+        r = subprocess.run([sys.executable, "-c", code, json.dumps({str(path): text for path, text in dict(then).items()})], env=self.env, capture_output=True, text=True,
+                           timeout=20)  # a lock that waits must fail here, not hang: two boards could wait for each other
         self.assertEqual(r.stderr, "")
         return self.wt.exists(), json.loads(r.stdout)[0], self.sent.read_text().splitlines() if self.sent.exists() else []
 
@@ -262,6 +264,37 @@ print(json.dumps([r["leftover"] for r in board.runs()]))"""
         self.assertEqual(self.sweep(then={web: json.dumps({**json.loads(web.read_text()), "status": "done"})}), (False, None, []))
         self.other_run("web")
         self.assertEqual(self.sweep()[:2], (False, None))  # only the notice waits: there is no worktree to delete
+
+    def test_not_while_a_delivered_run_of_its_ticket_works(self):
+        """It says so at once instead of waiting: whoever cleans holds the locks of several runs."""
+        web = self.other_run("web", status="done")
+        for name in ".check.lock", ".qa.lock":
+            with self.subTest(name), open(web.with_name(name), "w") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                exists, why, told = self.sweep()
+                self.assertEqual((exists, told), (True, []))
+                self.assertIn("web", why or "no reason")
+        with self.subTest("it begins while GitHub answers"):
+            (self.tmp / "begun").write_text(json.dumps({**json.loads(web.read_text()), "status": "running"}))
+            self.tool("gh", f"#!/bin/sh\ncp {self.tmp}/begun {web}\ncat {self.says}\n")
+            self.assertTrue(self.sweep()[0])
+
+    def test_no_run_of_its_ticket_begins_while_it_goes(self):
+        web = self.other_run("web", status="done", worktree=str(self.tmp), stages={**self.state["stages"], "approve": {"status": "done"}})
+        answer, why = self.tmp / "answer", self.text("x")
+        self.config["worktree"]["teardown"] = f"{sys.executable} {CLI} repair --run {web.parent} --to build --pr-comments --reason {why} --user-decision {why} > {answer} || true"
+        self.save_config()
+        self.assertEqual(self.sweep()[:2], (False, None))
+        self.assertEqual(json.loads(web.read_text())["status"], "done")
+        self.assertIn("still running", json.loads(answer.read_text())["refused"])
+
+    def test_an_old_reason_goes_when_there_is_nothing_left_to_delete(self):
+        (self.tmp / "home/notify.json").unlink()  # no notice waits either
+        (self.wt / "calc.py").write_text("mine")
+        for name, change in {"a correction began": {"status": "running"}, "somebody deleted the worktree": {"worktree": "/gone"}}.items():
+            with self.subTest(name):
+                self.artifact("state.json", self.state)
+                self.assertIsNone(self.sweep(then={self.run_dir / "state.json": json.dumps({**self.state, **change})})[1])
 
     def adopt(self, url=PR):
         """This run becomes an adopted pull request that was given no name, and maybe the address of its ticket."""
