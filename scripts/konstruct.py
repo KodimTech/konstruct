@@ -63,7 +63,10 @@ NONE_RAN = re.compile(  # a runner saying it ran no test: they exit 0 when the n
     r"(?m)\b0 examples, 0 failures|\b0 runs, 0 assertions|\bRan 0 tests in|\[no tests to run\]|\[no test files\]|^\s*0 passing\b"
     r"|^\s*Tests:?\s+(?:no tests\b|(?:\d+ (?:skipped|todo)(?:, | \| | ))*(?:\d+ total|\(\d+\)))"  # jest and vitest
     r"|\bNo test(?:s| files) found, exiting with code 0")  # jest and vitest with --passWithNoTests
-SOME_RAN = re.compile(r"(?m)^ok\s(?!.*\[no tests to run\])|\b[1-9]\d* passing\b")  # go and mocha, unknown to TESTS_RAN
+SOME_RAN = re.compile(  # the summary of another runner of the same command that did run some. Only a summary: jest, rspec and npm also print the name filter, which may say "3 failed"
+    r"(?m)^ok\s(?!.*\[no tests to run\])|\b[1-9]\d* passing \(|\b[1-9]\d* examples?, \d+ failures?\b|\bRan [1-9]\d* tests? in\b"  # go, mocha, rspec, unittest
+    r"|\b[1-9]\d* (?:runs|tests), \d+ (?:assertions|failures)\b|\b[1-9]\d* passed\b.* in \d[\d.]*s\b"  # minitest and others like it, pytest
+    r"|\bTests:?\s+(?:\d+ \w+(?:, | \| ))*[1-9]\d* (?:passed|failed)\b")  # jest and vitest
 NO_TESTS = "the runner says it ran no test: fix what `run` selects"
 LIVE = set()  # process groups of the commands under way, to stop them all with the check
 STOPPED = threading.Event()  # from then on no command starts
@@ -972,7 +975,7 @@ def tests_ran(out):
 def ran_none(out):
     """The runner says it ran no test. Silence proves nothing: a `grep` or `go test -v` prints no summary."""
     text = plain(out)
-    return bool(NONE_RAN.search(text)) and not SOME_RAN.search(text) and not tests_ran(out)
+    return bool(NONE_RAN.search(text)) and not SOME_RAN.search(text)
 
 
 def is_empty(result):
@@ -1093,6 +1096,8 @@ def check_red(criteria, wt, timeout, parallel, passed):
 def check_green(criteria, wt, timeout, commands, parallel, passed):
     criteria = [c for c in criteria if not c.get("manual")]
     gate = commands.get("gate", [])
+    again = {commands[name] for name in gate}
+    passed = {i: r for i, r in passed.items() if r["run"] not in again}  # it runs anyway, and what it says now counts
     wanted = {c["run"]: True for c in criteria if c["id"] not in passed}
     for name in gate:
         wanted.setdefault(commands[name], False)

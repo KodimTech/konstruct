@@ -27,7 +27,7 @@ The verdict is `changes` when there is one of these; the rest travels to the PR:
 
 - a Must fix;
 - with `repairs_left` above 0, any finding, whatever its group, whose case ends in something wrong for the people who use this, their data or other code. Deferred, it comes back as a comment on the PR. A text, a name, a duplicate or dead code is not one;
-- in the first review, also a Should fix that stays inside the files already touched.
+- with `repairs_left` above 0 and no repair yet, also a Should fix that stays inside the files already touched.
 
 A decision the user already accepted is not reported again without a new case.
 

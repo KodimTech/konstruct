@@ -216,12 +216,21 @@ class Checks(Base):
         for summary in ("0 examples, 0 failures", "0 runs, 0 assertions, 0 failures", "Ran 0 tests in 0.000s", "Tests:       5 skipped, 5 total",
                         " Tests  5 skipped (5)", "      Tests  no tests", "No tests found, exiting with code 0",
                         "No test files found, exiting with code 0", "?   \tshop\t[no test files]",
+                        "Run options: include {full_description: /after 3 failed attempts/}\n\n0 examples, 0 failures",
+                        '> jest -t after 3 failed attempts\nTests:       1 skipped, 1 total\nRan all test suites with tests matching "after 3 failed attempts".',
                         "ok  \tshop\t0.1s [no tests to run]", "  0 passing (2ms)", "\x1b[32m0 examples, 0 failures\x1b[0m"):
             self.criteria({**AC1, "guard": "it works", "run": f"printf '%b\\n' {shlex.quote(summary.encode('unicode_escape').decode())}"})
             for kind in ("red", "green", "green"):  # the second green: nothing is reused from such a result
                 out = self.k("check", kind)
                 self.assertEqual((out["ok"], out["reused"]), (False, 0), summary)
                 self.assertIn("ran no test", out["failed"][0]["why"], summary)
+
+    def test_a_runner_without_tests_next_to_another_that_ran_some_is_a_pass(self):
+        for summary in ("3 examples, 0 failures", "1 runs, 1 assertions, 0 failures, 0 errors, 0 skips", "OK (3 tests, 5 assertions)", "Ran 1 test in 0.001s",
+                        "== 2 passed, 1 skipped in 0.12s ==", "web:test: Tests:       1 skipped, 2 passed, 3 total", "      Tests  1 skipped | 2 passed (3)",
+                        "ok  \tshop\t0.1s", "  3 passing (5ms)"):
+            for empty in ("No tests found, exiting with code 0", "0 examples, 0 failures"):
+                self.assertFalse(konstruct.ran_none(f"{empty}\n{summary}\n"), summary)
 
     def test_a_run_of_zero_tests_is_not_a_pass_later_when_its_summary_is_far_from_the_end(self):
         run = "echo '0 examples, 0 failures'; seq 2000"  # stopping the app writes more than what a result keeps
@@ -247,15 +256,16 @@ class Checks(Base):
         self.assertEqual(list(self.results("red")), ["AC1", "AC2"])
         self.assertIsInstance(self.results("red")["AC2"]["seconds"], int)
 
-    def test_a_gate_equal_to_a_criterion_runs_once_and_runs_even_if_that_one_is_reused(self):
-        log = self.tmp / "runs"
-        run = f"echo x >> {log}"
+    def test_a_gate_equal_to_a_criterion_runs_once_and_the_criterion_takes_its_result(self):
+        log, says = self.tmp / "runs", self.tmp / "says"  # outside the worktree: the checks do not notice that it changes
+        run = f"echo x >> {log}; cat {says}"
         state = self.k("show")["config"]
         self.edit_state(config={**state, "commands": {**state["commands"], "lint": run, "gate": ["lint"]}})
         self.criteria({**AC1, "run": run})
-        for reused in (0, 1):
+        for summary, failed in (("3 examples, 0 failures", []), ("0 examples, 0 failures", ["AC1"])):
             log.write_text("")
-            self.assertEqual(self.k("check", "green")["reused"], reused)
+            says.write_text(summary)
+            self.assertEqual([f["id"] for f in self.k("check", "green")["failed"]], failed)
             self.assertEqual(log.read_text().split(), ["x"])
 
     def test_a_criterion_that_must_fail_does_not_share_its_command(self):
