@@ -5,7 +5,7 @@ import sys
 import time
 import unittest
 
-from support.base import AC1, CLI, ROOT, Base
+from support.base import AC1, CLI, ROOT, TEST, Base
 
 sys.path.insert(0, str(ROOT / "scripts"))
 import konstruct
@@ -26,7 +26,7 @@ class Checks(Base):
 
         def ran(kind, ok=True):
             log.write_text("")
-            self.assertEqual(self.k("check", kind)["ok"], ok)
+            self.assertEqual(self.k("check", kind)["ok"], ok, f"check {kind}")
             return log.read_text().split()
         return ran
 
@@ -37,9 +37,48 @@ class Checks(Base):
     def test_a_round_that_only_changes_tests_runs_each_criterion_once(self):
         ran = self.rounds()
         self.touch("test_two.py")
-        self.assertEqual(ran("red"), ["AC2"])
-        self.assertEqual(ran("green"), ["AC1"])  # red took it from the last green: over this code nobody had run it
+        self.assertEqual(ran("red"), ["AC1", "AC2"])  # AC1 may depend on the file that changed, whoever names it
+        self.assertEqual(ran("green"), [])
         self.assertEqual(ran("red"), [])
+
+    def test_a_criterion_that_uses_the_test_file_of_another_one_runs_again(self):
+        ran = self.rounds()
+        fee, two = self.wt / "test_fee.py", self.wt / "test_two.py"
+        fee.write_text("from test_two import TEN\n" + fee.read_text())
+        two.write_text("TEN = 10\n" + two.read_text())
+        self.assertEqual(ran("green"), ["AC1", "AC2"])
+        two.write_text(two.read_text().replace("TEN = 10\n", ""))
+        self.assertEqual(ran("red", ok=False), ["AC1", "AC2"])
+
+    def ignored_test(self):
+        """`rounds`, with the test of AC2 in a file that git ignores: changing it leaves the same tree."""
+        ignore = self.wt / ".gitignore"
+        ignore.write_text(ignore.read_text() + "test_two.py\n")
+        return self.rounds()
+
+    def test_a_test_that_git_ignores_runs_again_when_it_changes(self):
+        for kind in ("red", "green"):
+            ran = self.ignored_test()
+            self.assertEqual(ran(kind), [])
+            (self.wt / "test_two.py").write_text(TEST.format(expected=999))
+            self.assertEqual(ran(kind, ok=False), ["AC1", "AC2"])
+
+    def test_a_test_that_git_ignores_and_changes_after_red_runs_in_green(self):
+        ran = self.ignored_test()
+        self.touch("calc.py")
+        self.assertEqual(ran("red"), ["AC1", "AC2"])
+        (self.wt / "test_two.py").write_text(TEST.format(expected=999))
+        self.assertEqual(ran("green", ok=False), ["AC1", "AC2"])
+
+    def test_a_test_that_git_ignores_and_the_check_itself_changed_runs_again(self):
+        ran = self.ignored_test()
+        state = self.k("show")["config"]
+        generator = "grep -q generated test_two.py || echo '# generated' >> test_two.py"
+        self.edit_state(config={**state, "commands": {**state["commands"], "lint": generator, "gate": ["lint"]}})
+        self.touch("calc.py")
+        self.assertEqual(ran("green"), ["AC1", "AC2"])
+        self.assertEqual(ran("green"), ["AC1", "AC2"])  # they ran before the gate changed the test
+        self.assertEqual(ran("green"), [])
 
     def test_new_code_runs_everything_again(self):
         ran = self.rounds()
@@ -56,11 +95,23 @@ class Checks(Base):
     def test_a_failure_or_another_command_is_never_reused(self):
         ran = self.rounds()
         (self.wt / "test_two.py").write_text("import nowhere\n")
-        self.assertEqual(ran("red", ok=False), ["AC2"])
-        self.assertEqual(set(ran("green", ok=False)), {"AC1", "AC2"})
+        self.assertEqual(ran("red", ok=False), ["AC1", "AC2"])
+        self.assertEqual(set(ran("green", ok=False)), {"AC2"})
         spec = (self.run_dir / "spec.json").read_text()
         self.artifact("spec.json", spec.replace("unittest test_fee", "unittest -v test_fee"))
         self.assertIn("AC1", ran("red", ok=False))
+
+    def test_red_does_not_take_from_green_what_must_fail(self):
+        self.assertFalse(self.k("check", "red")["ok"])  # green passed it over this code, and it is not a `guard`
+        self.touch("calc.py")
+        self.assertFalse(self.k("check", "red")["ok"])
+        self.assertTrue(self.k("check", "green")["ok"])  # what red refused for passing is what green asks for
+
+    def test_green_does_not_take_as_passed_what_red_saw_fail_as_expected(self):
+        (self.wt / "calc.py").write_text("def fee(x):\n    return 0\n")
+        self.criteria(AC1)
+        self.assertTrue(self.k("check", "red")["ok"])
+        self.assertFalse(self.k("check", "green")["ok"])  # nothing was built yet
 
     def test_the_gate_always_runs(self):
         state = self.k("show")["config"]

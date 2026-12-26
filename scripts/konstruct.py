@@ -1009,32 +1009,19 @@ def no_check_running(run):
         yield
 
 
-def last_check(run, kind):
-    path = run / f"check-{kind}.json"
-    return read_json(path) if path.exists() else {"ok": False, "results": []}
-
-
-def already_passed(run, kind, criteria, wt, tree_now, contracts):
+def already_passed(run, kind, criteria, code):
     """Results of the last check `kind` that running the same command again would only repeat, by criterion.
 
-    `check red` takes them from the last green although the tests of other criteria changed. `check green` takes them
-    from a red over this same code that did run them, and from the last green only if `run_check` sees that no file
-    changed: so each criterion runs at least once over the code that ships.
+    Only while everything in `code` is identical: that a file is in the `tests` of another criterion does not prove
+    that this one does not use it. So each criterion runs at least once over the code that ships.
     """
-    last = last_check(run, kind)
-    if "tree" not in last or last["tree_changed"] or last.get("contracts") != contracts:
+    # shortcut: what no commit holds and no criterion names (an ignored file, one outside the worktree, a database) can change unnoticed, compare it too if a stale result ever passes for that.
+    path = run / f"check-{kind}.json"
+    last = read_json(path) if path.exists() else {}
+    if {k: last.get(k) for k in code} != code or last["tree_changed"]:
         return {}
-    try:
-        changed = set(filter(None, git(wt, "diff", "--no-renames", "--name-only", "-z", last["tree"], tree_now).split("\0")))
-    except Refused:  # git deletes old trees that no commit has
-        return {}
-    auto = {c["id"]: c for c in criteria if not c.get("manual")}
-    tests = {i: {os.path.normpath(t) for t in c["tests"]} for i, c in auto.items()}
-    if changed and (kind == "red" or changed - set().union(*tests.values())):
-        return {}
-    return {r["id"]: {**r, "ok": True, "reused": True} for r in last["results"]
-            if r["exit"] == 0 and "ran" in r and not (kind == "red" and "reused" in r)
-            and r["id"] in auto and auto[r["id"]]["run"] == r["run"] and not changed & tests[r["id"]]}
+    runs = {c["id"]: c["run"] for c in criteria if not c.get("manual")}
+    return {r["id"]: {**r, "ok": True, "reused": True} for r in last["results"] if r["exit"] == 0 and runs.get(r["id"]) == r["run"]}
 
 
 def check_red(criteria, wt, timeout, parallel, passed):
@@ -1077,20 +1064,20 @@ def run_check(a):
     timeout = config["limits"]["command_timeout"]
     parallel = config["limits"].get("parallel", 1)
     criteria = spec_of(run, s)
-    contracts = use_contracts(s)
-    before = tree(wt)
+    # Read before anything runs: if the check itself changes a test, its results are not of the new one.
+    code = {"tree": tree(wt), "contracts": use_contracts(s),
+            "tests": {t: sha(inside(wt, t)) for c in criteria if not c.get("manual") for t in c["tests"]}}
     if a.kind == "red":
-        results = check_red(criteria, wt, timeout, parallel, already_passed(run, "green", criteria, wt, before, contracts))
+        results = check_red(criteria, wt, timeout, parallel, already_passed(run, "green", criteria, code))
     else:
-        reusable = already_passed(run, "red", criteria, wt, before, contracts)
-        if last_check(run, "green").get("tree") == before:
-            reusable |= already_passed(run, "green", criteria, wt, before, contracts)
+        reusable = already_passed(run, "red", criteria, code) | already_passed(run, "green", criteria, code)
         results = check_green(criteria, wt, timeout, config["commands"], parallel, reusable)
     after = tree(wt)
-    ok = all(r["ok"] for r in results) and before == after
+    changed = after != code["tree"]
+    ok = all(r["ok"] for r in results) and not changed
     write_json(run / f"check-{a.kind}.json",
-               {"ok": ok, "at": now(), "round": s["round"], "tree": after, "spec": sha(run / "spec.json"), "contracts": contracts,
-                "tree_changed": before != after, "results": results})
+               {"ok": ok, "at": now(), "round": s["round"], **code, "tree": after, "spec": sha(run / "spec.json"),
+                "tree_changed": changed, "results": results})
     passed = sum(r["ok"] for r in results)
     with state_of(run) as st:
         stage = {"red": "spec", "green": "build"}[a.kind]
@@ -1099,7 +1086,7 @@ def run_check(a):
         "ok": ok, "passed": passed, "total": len(results), "details": str(run / f"check-{a.kind}.json"),
         "reused": sum("reused" in r for r in results),
         "failed": [{**r, "output": r["output"][-1200:]} for r in results if not r["ok"]],
-        **({"tree_changed": "the commands left files behind; ignore or remove them"} if before != after else {}),
+        **({"tree_changed": "the commands left files behind; ignore or remove them"} if changed else {}),
     }
 
 

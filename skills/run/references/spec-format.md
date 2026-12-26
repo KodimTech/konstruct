@@ -40,7 +40,7 @@ All of them live in the run directory. Prose follows `language.artifacts`.
 
 - `browser`, only in runs with a `qa` stage (`state.json` → `stages`), and then in every criterion: `true` when a person would see its result on a screen, `false` when not. QA checks those in the app, besides their test. One that only a screen can prove is `manual` with `browser: true`.
 
-- Every `AC` of the brief appears once. `tests` are paths relative to the worktree; they get locked when the stage ends, together with this file.
+- Every `AC` of the brief appears once. `tests` are paths relative to the worktree; they get locked when the stage ends, together with this file. Name in them also a test, helper or fixture that git ignores and `run` reads: the checks do not notice a change in one that no criterion names. Never a file that a command rewrites (a database, a cache, a build output): locked, it would keep `build` from closing.
 - `run` executes only that criterion's tests, from the worktree root, without watch mode or prompts.
 - `red_match` is text you expect in the failure output, written before running it. Prefer the assertion's message. A "not found" error is valid only when the module or route is new.
 - `guard` is for behaviour that already works. It must pass before and after.
