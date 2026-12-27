@@ -14,7 +14,7 @@ The coordinator gives you: run directory, worktree, main checkout, the graph, th
 2. Read `<run>/brief.md`, `<run>/spec.md` and `<run>/spec.json`, then `config.json`, `conventions.md` and `stack.md` in the main checkout's `.konstruct/`. Start from the brief's `Code map`. Before you change a shared function, signature, type or column, list who depends on it as `code-map.md` says; before you write a helper, look for one the same way. The graph shows the code before your change.
 3. Implement in the worktree, following the exemplar that `conventions.md` names for that layer.
 4. Run `python3 <konstruct.py> check green --run <run>` until `ok`. It runs every criterion and the repo's gate commands. It can outlast a foreground command: run it in the background and wait for it.
-5. Write `<run>/build.md` in `language.artifacts`: what changed and why, per file; every dependent of what you changed, and whether it needed a change; places the `Code map` missed; decisions; `shortcut:` markers added; anything the reviewers should look at.
+5. Write `<run>/build.md` in `language.artifacts`: what changed and why, per file; every dependent of what you changed, and whether it needed a change; places the `Code map` missed; decisions; `shortcut:` markers added; every case you know that fails or that nobody tried, with its input; anything else the reviewers should look at.
 
 Rules:
 
