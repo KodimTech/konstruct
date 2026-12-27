@@ -12,10 +12,10 @@ Intake → Spec Writer → Builder ─┬→ Security Review ─┬→ Approver 
 | Etapa | Qué hace | Qué se comprueba por script |
 | --- | --- | --- |
 | Intake | Lee el ticket y el código, y escribe el brief en el formato de `/shipit:task-create` | Hay criterios de aceptación y rama |
-| Spec Writer | Escribe el spec y sus tests antes que el código. Si una revisión o QA encuentra algo, escribe el test que lo demuestra y le dice al Builder qué hacer en esa ronda | Cada criterio tiene test, y cada test falla con el mensaje previsto |
-| Builder | Escribe el cambio mínimo que pasa los tests | Ni los tests ni `spec.json` cambiaron; pasan ellos y los comandos del repo. Un test que ya pasó sobre ese mismo código no se repite; los comandos del repo, siempre |
-| Security Review | Audita el cambio y lo que conecta con él. Va a la vez que Code Review y QA, y sus hallazgos se corrigen juntos | El código revisado es el construido |
-| Code Review | `ponytail-review`, las convenciones del repo, los casos límite y los tests que faltan. Un permiso, dinero o datos que se puedan perder sin un test que lo note es motivo de cambios | Igual |
+| Spec Writer | Escribe el spec y sus tests antes que el código. Si una revisión o QA encuentra algo, escribe el test que lo demuestra y le dice al Builder qué hacer en esa ronda | Cada criterio tiene test, y cada test falla con el mensaje previsto. En una corrección no se repiten aquí los que ya pasaban y nadie tocó: corren todos después, sobre el código final |
+| Builder | Escribe el cambio mínimo que pasa los tests | Ni los tests ni `spec.json` cambiaron; pasan ellos y los comandos del repo. Un test que ya pasó sobre ese mismo código no se repite; los comandos del repo, siempre. Un comando cuyo runner dice que no corrió ningún test no cuenta |
+| Security Review | Audita el cambio y lo que conecta con él. Va a la vez que Code Review y QA, y sus hallazgos se corrigen juntos. Mientras quede una ronda de corrección, todo lo que encuentra se arregla antes del PR; en la última, solo lo grave | El código revisado es el construido |
+| Code Review | `ponytail-review`, las convenciones del repo, los casos límite y los tests que faltan. Un permiso, dinero o datos que se puedan perder sin un test que lo note es motivo de cambios. Mientras quede una ronda, también lo es cualquier fallo con un caso concreto; lo que otro agente dejó sin cubrir se examina, no se da por bueno | Igual |
 | QA | Solo si el repo lo pide: usa la app con Playwright, sin abrir nada en pantalla, y graba un video por criterio | Cada criterio que se ve en pantalla se comprobó o dice por qué no; lo que falla vuelve al Spec Writer |
 | Approver | Commit, PR, y la etiqueta "Seguro para merge" o "Revisión humana", que solo aparece en el board | El commit es exactamente lo revisado; hay riesgos que obligan a revisión humana |
 
@@ -83,7 +83,7 @@ Ponytail se instala como dependencia. Para probar sin instalar: `claude --plugin
 | `rules` | Dependencias nuevas y migraciones: `ask`, `allowed` o `never` |
 | `commands.gate` | Comandos que deben pasar antes de revisar |
 | `human_review` | Rutas sensibles y tamaño máximo que obligan a revisión humana |
-| `limits` | Rondas de corrección, tiempo máximo por comando y, con `parallel`, cuántos tests corren a la vez: solo si cada ejecución usa su propia base de datos y sus puertos |
+| `limits` | Rondas de corrección (en la última, solo lo grave pide otra; el resto viaja al PR), tiempo máximo por comando y, con `parallel`, cuántos tests corren a la vez: solo si cada ejecución usa su propia base de datos y sus puertos |
 | `worktree` | Carpeta, preparación (`setup`), limpieza (`teardown`, por ejemplo borrar su base de datos) y archivos ignorados que se copian |
 | `qa` | Si los tickets se revisan en el navegador, y qué servicios levantan la app: uno, API y front, o el front con la API de otro repo |
 | `companions` | Los otros repos del producto: qué cambio de aquí obliga a un PR allí (`when`), o qué archivo dice lo que ofrecen (`provides`) |

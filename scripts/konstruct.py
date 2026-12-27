@@ -59,6 +59,15 @@ RUNNER = Path(__file__).with_name("qa.config.js")
 PLAYWRIGHT = "1.64.1"
 TESTS_RAN = re.compile(  # the summary of a runner that ran at least one test; jest and vitest also count files, which may not even load, and jest a total with the skipped ones
     r"(?m)^(?!\s*Test (?:Suites|Files)\b).*\b[1-9]\d* (?:passed|failed|examples?|runs|tests?)\b")
+NONE_RAN = re.compile(  # a runner saying it ran no test: they exit 0 when the name filter matches nothing. Anywhere in the line: a monorepo puts the package first
+    r"\b0 examples, 0 failures|\b0 runs, 0 assertions|\bRan 0 tests in|\[no tests to run\]|\[no test files\]|\b0 passing \("
+    r"|\bTests:?\s+(?:no tests\b|0 total|(?:\d+ (?:skipped|todo)(?:, | \| | ))+(?:\d+ total|\(\d+\)))"  # jest and vitest
+    r"|\bNo test(?:s| files) found, exiting with code 0")  # jest and vitest with --passWithNoTests
+SOME_RAN = re.compile(  # the summary of another runner of the same command that did run some. Only a summary: jest, rspec and npm also print the name filter, which may say "3 failed"
+    r"\bok +\t(?!.*\[no tests to run\])|\b[1-9]\d* passing \(|\b[1-9]\d* examples?, \d+ failures?\b|\bRan [1-9]\d* tests? in\b"  # go, mocha, rspec, unittest
+    r"|\b[1-9]\d* (?:runs|tests), \d+ (?:assertions|failures)\b|\b[1-9]\d* passed\b.* in \d[\d.]*s\b"  # minitest and others like it, pytest
+    r"|\bTests:?\s+(?:\d+ \w+(?:, | \| ))*[1-9]\d* (?:passed|failed)\b")  # jest and vitest
+NO_TESTS = "the runner says it ran no test: fix what `run` selects"
 LIVE = set()  # process groups of the commands under way, to stop them all with the check
 STOPPED = threading.Event()  # from then on no command starts
 LAUNCH = threading.Lock()  # a command starts and joins LIVE, or finds STOPPED: nothing in between
@@ -974,10 +983,25 @@ def failed_for_real(code):
     return code not in (0, 124, 126, 127)  # timeout or command not found prove nothing
 
 
+def plain(out):
+    return re.sub(r"\x1b\[[\d;]*m", "", out)  # without the colours
+
+
 def tests_ran(out):
     if "unittest.loader._FailedTest" in out:  # it counts a module that could not be imported as one more test
         return False
-    return bool(TESTS_RAN.search(re.sub(r"\x1b\[[\d;]*m", "", out)))
+    return bool(TESTS_RAN.search(plain(out)))
+
+
+def ran_none(out):
+    """The runner says it ran no test. Silence proves nothing: a `grep` or `go test -v` prints no summary."""
+    text = plain(out)
+    return bool(NONE_RAN.search(text)) and not SOME_RAN.search(text)
+
+
+def is_empty(result):
+    """Whether a saved result ran no test. It keeps only the end of the output, where the summary may not be; an older version saved nothing else."""
+    return result.get("none_ran", ran_none(result.get("output", "")))
 
 
 def run_tests(command, wt, timeout, has_summary=True):
@@ -1042,31 +1066,72 @@ def already_passed(run, kind, criteria, code):
     if {k: last.get(k) for k in code} != code or last["tree_changed"]:
         return {}
     runs = {c["id"]: c["run"] for c in criteria if not c.get("manual")}
-    return {r["id"]: {**r, "ok": True, "reused": True} for r in last["results"] if r["exit"] == 0 and runs.get(r["id"]) == r["run"]}
+    return {r["id"]: {**r, "ok": True, "reused": True} for r in last["results"]
+            if r["exit"] == 0 and runs.get(r["id"]) == r["run"] and not r.get("inherited") and not is_empty(r)}
+
+
+def passed_in_green(run, criteria, code):
+    """Results of the last green for criteria whose command, own tests and contracts are the same, whatever else
+    changed: `red` takes them for a `guard`. Weaker than `already_passed`, so they are marked and `green` never takes them.
+    """
+    path = run / "check-green.json"
+    last = read_json(path) if path.exists() else {}
+    if last.get("tree_changed") is not False or last.get("contracts") != code["contracts"]:
+        return {}
+    hashes = last.get("tests") or {}
+    same = {c["id"]: c["run"] for c in criteria
+            if not c.get("manual") and all(hashes.get(t) == code["tests"][t] for t in c["tests"])}
+    return {r["id"]: {**r, "inherited": True} for r in last.get("results", [])
+            if r.get("ok") and r.get("exit") == 0 and r.get("id") in same and same[r["id"]] == r.get("run")
+            and not is_empty(r)}
+
+
+def run_once(commands, wt, timeout, parallel):
+    """(exit, output, seconds) by command, of `commands`: {command: has_summary}. The same text runs once."""
+    def one(command, has_summary):
+        began = time.monotonic()
+        code, out = run_tests(command, wt, timeout, has_summary)
+        return code, out, round(time.monotonic() - began)
+    return dict(zip(commands, side_by_side([lambda x=x: one(*x) for x in commands.items()], parallel)))
 
 
 def check_red(criteria, wt, timeout, parallel, passed):
+    criteria = [c for c in criteria if not c.get("manual")]
+    kept = {c["id"]: passed[c["id"]] for c in criteria if c.get("guard") and c["id"] in passed}
+    done = run_once({c["run"]: False for c in criteria if c["id"] not in kept}, wt, timeout, parallel)
+
     def one(c):
-        if c.get("guard") and c["id"] in passed:
-            return passed[c["id"]]
-        code, out = run_tests(c["run"], wt, timeout, has_summary=False)
+        if c["id"] in kept:
+            return kept[c["id"]]
+        code, out, seconds = done[c["run"]]
         if c.get("guard"):
-            ok, why = code == 0, "guard must already pass"
+            none = code == 0 and ran_none(out)
+            ok, why = code == 0 and not none, NO_TESTS if none else "guard must already pass"
         else:
             ok, why = failed_for_real(code) and c["red_match"] in out, "must fail showing `red_match`"
-        return {"id": c["id"], "run": c["run"], "exit": code, "ok": ok, "ran": tests_ran(out), "why": None if ok else why, "output": out[-3000:]}
-    return side_by_side([lambda c=c: one(c) for c in criteria if not c.get("manual")], parallel)
+        return {"id": c["id"], "run": c["run"], "exit": code, "ok": ok, "none_ran": ran_none(out), "seconds": seconds,
+                "why": None if ok else why, "output": out[-3000:]}
+    return [one(c) for c in criteria]
 
 
 def check_green(criteria, wt, timeout, commands, parallel, passed):
+    criteria = [c for c in criteria if not c.get("manual")]
+    gate = commands.get("gate", [])
+    again = {commands[name] for name in gate}
+    passed = {i: r for i, r in passed.items() if r["run"] not in again}  # it runs anyway, and what it says now counts
+    wanted = {c["run"]: True for c in criteria if c["id"] not in passed}
+    for name in gate:
+        wanted.setdefault(commands[name], False)
+    done = run_once(wanted, wt, timeout, parallel)
+
     def one(name, command, is_test):
         if is_test and name in passed:
             return passed[name]
-        code, out = run_tests(command, wt, timeout, has_summary=is_test)
-        return {"id": name, "run": command, "exit": code, "ok": code == 0, "ran": tests_ran(out), "output": out[-3000:]}
-    jobs = [(c["id"], c["run"], True) for c in criteria if not c.get("manual")]
-    jobs += [(n, commands[n], False) for n in commands.get("gate", [])]
-    return side_by_side([lambda job=job: one(*job) for job in jobs], parallel)
+        code, out, seconds = done[command]
+        none = is_test and code == 0 and ran_none(out)
+        return {"id": name, "run": command, "exit": code, "ok": code == 0 and not none, "none_ran": ran_none(out), "seconds": seconds,
+                "why": NO_TESTS if none else None, "output": out[-3000:]}
+    return [one(c["id"], c["run"], True) for c in criteria] + [one(n, commands[n], False) for n in gate]
 
 
 def cmd_check(a):
@@ -1085,11 +1150,16 @@ def run_check(a):
     timeout = config["limits"]["command_timeout"]
     parallel = config["limits"].get("parallel", 1)
     criteria = spec_of(run, s)
+    if a.kind == "red":  # only here, where the spec writer can still fix it: a run with its spec locked must be able to end
+        runs = [c["run"] for c in criteria if not c.get("manual")]
+        if shared := [c["id"] for c in criteria if not c.get("manual") and not c.get("guard") and runs.count(c["run"]) > 1]:
+            raise Refused(f"spec.json: {', '.join(shared)}: one that must fail needs a `run` of its own, or the failure of another test could pass for its own")
     # Read before anything runs: if the check itself changes a test, its results are not of the new one.
     code = {"tree": tree(wt), "contracts": use_contracts(s),
             "tests": {t: sha(inside(wt, t)) for c in criteria if not c.get("manual") for t in c["tests"]}}
     if a.kind == "red":
-        results = check_red(criteria, wt, timeout, parallel, already_passed(run, "green", criteria, code))
+        reusable = passed_in_green(run, criteria, code) | already_passed(run, "green", criteria, code)
+        results = check_red(criteria, wt, timeout, parallel, reusable)
     else:
         reusable = already_passed(run, "red", criteria, code) | already_passed(run, "green", criteria, code)
         results = check_green(criteria, wt, timeout, config["commands"], parallel, reusable)
@@ -1105,7 +1175,7 @@ def run_check(a):
         event(st, stage, f"check:{a.kind}", f"{passed}/{len(results)} {'ok' if ok else 'FAILED'}")
     return {
         "ok": ok, "passed": passed, "total": len(results), "details": str(run / f"check-{a.kind}.json"),
-        "reused": sum("reused" in r for r in results),
+        "reused": sum("reused" in r or "inherited" in r for r in results),
         "failed": [{**r, "output": r["output"][-1200:]} for r in results if not r["ok"]],
         **({"tree_changed": "the commands left files behind; ignore or remove them"} if changed else {}),
     }
@@ -1314,7 +1384,7 @@ def cmd_stage(a):
                     run_graph(run, s)  # the reviewers must see the new code in it
             st.update(ended=now(), note=a.note)
         event(s, a.stage, s["stages"][a.stage]["status"], a.note or "")
-        result = {"stage": a.stage, "status": s["stages"][a.stage]["status"], "round": s["round"]}
+        result = {"stage": a.stage, "status": s["stages"][a.stage]["status"], "round": s["round"], "repairs_left": repairs_left(s)}
     return result
 
 
@@ -1662,6 +1732,10 @@ def cmd_resolve(a):
     return {"resolved": closed, "skipped": skipped}
 
 
+def repairs_left(s):
+    return max(0, s["config"]["limits"]["repair_rounds"] - (s["round"] - s["reopened"]))
+
+
 def cmd_repair(a):
     with no_check_running(a.run), state_of(a.run) as s:
         limit = s["config"]["limits"]["repair_rounds"]
@@ -1672,7 +1746,7 @@ def cmd_repair(a):
             raise Refused(f"worktree {s['worktree']} is gone")
         if any(x["status"] == "running" for x in s["stages"].values()):
             raise Refused("a stage is still running; finish it first")
-        if not delivered and s["round"] - s["reopened"] >= limit and not a.user_decision:
+        if not delivered and not repairs_left(s) and not a.user_decision:
             raise Refused(f"{limit} repair rounds used; ask the user, then pass --user-decision")
         comments = s.get("comments", {})
         if any(c["approved"] is None and not c["verdict"] for c in comments.values()):
