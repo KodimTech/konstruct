@@ -1,10 +1,18 @@
 """After fixing the comments: the user sees the code and what was learned, and says yes once, before the push."""
+import os
+import sys
 import unittest
+from unittest import mock
 
-from support.base import Base
+from support.base import ROOT, Base
+
+sys.path.insert(0, str(ROOT / "scripts"))
+import konstruct
 
 RULE = {"file": "conventions.md", "text": "- Round down.", "under": "## Money"}
 OTHER_RULE = {"file": "conventions.md", "text": "- Use whole cents.", "under": None, "replaces": "- Use cents."}
+CONTRACT = "# Conventions\n\n## Money\n\n- Use cents.\n\n## Git\n"
+LEARNED = CONTRACT.replace("- Use cents.\n", "- Use whole cents.\n- Round down.\n")
 FIXED = "def fee(x):\n    return x * 10 // 100  # fixed\n"
 
 
@@ -12,13 +20,17 @@ def lesson(*comments, **over):
     return {"comments": list(comments), "stage": "review", "cause": "c", "rule": RULE, **over}
 
 
-class Permission(Base):
-    def judged(self, *verdicts):
+class Judged(Base):
+    def judged(self, *verdicts, tracked=False, push=False):
         """A run delivered without a PR, whose comments came in a file, one line each. Returns their ids."""
         self.config["limits"]["repair_rounds"] = 2
-        self.save_config()
+        self.config["allow"]["push"] = push
         self.conventions = self.repo / ".konstruct/conventions.md"
-        self.conventions.write_text("# Conventions\n\n## Money\n\n- Use cents.\n\n## Git\n")
+        self.conventions.write_text(CONTRACT)
+        if tracked:
+            self.git("add", "-A")
+            self.git("commit", "-qm", "contract")
+        self.add_origin() if push else self.save_config()
         self.to_delivered()
         lines = [f"comment number {n}" for n in range(len(verdicts))]
         (self.tmp / "notes.md").write_text("Review by Ana\n\n" + "\n".join(f"- {x}" for x in lines))
@@ -37,6 +49,8 @@ class Permission(Base):
         self.artifact("retro.json", lessons)
         return self.k("lessons", refused=refused)
 
+
+class Permission(Judged):
     def test_the_push_waits_for_the_code_and_the_retro(self):
         one, two, scope, no = self.judged("applies", "other_fix", "scope", "rejected")
         self.repair("--pr-comments", reason="fix")
@@ -51,7 +65,7 @@ class Permission(Base):
         one, two = self.judged("applies", "other_fix")
         self.fix()
         for change, why in (({"comments": [one]}, "exactly one lesson"), ({"stage": "approve"}, "must be one of"), ({"cause": ""}, "needs `cause`"), ({"check": "lint"}, "not both"),
-                            ({"rule": {**RULE, "file": "../../CLAUDE.md"}}, "rule.file"), ({"rule": {**RULE, "text": "a\nb"}}, "one line"),
+                            ({"rule": {**RULE, "file": "../../CLAUDE.md"}}, "rule.file"), ({"rule": {**RULE, "text": "a\nb"}}, "one line"), ({"rule": {**RULE, "text": "a\rb"}}, "one line"),
                             ({"rule": {**RULE, "under": "## Nope"}}, "exactly one line"), ({"rule": {**RULE, "under": "- Use cents."}}, "a heading"),
                             ({"rule": {**RULE, "replaces": "- Use cents."}}, "needs `under`")):
             self.learn({**lesson(one, two), **change}, refused=why)
@@ -74,7 +88,7 @@ class Permission(Base):
         self.decide("yes", "--fix", one, scope, "--learn", "3", refused="propose nothing")
         out = self.decide("yes", "--fix", one, scope, "--learn", "1", "2")
         self.assertEqual((out["push"], len(out["learned"]), out["answer_only"]), (True, 2, []))
-        self.assertEqual(self.conventions.read_text(), "# Conventions\n\n## Money\n\n- Use whole cents.\n- Round down.\n\n## Git\n")
+        self.assertEqual((self.conventions.read_text(), out["rules_in"]), (LEARNED, [str(self.conventions)]))  # not tracked, not pushed
         self.start_approve()
         self.commit()
         self.finish("safe")
@@ -115,6 +129,244 @@ class Permission(Base):
         self.repair(decision="do it", refused="--pr-comments reopens it")  # nothing was fixed yet: it is still delivered
         self.repair("--pr-comments", decision="do it")
         self.assertEqual(self.k("show")["comments"][one]["round"], 1)
+
+
+class RulesInTheBranch(Judged):
+    """git tracks .konstruct/ and the delivery pushes: the approved rule goes with the fix."""
+
+    def learned(self, code=FIXED, **how):
+        """The user said yes to a fix and to its two rules."""
+        one, two = self.judged("applies", "other_fix", **how)
+        self.repair("--pr-comments", reason="fix")
+        self.rebuild(code)
+        self.learn(lesson(one), lesson(two, rule=OTHER_RULE))
+        self.ours = self.wt / ".konstruct/conventions.md"
+        return self.decide("yes", "--fix", one, two, "--learn", "1", "2")
+
+    def deliver(self):
+        self.start_approve()
+        self.commit()
+        self.finish("safe")
+
+    def test_it_is_pushed_and_the_main_checkout_can_pull(self):
+        out = self.learned(tracked=True, push=True)
+        self.assertEqual((out["push"], out["rules_in"], self.ours.read_text()), (True, [str(self.ours)], LEARNED))
+        self.assertEqual(self.conventions.read_text(), CONTRACT)
+        self.deliver()  # safe: the user already reviewed those lines
+        self.assertEqual(self.git("diff", "--name-only", "HEAD~1", cwd=self.wt).split(), [".konstruct/conventions.md", "calc.py"])
+        self.git("push", "-q", "origin", "HEAD:main", cwd=self.wt)  # merged
+        self.git("pull", "-q", "--ff-only", "origin", "main")
+        self.assertEqual(self.conventions.read_text(), LEARNED)
+
+    def test_it_is_pushed_also_when_the_code_did_not_change(self):
+        self.learned("def fee(x):\n    return x * 10 // 100\n", tracked=True, push=True)
+        self.deliver()
+        self.assertEqual(self.git("diff", "--name-only", "HEAD~1", cwd=self.wt), ".konstruct/conventions.md")
+
+    def test_the_yes_covers_nothing_but_the_rule(self):
+        self.learned(tracked=True, push=True)
+        for path, text in ((self.wt / "calc.py", "late\n"), (self.ours, LEARNED + "- Late.\n")):
+            before = path.read_text()
+            path.write_text(text)
+            self.k("stage", "approve", "start", refused="not the code they approved")
+            path.write_text(before)
+        self.start_approve()
+        self.ours.write_text(LEARNED + "- Late.\n")
+        self.assertIn("sensitive path: .konstruct/conventions.md", self.k("risk")["reasons"][0])
+        self.commit()
+        self.finish("safe", refused="not exactly what was reviewed")
+
+    def ready(self):
+        """Everything reviewed, and the state as `decide` finds it."""
+        [one] = self.judged("applies", tracked=True, push=True)
+        self.repair("--pr-comments", reason="fix")
+        self.rebuild(FIXED)
+        self.ours = self.wt / ".konstruct/conventions.md"
+        return self.k("show")
+
+    def write(self, s, late=lambda: None, just_before=lambda: None):
+        """Write a rule while somebody else works: `just_before` happens after the last check, and `late` once the rule is in its file."""
+        texts, tree, turns = {}, konstruct.tree, iter(((lambda: None, just_before), (late, lambda: None)))
+        konstruct.add_rule(s, RULE, texts)
+
+        def busy(wt):
+            before, after = next(turns)
+            before()
+            found = tree(wt)
+            after()
+            return found
+        with mock.patch.object(konstruct, "tree", busy):
+            konstruct.write_rules(s, texts)
+
+    def test_what_somebody_changes_meanwhile_is_never_approved(self):
+        s = self.ready()
+        late, reviewed = CONTRACT + "- Late.\n", s["tree"]
+        for path, text in ((self.wt / "calc.py", "late\n"), (self.ours, late)):  # before it is written
+            before = path.read_text()
+            path.write_text(text)
+            with self.assertRaisesRegex(konstruct.Refused, "not the code they approved"):
+                self.write(s)
+            self.assertEqual((path.read_text(), s["tree"]), (text, reviewed))
+            path.write_text(before)
+        for change in (lambda: self.ours.chmod(0o755), lambda: (self.wt / "calc.py").write_text("late\n")):  # and after
+            with self.assertRaisesRegex(konstruct.Refused, "not the code they approved"):
+                self.write(s, change)
+            self.assertEqual((self.ours.read_text(), s["tree"]), (CONTRACT, reviewed))  # the rule is taken back
+            self.ours.chmod(0o644)
+            (self.wt / "calc.py").write_text(FIXED)
+        with self.assertRaisesRegex(konstruct.Refused, "not the code they approved"):
+            self.write(s, lambda: self.ours.write_text(late + "- Round down.\n"))
+        self.assertEqual((self.ours.read_text(), s["tree"]), (late + "- Round down.\n", reviewed))  # their work stays
+        self.ours.write_text(CONTRACT)
+        self.write(s)
+        self.assertEqual(s["tree"], konstruct.tree(self.wt))
+
+    def test_a_link_put_meanwhile_is_never_followed(self):
+        s = self.ready()
+        outside, ruled = self.tmp / "outside.md", CONTRACT.replace("- Use cents.\n", "- Use cents.\n- Round down.\n")
+
+        def link():
+            self.ours.unlink()
+            self.ours.symlink_to(outside)
+        outside.write_text(ruled)  # the same text as the rule's file: only then it is taken back
+        with self.assertRaisesRegex(konstruct.Refused, "not the code they approved"):
+            self.write(s, late=link)
+        self.assertEqual((outside.read_text(), self.ours.is_symlink(), self.ours.read_text()), (ruled, False, CONTRACT))
+        outside.write_text("mine\n")
+        self.write(s, just_before=link)
+        self.assertEqual((outside.read_text(), self.ours.is_symlink(), self.ours.read_text()), ("mine\n", False, ruled))
+        self.assertEqual(sorted(p.name for p in self.ours.parent.iterdir()), ["config.json", "conventions.md"])  # nothing temporary stays
+
+    def test_the_temporary_file_is_always_new_and_never_stays(self):
+        s = self.ready()
+        outside, planted = self.tmp / "outside.md", self.ours.with_name(f"conventions.md.{os.getpid()}.tmp")
+        outside.write_text("mine\n")
+        planted.symlink_to(outside)
+        (self.repo / ".git/info/exclude").write_text("*.tmp\n")  # git does not show it
+        files = sorted(self.ours.parent.iterdir())
+        with mock.patch.object(konstruct.os, "replace", side_effect=OSError("disk full")), self.assertRaisesRegex(OSError, "disk full"):
+            self.write(s)
+        self.assertEqual((outside.read_text(), self.ours.read_text(), sorted(self.ours.parent.iterdir())), ("mine\n", CONTRACT, files))
+        self.write(s)
+        self.assertEqual((outside.read_text(), self.ours.is_symlink(), sorted(self.ours.parent.iterdir())), ("mine\n", False, files))
+        self.assertIn("- Round down.", self.ours.read_text())
+
+    def test_a_link_put_in_place_of_the_temporary_file_is_never_followed(self):
+        s = self.ready()
+        outside, new_file = self.tmp / "outside.md", konstruct.tempfile.mkstemp
+        outside.write_text("mine\n")
+        outside.chmod(0o600)
+
+        def swapped(**how):
+            fd, name = new_file(**how)
+            os.unlink(name)
+            os.symlink(outside, name)
+            return fd, name
+        with mock.patch.object(konstruct.tempfile, "mkstemp", swapped), self.assertRaisesRegex(konstruct.Refused, "not the code they approved"):
+            self.write(s)
+        self.assertEqual((outside.read_text(), outside.stat().st_mode & 0o777), ("mine\n", 0o600))
+
+    def test_a_write_that_fails_halfway_takes_back_the_first_rule(self):
+        folder = self.repo / ".konstruct"
+        files = [folder / "conventions.md", folder / "testing.md"]
+        for path in files:
+            path.write_text(CONTRACT)
+        s, texts, replace = {"worktree": str(self.repo), "tree": konstruct.tree(self.repo), "config": {"allow": {"push": True}}}, {}, os.replace
+        for path in files:
+            konstruct.add_rule(s, {**RULE, "file": path.name}, texts)
+        reviewed = s["tree"]
+
+        def fails_once(meanwhile):
+            turns = iter((None, meanwhile))
+
+            def busy(tmp, path):
+                if change := next(turns, None):
+                    change()
+                    raise OSError("disk full")
+                replace(tmp, path)
+            return mock.patch.object(konstruct.os, "replace", busy)
+        for theirs in (CONTRACT, "somebody else's\n"):  # what another process writes meanwhile stays
+            with fails_once(lambda: theirs == CONTRACT or files[0].write_text(theirs)), self.assertRaisesRegex(OSError, "disk full"):
+                konstruct.write_rules(s, texts)
+            self.assertEqual(([path.read_text() for path in files], s["tree"]), ([theirs, CONTRACT], reviewed))
+        files[0].write_text(CONTRACT)
+        konstruct.write_rules(s, texts)  # and it can be tried again
+        self.assertTrue(all("- Round down." in path.read_text() for path in files))
+
+    def test_the_mode_of_the_file_and_a_link_of_the_users_checkout_stay(self):
+        real = self.tmp / "real.md"
+        real.write_text(CONTRACT)
+        real.chmod(0o755)
+        ours = self.repo / ".konstruct/conventions.md"
+        ours.symlink_to(real)
+        s, texts = {"repo": str(self.repo), "worktree": str(self.repo), "tree": konstruct.tree(self.repo), "config": {"allow": {"push": False}}}, {}
+        konstruct.add_rule(s, RULE, texts)
+        konstruct.write_rules(s, texts)
+        self.assertIn("- Round down.", real.read_text())
+        self.assertEqual((ours.is_symlink(), real.stat().st_mode & 0o777), (True, 0o755))
+
+    def test_only_the_approved_lines_are_exempt_from_human_review(self):
+        self.learned(tracked=True, push=True)
+        self.assertEqual(self.k("risk")["reasons"], [])
+        human = lambda: self.assertIn("sensitive path: .konstruct/conventions.md", " ".join(self.k("risk")["reasons"]))
+        self.ours.chmod(0o755)
+        human()
+        self.ours.write_text(CONTRACT)  # only the mode
+        human()
+        self.ours.chmod(0o644)
+        for text in (LEARNED + "- Late.\n", LEARNED.replace("- Use whole cents.\n", ""), LEARNED + "- Round down.\n", LEARNED.replace("\n", "\r\n")):
+            self.ours.write_text(text, newline="")
+            human()
+        (self.wt / ".gitattributes").write_text(".konstruct/* -diff\n")  # git shows no lines of it
+        human()
+        self.ours.unlink()
+        self.ours.symlink_to("../calc.py")
+        human()
+
+    def test_it_stays_approved_if_the_line_runs_again(self):
+        self.learned(tracked=True, push=True)
+        self.repair(reason="a hook failed")
+        self.rebuild(FIXED + "# again\n")
+        one, two = self.k("show")["comments"]
+        self.learn({**lesson(one, two), "rule": None})
+        self.assertEqual(self.decide("yes", "--fix", one, two)["rules_in"], [])
+        self.deliver()
+        self.assertEqual(self.ours.read_text(), LEARNED)
+
+    def test_without_a_push_it_goes_to_the_main_checkout(self):
+        out = self.learned(tracked=True)
+        self.assertEqual((out["rules_in"], self.conventions.read_text(), self.ours.read_text()), ([str(self.conventions)], LEARNED, CONTRACT))
+        self.deliver()
+
+    def test_a_contract_that_git_does_not_track_is_never_pushed(self):
+        out = self.learned(push=True)
+        self.assertEqual((out["rules_in"], self.conventions.read_text(), self.ours.exists()), ([str(self.conventions)], LEARNED, False))
+        self.deliver()
+
+    def test_it_is_never_written_through_a_link(self):
+        for n, target in enumerate((self.repo / ".konstruct/conventions.md", "../calc.py")):
+            with self.subTest(target=target):
+                if not n:
+                    [one] = self.judged("applies", tracked=True, push=True)
+                    self.repair("--pr-comments", reason="fix")
+                else:
+                    self.repair(reason="again", decision="again")
+                ours = self.wt / ".konstruct/conventions.md"
+                ours.unlink()
+                ours.symlink_to(target)
+                self.rebuild(FIXED)
+                self.learn(lesson(one), refused="is a link in this branch")
+
+    def test_the_ends_of_line_of_the_file_stay(self):
+        crlf = CONTRACT.replace("\n", "\r\n")
+        out = konstruct.with_rule(crlf, RULE, "conventions.md")
+        self.assertEqual(out, crlf.replace("- Use cents.\r\n", "- Use cents.\r\n- Round down.\r\n"))
+        self.ours = self.repo / ".konstruct/conventions.md"
+        self.ours.write_text(crlf, newline="")
+        s = {"worktree": str(self.repo), "tree": konstruct.tree(self.repo), "config": {"allow": {"push": True}}}
+        with self.assertRaisesRegex(konstruct.Refused, "not the code they approved"):
+            self.write(s, lambda: (self.repo / "calc.py").write_text("late\n"))
+        self.assertEqual(self.ours.read_bytes(), crlf.encode())  # also when the rule is taken back
 
 
 if __name__ == "__main__":

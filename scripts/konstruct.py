@@ -237,6 +237,27 @@ def tree(wt):
         return git(wt, "write-tree", env=env)
 
 
+def blob_at(wt, commit, rel):
+    """(mode, text) of a file in a commit or a tree, exact to the byte, or None."""
+    row = git(wt, "ls-tree", commit, "--", rel).split()
+    if row[1:2] != ["blob"]:
+        return None
+    read = subprocess.run(["git", "-C", str(wt), "cat-file", "blob", row[2]], capture_output=True, check=True)
+    return row[0], read.stdout.decode("utf-8", "surrogateescape")
+
+
+def tree_with(wt, base, texts):
+    """The hash of the tree `base` with the text of these files changed, {path: text}, and nothing else: they keep their mode."""
+    with tempfile.TemporaryDirectory() as d:
+        env, file = {**os.environ, "GIT_INDEX_FILE": f"{d}/index"}, Path(d) / "file"
+        git(wt, "read-tree", base, env=env)
+        for rel, text in texts.items():
+            file.write_text(text, "utf-8", "surrogateescape")
+            blob = git(wt, "hash-object", "-w", "--no-filters", str(file))
+            git(wt, "update-index", "--cacheinfo", f"{blob_at(wt, base, rel)[0]},{blob},{rel}", env=env)
+        return git(wt, "write-tree", env=env)
+
+
 def inside(wt, rel):
     path = (Path(wt) / rel).resolve()
     if not path.is_relative_to(Path(wt).resolve()):
@@ -1180,6 +1201,21 @@ def need_locked(run, s):
         raise Refused(f"the spec was modified after the spec stage: {', '.join(changed)}")
 
 
+def only_approved_rules(s, tree_now, path):
+    """Whether this file of the contract is exactly the one of the base plus the rules the user approved: they already reviewed it."""
+    rules = [x["rule"] for x in s.get("lessons", []) if x["approved"] and x["rule"] and f".konstruct/{x['rule']['file']}" == path]
+    before, after = (blob_at(s["worktree"], at, path) for at in (s["base_sha"], tree_now))
+    if not rules or not before or not after:
+        return False
+    mode, text = before
+    try:
+        for rule in rules:
+            text = with_rule(text, rule, path)
+    except Refused:  # somebody else changed the lines it needs
+        return False
+    return (mode, text) == after
+
+
 def risk(run, s):
     """Reasons that force human review. The approver may add reasons, never drop these."""
     rules, reasons = s["config"]["human_review"], []
@@ -1192,7 +1228,7 @@ def risk(run, s):
             reasons.append(f"binary file: {path}")
         else:
             lines += int(added) + int(removed)
-        if hit := matching(path, rules["paths"]):
+        if (hit := matching(path, rules["paths"])) and not only_approved_rules(s, current, path):
             reasons.append(f"sensitive path: {path} ({hit})")
     if lines > rules["max_lines"]:
         reasons.append(f"{lines} changed lines, over the limit of {rules['max_lines']}")
@@ -1512,7 +1548,7 @@ def cmd_lessons(a):
             bad.append("three rules or checks at most: keep the ones that will prevent most")
         if bad:
             raise Refused("retro.json: " + "; ".join(bad))
-        kept = [x for x in s.get("lessons", []) if x["round"] < s["reopened"]]
+        kept = [x for x in s.get("lessons", []) if x["round"] < s["reopened"] or x["approved"]]  # an approved rule is already written
         new = [{**{k: x.get(k) for k in ("comments", "stage", "cause", "rule", "check")}, "round": s["round"], "approved": None} for x in found]
         s["lessons"] = kept + new
         event(s, "approve", "lessons", f"{len(new)} causes, {sum(bool(x['rule'] or x['check']) for x in new)} proposals")
@@ -1524,32 +1560,85 @@ def this_round(s):
     return [i for i, c in s.get("comments", {}).items() if c.get("round", -1) >= s["reopened"]] if s.get("ask") else []
 
 
+def contract_file(s, name):
+    """Where a rule is written, and its text now: the run's worktree, as it was reviewed, to travel in its push. Without a push, or if git does not track the contract, the main checkout."""
+    rel = f".konstruct/{name}"
+    if s["config"]["allow"]["push"] and (found := blob_at(s["worktree"], s["tree"], rel)):
+        if found[0] == "120000":
+            raise Refused(f"{rel} is a link in this branch: a rule is never written through it")
+        return Path(s["worktree"]) / rel, found[1]
+    path = (Path(s["repo"]) / rel).resolve()  # a link of the user's own checkout stays
+    if not path.is_file():
+        raise Refused(f"there is no {path}")
+    return path, path.read_text("utf-8", "surrogateescape")
+
+
+def swap_in(path, data):
+    """Change a file whole, with the same mode. If it became a link, the link is replaced: what it points to is never written."""
+    mode = path.stat().st_mode
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f"{path.name}.", suffix=".tmp")  # always a new file: a name somebody can guess may be a link
+    try:
+        with open(fd, "wb") as f:
+            f.write(data)
+            os.fchmod(f.fileno(), mode)  # by its descriptor: the name may be a link by now
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+def write_rules(s, texts):
+    """Write the approved rules. The approved tree is the reviewed one with these texts, contents and modes included: anything else is refused."""
+    wt, before = Path(s["worktree"]), {path: path.read_bytes() for path in texts}
+    approved = tree_with(wt, s["tree"], {str(path.relative_to(wt)): new for path, new in texts.items() if path.is_relative_to(wt)})
+    changed = Refused("files changed after the reviews: this is not the code they approved")
+    if tree(wt) != s["tree"]:
+        raise changed
+    # shortcut: what another process writes in these files between the check above and this line is lost, lock them if somebody ever edits the contract of a run while `decide` works.
+    written = {path: new.encode("utf-8", "surrogateescape") for path, new in texts.items()}
+    try:
+        for path, data in written.items():
+            swap_in(path, data)
+        if tree(wt) != approved:
+            raise changed
+    except BaseException:
+        for path, data in written.items():
+            if path.is_file() and path.read_bytes() == data:  # otherwise it was not written, or somebody is writing in it: their work stays
+                swap_in(path, before[path])
+        raise
+    s["tree"] = approved
+
+
 def add_rule(s, rule, texts):
-    """Put the rule in `texts`, {file: new text}. The file is the contract in the main checkout, which every later run reads."""
+    """Put the rule in `texts`, {file: new text}."""
     if not isinstance(rule, dict) or rule.get("file") not in LESSON_FILES:
         raise Refused(f"`rule.file` must be {' or '.join(LESSON_FILES)}")
     said, under, old = (rule.get(k) for k in ("text", "under", "replaces"))
-    if not isinstance(said, str) or not said.strip() or "\n" in said:
+    if not isinstance(said, str) or not said.strip() or said.splitlines() != [said]:
         raise Refused("`rule.text` must be one line")
     if bool(under) == bool(old):
         raise Refused("a rule needs `under`, the heading it goes below, or `replaces`, the line it improves")
-    path = Path(s["repo"]) / ".konstruct" / rule["file"]
-    if not path.is_file():
-        raise Refused(f"there is no {path}")
-    lines = texts.get(path, path.read_text()).split("\n")
+    path, text = contract_file(s, rule["file"])
+    texts[path] = with_rule(texts.get(path, text), rule, path)
+
+
+def with_rule(text, rule, path):
+    """The text of a contract file with the rule in its place."""
+    under, old, end_of_line = rule.get("under"), rule.get("replaces"), "\r\n" if "\r\n" in text else "\n"
+    lines = text.split(end_of_line)
     if lines.count(under or old) != 1:
-        raise Refused(f"`{under or old}` must be exactly one line of {rule['file']}")
+        raise Refused(f"`{under or old}` must be exactly one line of {path}")
     at = lines.index(under or old)
     if old:
-        lines[at] = said
+        lines[at] = rule["text"]
     elif not re.match(r"#+ ", under):
         raise Refused("`rule.under` must be a heading")
     else:
         end = next((n for n in range(at + 1, len(lines)) if re.match(r"#+ ", lines[n])), len(lines))
         while end > at + 1 and not lines[end - 1].strip():
             end -= 1
-        lines[end:end] = [*([""] if end == at + 1 else []), said]
-    texts[path] = "\n".join(lines)
+        lines[end:end] = [*([""] if end == at + 1 else []), rule["text"]]
+    return end_of_line.join(lines)
 
 
 def cmd_decide(a):
@@ -1577,18 +1666,18 @@ def cmd_decide(a):
         add = [i for i in a.fix if i not in fixed]
         undo = [i for i in fixed if i not in a.fix]
         lessons = [x for x in s.get("lessons", []) if x["approved"] is None and x["round"] == s["round"]]
+        texts = {}
         if not delivered and not add and not undo:
             if fixed and sorted(i for x in lessons for i in x["comments"]) != sorted(fixed):
                 raise Refused("the retro of this round is missing: run it and `lessons` first")
             if wrong := [n for n in a.learn if not 1 <= n <= len(lessons) or not (lessons[n - 1]["rule"] or lessons[n - 1]["check"])]:
                 raise Refused(f"these lessons propose nothing: {', '.join(map(str, wrong))}")
-            texts = {}
             for n, x in enumerate(lessons, 1):
                 x["approved"] = n in a.learn
                 if x["approved"] and x["rule"]:
                     add_rule(s, x["rule"], texts)
-            for path, new in texts.items():
-                path.write_text(new)
+            if texts:
+                write_rules(s, texts)
             s["permit"] = s["tree"]
         else:
             s["permit"] = None
@@ -1602,7 +1691,8 @@ def cmd_decide(a):
             s["reply_language"] = a.reply_language
         event(s, "approve", "decision", a.user_decision)
         return {"push": not delivered and not add and not undo, "add": add, "undo": undo,
-                "learned": [x["rule"] or x["check"] for x in lessons if x["approved"]], "answer_only": [i for i in current if i not in a.fix]}
+                "learned": [x["rule"] or x["check"] for x in lessons if x["approved"]], "rules_in": [str(path) for path in texts],
+                "answer_only": [i for i in current if i not in a.fix]}
 
 
 def cmd_resolve(a):
