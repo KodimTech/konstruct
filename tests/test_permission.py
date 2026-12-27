@@ -251,6 +251,48 @@ class RulesInTheBranch(Judged):
         self.assertEqual((outside.read_text(), self.ours.is_symlink(), sorted(self.ours.parent.iterdir())), ("mine\n", False, files))
         self.assertIn("- Round down.", self.ours.read_text())
 
+    def test_a_link_put_in_place_of_the_temporary_file_is_never_followed(self):
+        s = self.ready()
+        outside, new_file = self.tmp / "outside.md", konstruct.tempfile.mkstemp
+        outside.write_text("mine\n")
+        outside.chmod(0o600)
+
+        def swapped(**how):
+            fd, name = new_file(**how)
+            os.unlink(name)
+            os.symlink(outside, name)
+            return fd, name
+        with mock.patch.object(konstruct.tempfile, "mkstemp", swapped), self.assertRaisesRegex(konstruct.Refused, "not the code they approved"):
+            self.write(s)
+        self.assertEqual((outside.read_text(), outside.stat().st_mode & 0o777), ("mine\n", 0o600))
+
+    def test_a_write_that_fails_halfway_takes_back_the_first_rule(self):
+        folder = self.repo / ".konstruct"
+        files = [folder / "conventions.md", folder / "testing.md"]
+        for path in files:
+            path.write_text(CONTRACT)
+        s, texts, replace = {"worktree": str(self.repo), "tree": konstruct.tree(self.repo), "config": {"allow": {"push": True}}}, {}, os.replace
+        for path in files:
+            konstruct.add_rule(s, {**RULE, "file": path.name}, texts)
+        reviewed = s["tree"]
+
+        def fails_once(meanwhile):
+            turns = iter((None, meanwhile))
+
+            def busy(tmp, path):
+                if change := next(turns, None):
+                    change()
+                    raise OSError("disk full")
+                replace(tmp, path)
+            return mock.patch.object(konstruct.os, "replace", busy)
+        for theirs in (CONTRACT, "somebody else's\n"):  # what another process writes meanwhile stays
+            with fails_once(lambda: theirs == CONTRACT or files[0].write_text(theirs)), self.assertRaisesRegex(OSError, "disk full"):
+                konstruct.write_rules(s, texts)
+            self.assertEqual(([path.read_text() for path in files], s["tree"]), ([theirs, CONTRACT], reviewed))
+        files[0].write_text(CONTRACT)
+        konstruct.write_rules(s, texts)  # and it can be tried again
+        self.assertTrue(all("- Round down." in path.read_text() for path in files))
+
     def test_the_mode_of_the_file_and_a_link_of_the_users_checkout_stay(self):
         real = self.tmp / "real.md"
         real.write_text(CONTRACT)

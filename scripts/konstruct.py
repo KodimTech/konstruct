@@ -1580,7 +1580,7 @@ def swap_in(path, data):
     try:
         with open(fd, "wb") as f:
             f.write(data)
-        os.chmod(tmp, mode)
+            os.fchmod(f.fileno(), mode)  # by its descriptor: the name may be a link by now
         os.replace(tmp, path)
     except BaseException:
         os.unlink(tmp)
@@ -1596,13 +1596,16 @@ def write_rules(s, texts):
         raise changed
     # shortcut: what another process writes in these files between the check above and this line is lost, lock them if somebody ever edits the contract of a run while `decide` works.
     written = {path: new.encode("utf-8", "surrogateescape") for path, new in texts.items()}
-    for path, data in written.items():
-        swap_in(path, data)
-    if tree(wt) != approved:
+    try:
         for path, data in written.items():
-            if path.is_file() and path.read_bytes() == data:  # otherwise somebody is writing in it: their work stays
+            swap_in(path, data)
+        if tree(wt) != approved:
+            raise changed
+    except BaseException:
+        for path, data in written.items():
+            if path.is_file() and path.read_bytes() == data:  # otherwise it was not written, or somebody is writing in it: their work stays
                 swap_in(path, before[path])
-        raise changed
+        raise
     s["tree"] = approved
 
 
