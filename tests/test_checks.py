@@ -218,7 +218,8 @@ class Checks(Base):
                         "No test files found, exiting with code 0", "?   \tshop\t[no test files]",
                         "Run options: include {full_description: /after 3 failed attempts/}\n\n0 examples, 0 failures",
                         '> jest -t after 3 failed attempts\nTests:       1 skipped, 1 total\nRan all test suites with tests matching "after 3 failed attempts".',
-                        "ok  \tshop\t0.1s [no tests to run]", "  0 passing (2ms)", "\x1b[32m0 examples, 0 failures\x1b[0m"):
+                        "ok  \tshop\t0.1s [no tests to run]", "  0 passing (2ms)", "\x1b[32m0 examples, 0 failures\x1b[0m",
+                        "Tests:       0 total", "web:test: Tests:       5 skipped, 5 total", "web test:       Tests  no tests", "web:test:   0 passing (2ms)"):
             self.criteria({**AC1, "guard": "it works", "run": f"printf '%b\\n' {shlex.quote(summary.encode('unicode_escape').decode())}"})
             for kind in ("red", "green", "green"):  # the second green: nothing is reused from such a result
                 out = self.k("check", kind)
@@ -241,7 +242,8 @@ class Checks(Base):
 
     def test_a_command_without_a_summary_or_with_some_tests_still_passes(self):
         for command in ("grep -q fee calc.py", "echo '3 examples, 0 failures, 2 pending'", "echo 'Tests:       1 skipped, 2 passed, 3 total'",
-                        "printf 'ok  \\ta\\t0.1s [no tests to run]\\nok  \\tb\\t0.1s\\n'", "printf '?   \\ta\\t[no test files]\\nok  \\tb\\t0.1s\\n'"):
+                        "printf 'ok  \\ta\\t0.1s [no tests to run]\\nok  \\tb\\t0.1s\\n'", "printf '?   \\ta\\t[no test files]\\nok  \\tb\\t0.1s\\n'",
+                        "printf 'api:test: ?   \\ta\\t[no test files]\\napi:test: ok  \\tb\\t0.1s\\n'", "echo 'Unit Tests (3)'"):
             self.criteria({**AC1, "guard": "it works", "run": command})
             self.assertTrue(self.k("check", "red")["ok"], command)
             self.touch("calc.py")
