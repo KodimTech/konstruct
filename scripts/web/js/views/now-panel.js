@@ -24,6 +24,10 @@ export function nowPanel(run) {
   )
 }
 
+// The page does not know what the repo allows, so it says both.
+const ASKS_FIRST =
+  'se te pregunta antes de subir nada, salvo que todos sean de Copilot y el repo deje subir sus correcciones.'
+
 const BODIES = {
   abandoned: () => [el('p', 'Nadie sigue con esta tarea: sus artefactos quedan aquí para leerlos.')],
 
@@ -50,16 +54,13 @@ const BODIES = {
   },
 
   judging: () => [
-    el(
-      'p',
-      'El juez comprueba cada uno en el código. Al terminar se corrige lo que procede y se te pregunta antes de subir nada.',
-    ),
+    el('p', `El juez comprueba cada uno en el código. Al terminar se corrige lo que procede y ${ASKS_FIRST}`),
   ],
 
   unsent: run => [
     el(
       'p',
-      'Mándalos a revisar: se juzga cada uno, se corrige lo que procede y se te pregunta antes de subir nada.',
+      `Mándalos a revisar: se juzga cada uno, se corrige lo que procede y ${ASKS_FIRST}`,
       run.guide?.length > 0 && ' Hazlo antes de tu revisión: si el código cambia, empieza de nuevo.',
     ),
     commandToPaste(run, `Pega esto en Claude Code, en ${run.repo_name}:`),
@@ -80,7 +81,7 @@ const BODIES = {
 }
 
 function nextText(run) {
-  if (run.ask && !isPermitted(run)) {
+  if (run.ask && !run.unasked && !isPermitted(run)) {
     return 'lo próximo que te toca es dar tu permiso para subir las correcciones.'
   }
   if (endsWithOthers(run)) return 'el PR lo revisa y lo une quien lo abrió.'
@@ -147,7 +148,7 @@ function permissionList(run) {
     rules && {
       tone: '',
       title: count(rules, 'regla propuesta', 'reglas propuestas'),
-      about: 'Para que el mismo error no se repita.',
+      about: 'Se añaden con tu sí, para que el mismo error no se repita.',
       file: 'retro.json',
     },
   ]

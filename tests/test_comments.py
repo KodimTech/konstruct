@@ -17,8 +17,12 @@ class NotYet(Base):
         self.k("comments", refused="no delivered PR")
 
 
-class PrComments(Base):
-    """T1: a thread of the team where a stranger answered. T2: Copilot. T3: a stranger. T4: resolved. G: a general comment."""
+def copilot(id, body="wrong"):
+    return github.comment(id, body=body, login="copilot-pull-request-reviewer", team="NONE", kind="Bot")
+
+
+class Published(Base):
+    """A delivered run with a pull request. T1: a thread of the team where a stranger answered. T2: Copilot. T3: a stranger. T4: resolved. G: a general comment."""
 
     def setUp(self):
         super().setUp()
@@ -27,9 +31,10 @@ class PrComments(Base):
         self.head = self.git("rev-parse", "HEAD", cwd=self.wt)
         self.threads = {
             "T1": [github.comment("a"), github.comment("b", login="stranger", team="NONE")],
-            "T2": [github.comment("c", login="copilot-pull-request-reviewer", team="NONE", kind="Bot")],
+            "T2": [copilot("c")],
             "T3": [github.comment("d", login="copilot-fan", team="NONE")],
             "T4": [github.comment("e")]}
+        self.talk = [github.comment("G", body="and the docs?")]
         self.tool("gh", f"""#!/bin/sh
 case "$*" in
   */files*) echo "[[]]";;
@@ -45,7 +50,7 @@ esac
     def publish(self, state="OPEN", head=None):
         """GitHub shows the threads as they are now."""
         threads = [github.thread(i, *comments, resolved=i == "T4") for i, comments in self.threads.items()]
-        (self.tmp / "pr.json").write_text(github.pull(head or self.head, threads, talk=[github.comment("G", body="and the docs?")], state=state))
+        (self.tmp / "pr.json").write_text(github.pull(head or self.head, threads, talk=self.talk, state=state))
 
     def says(self, thread, id, body):
         self.threads[thread].append(github.comment(id, body=body))
@@ -60,6 +65,8 @@ esac
         self.artifact("verdicts.json", verdicts)
         return self.k("verdicts")
 
+
+class PrComments(Published):
     def test_which_are_read(self):
         self.publish(state="MERGED")
         self.assertEqual(self.k("comments"), {"state": "MERGED", "pending": []})
@@ -145,6 +152,103 @@ esac
         self.assertEqual((s["status"], s["classification"], s["stages"]["build"]["status"]), ("running", None, "pending"))
         self.repair(reason="own round")  # the limit of 1 counts from here
         self.repair(reason="another", refused="ask the user")
+
+
+class OnlyCopilot(Published):
+    """The repo lets Copilot's comments out without asking. C1: it is right. C2: it is not. C3: it changes the scope."""
+
+    def setUp(self):
+        super().setUp()
+        self.threads, self.talk = {"C1": [copilot("a")], "C2": [copilot("b")], "C3": [copilot("c")]}, []
+        self.config["rules"]["copilot_fixes"] = "allowed"
+        self.save_config()
+        self.rule = self.repo / ".konstruct/conventions.md"
+        self.rule.write_text("# Conventions\n\n## Money\n")
+        about = {"reason": "r", "evidence": ["calc.py:2"], "fix": "f", "reply": "no"}
+        self.right, self.wrong, self.scope = ({"id": i, "verdict": v, **about} for i, v in (("C1", "applies"), ("C2", "rejected"), ("C3", "scope")))
+
+    def fix(self):
+        """The fix, reviewed, and what the retro learned from it."""
+        self.repair("--pr-comments", reason="fix")
+        self.rebuild("def fee(x):\n    return x * 10 // 100  # fixed\n")
+        self.artifact("retro.json", [{"comments": ["C1"], "stage": "review", "cause": "c", "rule": {"file": "conventions.md", "text": "- Round down.", "under": "## Money"}}])
+
+    def test_they_go_out_with_their_rule_and_nobody_is_asked(self):
+        allowed = self.k("show")["config"]
+        allowed["allow"].update(thread_replies=True, thread_resolve=True)
+        self.edit_state(config=allowed)
+        self.assertTrue(self.judge(self.right, self.wrong, self.scope)["unasked"])
+        self.fix()
+        s = self.k("show")
+        self.assertEqual((s["ask"], s["unasked"], s["comments"]["C1"]["approved"]), (True, True, True))
+        self.k("stage", "approve", "start", refused="has not seen this code")  # not before the retro and the decision
+        self.k("decide", refused="retro of this round is missing")
+        self.k("lessons")
+        self.k("decide", "--fix", "C1", refused="are the user's")
+        out = self.k("decide")
+        self.assertEqual((out["push"], out["answer_only"], out["waiting"], len(out["learned"])), (True, ["C2"], ["C3"], 1))  # the scope waits for the user
+        self.assertIn("- Round down.", self.rule.read_text())
+        s = self.k("show")
+        self.assertEqual(({i: c["approved"] for i, c in s["comments"].items()}, s["events"][-1]["text"]), ({"C1": True, "C2": False, "C3": None}, "unasked"))
+        self.start_approve()
+        self.assertIn("without asking: 1", " ".join(self.k("risk")["reasons"]))  # they read it before merging
+        self.commit()
+        self.finish("safe", refused="human review is mandatory")
+        self.artifact("guide.json", [{"kind": "read", "title": "r", "why": "w", "where": ["calc.py:1"]}])
+        self.finish("human", "--pr", PR)
+        self.answers("C1", "r1")  # the approver answered the fixed one, not yet the other
+        self.publish(head=self.git("rev-parse", "HEAD", cwd=self.wt))
+        out = self.k("resolve")
+        self.assertEqual((out["resolved"], out["skipped"]), (["C1"], {"C2": "it has no answer yet"}))  # C3, the scope, was never marked
+
+    def test_one_word_of_a_person_and_everybody_is_asked(self):
+        self.config["rules"]["copilot_fixes"] = "ask"
+        self.save_config()
+        self.assertFalse(self.judge(self.right, self.wrong, self.scope)["unasked"])
+        self.k("decide", refused="asks before every push")
+        self.config["rules"]["copilot_fixes"] = "allowed"  # the repo changes its mind with the pull request already open
+        self.save_config()
+        self.assertTrue(self.judge(self.right, self.wrong, self.scope)["unasked"])
+        self.says("C1", "p", "not like that")
+        self.assertFalse(self.judge(self.right, self.wrong, self.scope)["unasked"])
+        self.fix()
+        s = self.k("show")
+        self.assertEqual((s["unasked"], s["comments"]["C1"]["approved"]), (False, None))
+        self.k("lessons")
+        self.k("decide", refused="not only Copilot wrote in C1")
+        self.assertTrue(self.decide("yes", "--fix", "C1")["push"])
+        self.assertEqual(self.k("risk")["reasons"], [])
+
+    def test_another_app_named_like_copilot_is_not_copilot(self):
+        self.threads["C1"] = [github.comment("a", body="wrong", login="copilot-reviewer", team="NONE", kind="Bot")]
+        self.assertFalse(self.judge(self.right, self.wrong, self.scope)["unasked"])
+        self.k("decide", refused="not only Copilot wrote in C1")
+
+    def test_once_the_user_speaks_the_round_is_theirs(self):
+        self.judge(self.right, self.wrong, self.scope)
+        self.fix()
+        self.k("lessons")
+        self.assertEqual(self.decide("the scope too", "--fix", "C1", "C3")["add"], ["C3"])  # they looked, and want more code
+        self.k("decide", refused="they already spoke in it")
+
+    def test_a_comment_read_by_an_older_version_is_asked(self):
+        self.judge(self.right, self.wrong, self.scope)
+        s = self.k("show")
+        del s["comments"]["C2"]["copilot"]
+        self.edit_state(comments=s["comments"])
+        self.k("decide", refused="not only Copilot wrote in C2")
+
+    def test_with_nothing_to_fix_they_are_only_answered(self):
+        allowed = self.k("show")["config"]
+        allowed["allow"].update(thread_replies=True, thread_resolve=True)
+        self.edit_state(config=allowed)
+        self.judge({**self.wrong, "id": "C1"}, self.wrong, self.scope)
+        out = self.k("decide")
+        self.assertEqual((out["push"], out["answer_only"], out["waiting"]), (False, ["C1", "C2"], ["C3"]))
+        s = self.k("show")["comments"]
+        self.assertEqual([s[i]["resolve"] for i in ("C1", "C2")], [True, True])  # its threads are closed once answered
+        self.k("decide", refused="only a change of scope is waiting")
+        self.assertEqual(self.decide("not now")["waiting"], [])
 
 
 class FileComments(Base):

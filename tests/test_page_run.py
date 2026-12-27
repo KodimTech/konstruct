@@ -123,6 +123,9 @@ answer([stepsOf(run).map(step => `${step.here ? '>' : ''}${step.name}:${step.sta
         self.check(ready, pull("T1", "T2"), waits, says=["1 comentario llegó"], never=["No hace falta mandar"])
         self.check(ready, None, waits, says=["ya tiene veredicto"], never=["No hace falta mandar"])  # GitHub is silent
         self.check({**ready, "permit": "b"}, pull("T1"), steps(FIX, "done done done done >running pending"), says=["Sigue Approver", "revisar el PR y unirlo"])
+        # Every comment was Copilot's and the repo lets those out: the step is not there.
+        self.check({**ready, "unasked": True}, pull("T1"), steps([name for name in FIX if name != "Dar tu permiso"], "done done done >running pending"),
+                   says=["Paso 4 de 5", "revisar el PR y unirlo"], never=["tu permiso", "Qué apruebas"])
 
     def test_delivered(self):
         last = steps(LINE, "done done done done >changes")
@@ -420,6 +423,16 @@ answer(args.map(run => {
             ("another repo has no PR", {**pushing, "needs": NEEDS_WEB}, "OPEN", yours, ["running", "En curso: Approver", merge]),
             ("the PR is konstruct's and was merged while the judge reads", {**judged, "adopted": False}, "MERGED", yours, None)]
         self.assertScreens([(name, [run], pull("T1", state=state), None, step, panel, None) for name, run, state, step, panel in cases])
+
+    def test_a_round_that_asks_nobody_waits_for_no_permission(self):
+        """Every comment was Copilot's and the repo lets those out: no screen waits for a yes that nobody will ask for."""
+        reviewed = {**FIXING, "lessons": [LESSON]}  # the reviews and the retro are done
+        alone = {**reviewed, "unasked": True, "comments": {"T1": {**JUDGED, "approved": True}}}
+        asks = ["changes", "Falta tu permiso para subir las correcciones", "Están hechas y revisadas, pero solo en tu máquina. Con tu sí, Approver las sube al PR."]
+        works = ["running", "Sigue Approver", "Por ahora no tienes que hacer nada: lo próximo que te toca es revisar el PR y unirlo."]
+        merge = ["pending", "Te tocará", YOU_MERGE]
+        self.assertScreens([("asked", [reviewed], pull("T1"), ["turn", asks[1]], merge, asks, asks[1]),
+                            ("nobody is asked", [alone], pull("T1"), ["working", works[1]], merge, works, works[1])])
 
     def test_filters_by_phase_and_project(self):
         """Each one keeps the other, and a ticket is found by the phase of any of its repos."""

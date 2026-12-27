@@ -20,8 +20,10 @@ export function owesRetro(run) {
   return hasCorrected && !run.lessons?.some(lesson => lesson.round === run.round)
 }
 
+// `unasked`: every comment of the round is Copilot's and the repo lets those out, so nobody waits for the user.
 export const needsPermission = run =>
   Boolean(run.ask) &&
+  !run.unasked &&
   run.status === 'running' &&
   !isPermitted(run) &&
   run.stages.approve.status === 'pending' &&

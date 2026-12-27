@@ -85,7 +85,7 @@ function retro(run) {
 }
 
 function permissionStep(run) {
-  if (!run.ask) return null
+  if (!run.ask || run.unasked) return null
   const isGiven = run.status === 'done' || isPermitted(run)
   const pending = needsPermission(run) ? 'changes' : 'pending'
   return {
