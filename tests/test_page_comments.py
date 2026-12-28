@@ -25,6 +25,7 @@ class State(PageBase):
             (attended(round=None), True, ["changes", "Espera tu respuesta"]), ({**FIXING, "stages": stages("pending")}, True, ["running", "Corrigiendo"]),
             (FIXING, True, ["running", "Corrigiendo"]), ({**FIXING, "lessons": [LESSON]}, True, ["changes", "Espera tu permiso"]),
             ({**FIXING, "lessons": [LESSON], "permit": "b"}, True, ["running", "Respondiendo"]), (attended(approved=True), True, ["done", "Atendidos"]),
+            ({**FIXING, "lessons": [LESSON], "unasked": True}, True, ["running", "Corrigiendo"]),  # only Copilot wrote, and the repo lets that out
             ({**ATTENDED, "pr": None}, False, None)]
         got = self.draw("""
 const { commentsState } = await import('./model/comments.js'), { currentStatus } = await import('./model/situation.js')
@@ -54,6 +55,18 @@ answer(args[0].map(run => [show([run]), textOf(results(run)), textOf(Object.valu
                                   [run, {**run, "lessons": [{**LESSON, "cause": "nobody tried zero"}]}])
         self.assertShows(before, "2 leídos: 1 procede y 1 no pide cambios", "check it", "corregido en la corrección 1; falta tu permiso")
         self.assertShows(after, "nobody tried zero")
+
+    def test_a_round_that_asked_nobody_says_so(self):
+        """In the report, in the rule it wrote and in why a person reviews the pull request."""
+        lesson = {**LESSON, "approved": True, "rule": {"file": "conventions.md", "text": "- x", "under": "# A"}}
+        run = {**ATTENDED, "ask": True, "unasked": True, "comments": {"T1": {**JUDGED, "approved": True}}, "lessons": [lesson],
+               "reasons": ["fixes of Copilot's comments that went out without asking: 1"],
+               "events": ATTENDED["events"] + [{"round": 1, "stage": "approve", "kind": "decision", "text": "unasked", "at": "2026-01-01T00:19:00Z"}]}
+        shown = self.draw("""
+const { lessonBox } = await import('./views/threads.js')
+answer([showAll(args[0]), textOf(args[0].lessons.map(lessonBox))].join(' '))""", run)
+        self.assertShows(shown, "No se te preguntó", "Se añadió a las reglas del repo", "se subieron sin preguntarte: 1")
+        self.assertHides(shown, "unasked", "aprobaste", "tu permiso")
 
 
 class Threads(PageBase):

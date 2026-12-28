@@ -29,6 +29,14 @@ class Config(Base):
         self.assertIn("`pr` needs `push`", out)
         self.assertIn("`lint`, which has no command", out)
 
+    def test_copilot_fixes_is_ask_or_allowed_and_may_be_missing(self):
+        self.config["rules"]["copilot_fixes"] = "always"
+        self.save_config()
+        self.k("config", refused="rules.copilot_fixes must be `ask` or `allowed`")
+        del self.config["rules"]  # a contract written before it existed
+        self.save_config()
+        self.k("config")
+
     def test_folders_the_team_does_not_want_stay_out_of_git(self):
         self.config["repo"]["local_only"] = [".kickoff"]
         self.save_config()

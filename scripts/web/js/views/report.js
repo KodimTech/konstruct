@@ -151,7 +151,7 @@ function roundStory(run, round, next, isLive) {
       ['Qué se hizo', ...work('intake', 'spec', 'build')],
       ['Comprobación', ...work('verify', 'security', 'review', 'qa')],
       ['Qué se aprendió', ...lessonsText(round)],
-      ['Tu decisión', ...events('decision', text => text)],
+      ['Decisión', ...events('decision', decisionText)],
       [
         'Entrega',
         ...work('approve'),
@@ -169,6 +169,12 @@ function roundStory(run, round, next, isLive) {
     clockLog(run, round, key),
   )
 }
+
+// The script writes `unasked` when nobody decided: every comment was Copilot's and the repo lets those out.
+const decisionText = text =>
+  text === 'unasked'
+    ? 'No se te preguntó: todos los comentarios eran de Copilot, y este repo deja subir sus correcciones.'
+    : text
 
 const endingNode = (ending, next) =>
   el('p', el('b', capitalize(ending)), next ? `; siguió la corrección ${next.number}.` : '.')
@@ -245,7 +251,7 @@ function countedWork(run, row) {
 // --- the same round by the clock
 
 const EVENTS = {
-  decision: 'Tu decisión',
+  decision: 'Decisión',
   comments: 'Comentarios del PR',
   verdicts: 'Veredictos',
   lessons: 'Retro',
@@ -278,7 +284,8 @@ function logRow(run, row, key) {
       row.check && checkResult(row.check),
       wantsAction &&
         el('span', { class: 'result' }, `${row.check ? ' · ' : ''}${STATUS[row.kind].toLowerCase()}`),
-      row.text && longText(isCount ? countsInWords(row.text) : row.text, key, row.kind === 'blocked'),
+      row.text &&
+        longText(isCount ? countsInWords(row.text) : decisionText(row.text), key, row.kind === 'blocked'),
     ),
     hasTime && el('small', { 'data-since': row.ended ? null : row.started }, timeSpent(row)),
   )

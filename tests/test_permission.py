@@ -1,4 +1,4 @@
-"""After fixing the comments: the user sees the code and what was learned, and says yes once, before the push."""
+"""After fixing the comments: the user sees the code and what was learned, and says yes once, before the push. Unless every comment is Copilot's and the repo lets those out."""
 import os
 import sys
 import unittest
@@ -78,15 +78,13 @@ class Permission(Judged):
         one, two, scope, no = self.judged("applies", "other_fix", "scope", "rejected")
         self.fix()
         self.learn(lesson(one), lesson(two, rule=OTHER_RULE))
-        self.decide("x", "--fix", one, "--learn", "1", refused="the code changes first")
         out = self.decide("not the second; do the third", "--fix", one, scope)
         self.assertEqual((out["push"], out["add"], out["undo"]), (False, [scope], [two]))
         self.k("stage", "approve", "start", refused="has not seen this code")
         self.repair(reason="undo one, add one", decision="not the second; do the third")
         self.rebuild("def fee(x):\n    return x * 10 // 100  # first and third\n")
         self.learn(lesson(one), lesson(scope, rule=OTHER_RULE))
-        self.decide("yes", "--fix", one, scope, "--learn", "3", refused="propose nothing")
-        out = self.decide("yes", "--fix", one, scope, "--learn", "1", "2")
+        out = self.decide("yes", "--fix", one, scope)  # nobody chooses among the rules: both are written
         self.assertEqual((out["push"], len(out["learned"]), out["answer_only"]), (True, 2, []))
         self.assertEqual((self.conventions.read_text(), out["rules_in"]), (LEARNED, [str(self.conventions)]))  # not tracked, not pushed
         self.start_approve()
@@ -101,7 +99,7 @@ class Permission(Judged):
         [one] = self.judged("applies")
         self.fix()
         self.learn(lesson(one))
-        yes = ("yes", "--fix", one, "--learn", "1")
+        yes = ("yes", "--fix", one)
         (self.wt / "calc.py").write_text("late\n")
         self.decide(*yes, refused="not the code they approved")
         (self.wt / "calc.py").write_text(FIXED)
@@ -132,16 +130,16 @@ class Permission(Judged):
 
 
 class RulesInTheBranch(Judged):
-    """git tracks .konstruct/ and the delivery pushes: the approved rule goes with the fix."""
+    """git tracks .konstruct/ and the delivery pushes: the rule goes with the fix."""
 
     def learned(self, code=FIXED, **how):
-        """The user said yes to a fix and to its two rules."""
+        """The user said yes to a fix, and its two rules were written."""
         one, two = self.judged("applies", "other_fix", **how)
         self.repair("--pr-comments", reason="fix")
         self.rebuild(code)
         self.learn(lesson(one), lesson(two, rule=OTHER_RULE))
         self.ours = self.wt / ".konstruct/conventions.md"
-        return self.decide("yes", "--fix", one, two, "--learn", "1", "2")
+        return self.decide("yes", "--fix", one, two)
 
     def deliver(self):
         self.start_approve()
@@ -152,7 +150,7 @@ class RulesInTheBranch(Judged):
         out = self.learned(tracked=True, push=True)
         self.assertEqual((out["push"], out["rules_in"], self.ours.read_text()), (True, [str(self.ours)], LEARNED))
         self.assertEqual(self.conventions.read_text(), CONTRACT)
-        self.deliver()  # safe: the user already reviewed those lines
+        self.deliver()  # safe: the user was shown those lines
         self.assertEqual(self.git("diff", "--name-only", "HEAD~1", cwd=self.wt).split(), [".konstruct/conventions.md", "calc.py"])
         self.git("push", "-q", "origin", "HEAD:main", cwd=self.wt)  # merged
         self.git("pull", "-q", "--ff-only", "origin", "main")

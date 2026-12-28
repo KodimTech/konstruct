@@ -13,8 +13,8 @@ def thread(id, *comments, resolved=False, line=2):
 
 
 def failing(*checks):
-    """The last commit, with these checks in red: (name, link)."""
-    nodes = [{"name": name, "conclusion": "FAILURE", "detailsUrl": url} for name, url in checks]
+    """The last commit, with these checks in red: (name, link, id, when it ended)."""
+    nodes = [{"name": name, "conclusion": "FAILURE", "detailsUrl": url, "id": id, "completedAt": at} for name, url, id, at in checks]
     return {"nodes": [{"commit": {"statusCheckRollup": {"state": "FAILURE", "contexts": {"totalCount": len(nodes), "nodes": nodes}}}}]}
 
 

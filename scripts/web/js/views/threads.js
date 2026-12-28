@@ -104,9 +104,13 @@ export function lessonBox({ stage, cause, rule, check, approved }) {
     el('p', el('b', missedBy(stage)), ...inline(cause)),
     rule && el('p', ...ruleText(rule)),
     !rule && check && el('p', el('b', 'Check automático: '), ...inline(check)),
-    hasProposal && approved != null && el('p', approved ? 'La aprobaste.' : 'No la aprobaste.'),
+    hasProposal && approved != null && el('p', approved ? adoptedText(rule) : 'No la aprobaste.'),
   )
 }
+
+// Nobody chooses among them any more: the ones declined are of older runs.
+const adoptedText = rule =>
+  rule ? 'Se añadió a las reglas del repo, con las correcciones.' : 'Queda propuesto como ticket.'
 
 function missedBy(stage) {
   if (stage === 'outside') return 'No pasó por konstruct: '

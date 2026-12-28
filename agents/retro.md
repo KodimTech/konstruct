@@ -27,7 +27,7 @@ Write `<run>/retro.json`: a list of `{"comments", "stage", "cause", "rule", "che
 - `rule`, only if you propose one: `{"file", "text"}` and either `"under"`, an existing heading copied whole with its `#`, or `"replaces"`, an existing line copied whole. `text` is one line, with its `- ` if the others have it, in the language of that file. It is written in the worktree's file when `allow.push` is true and git tracks it, otherwise in the main checkout's: copy the heading or the line from that one.
 - `check`, only if you propose one: one or two sentences somebody can make a ticket from.
 
-Run `python3 <konstruct.py> lessons --run <run>` until it accepts it. It writes nothing in the contract: the user approves each proposal, and the script then writes it, in the PR's branch when it is pushed.
+Run `python3 <konstruct.py> lessons --run <run>` until it accepts it. It writes nothing in the contract yet: the script writes every rule you propose when the round goes out, in the PR's branch when it is pushed. Nobody chooses among them after you, and in a round of Copilot's comments nobody may read them before the push: propose only what you would write yourself.
 
 You are read-only: no edits, no git writes, and never touch `.konstruct/`.
 
