@@ -1417,8 +1417,18 @@ def from_file(file, pieces):
     return out, [x.strip() for x in rest.split("\n") if re.search(r"[^\W\d]", x)]
 
 
+def from_checks(pr):
+    """The checks that failed in the last commit, for the judge. Each run of one is a message: failing again brings it back."""
+    runs = {}
+    for c in (pr.get("checks") or {}).get("failed", []):
+        runs.setdefault(c["name"], []).append(c)
+    return [{"id": "ci-" + hashlib.sha256(name.encode()).hexdigest()[:10],
+             "messages": [{"id": c["run"], "body": f"The check `{name}` failed: {c['url'] or 'it has no link'}", "author": name, "kind": "ci", "team": True, "url": c["url"]}
+                          for c in found]} for name, found in runs.items()]
+
+
 def cmd_comments(a):
-    """Collect what is pending in the PR, and in the user's file, for the judge. Without names: who says it proves nothing."""
+    """Collect what is pending in the PR, its failed checks included, and in the user's file, for the judge. Without names: who says it proves nothing."""
     run = Path(a.run)
     if bool(a.file) != bool(a.pieces):
         raise Refused("--file and --pieces go together")
@@ -1441,7 +1451,7 @@ def cmd_comments(a):
         raise Refused(f"the worktree is not at the PR's last commit, {pr['head']}: bring it up to date first")
     found = [{**t, "messages": t["comments"]} for t in pr["threads"] if not t["resolved"]]
     found += [{"id": c["id"], "messages": [c]} for c in pr["talk"] if c["body"].strip()]
-    found += brought
+    found += from_checks(pr) + brought
     with state_of(run) as s:
         known = {i: c for i, c in s.get("comments", {}).items() if c["approved"] is not None}
         items, outsiders, answered, declined, unresolved = [], [], 0, [], []
@@ -1481,7 +1491,7 @@ def cmd_comments(a):
         event(s, "approve", "comments", f"{len(items)} pending")
         write_json(run / "comments.json", items)
         graph = run_graph(run, s)
-    return {"state": "OPEN", "pending": [{"id": i["id"], **known[i["id"]]} for i in items], "answered": answered, "unresolved": unresolved, "reply_language": s["reply_language"],
+    return {"state": "OPEN", "checks": (pr.get("checks") or {}).get("state"), "checks_running": (pr.get("checks") or {}).get("running", False), "pending": [{"id": i["id"], **known[i["id"]]} for i in items], "answered": answered, "unresolved": unresolved, "reply_language": s["reply_language"],
             "declined": declined, "outsiders": outsiders, "not_taken": unused, "file": str(run / "comments.json"), "graph": graph}
 
 

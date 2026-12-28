@@ -47,10 +47,10 @@ esac
         self.general = {"id": "G", "verdict": "nothing", "reason": "r"}
         self.publish()
 
-    def publish(self, state="OPEN", head=None):
+    def publish(self, state="OPEN", head=None, **over):
         """GitHub shows the threads as they are now."""
         threads = [github.thread(i, *comments, resolved=i == "T4") for i, comments in self.threads.items()]
-        (self.tmp / "pr.json").write_text(github.pull(head or self.head, threads, talk=self.talk, state=state))
+        (self.tmp / "pr.json").write_text(github.pull(head or self.head, threads, talk=self.talk, state=state, **over))
 
     def says(self, thread, id, body):
         self.threads[thread].append(github.comment(id, body=body))
@@ -98,6 +98,66 @@ class PrComments(Published):
         self.k("verdicts", refused="read-only")
         self.git("checkout", "-q", "calc.py", cwd=self.wt)
         self.assertEqual([v["author"] for v in self.k("verdicts")["verdicts"]], ["boss", "copilot-pull-request-reviewer", "boss"])
+
+    def test_a_failed_check_is_judged_until_it_passes(self):
+        """What was decided on one holds for that run of it: failing again brings it back."""
+        def read(*runs):
+            self.publish(commits=github.failing(*(("test $(x)", *run) for run in runs)))
+            out = self.k("comments")
+            return out["checks"], [c for c in out["pending"] if c["kind"] == "ci"]
+
+        matrix = ("https://ci/1", "a", "T1"), ("https://ci/2", "b", "T1")  # one check, two jobs
+        state, (check,) = read(*matrix)
+        self.assertEqual((state, check["author"], check["url"], check["thread"]), ("FAILURE", "test $(x)", "https://ci/1", False))
+        self.assertRegex(check["id"], r"^ci-[0-9a-f]{10}$")  # it goes in commands: never the name
+        given = next(c for c in json.loads((self.run_dir / "comments.json").read_text()) if c["id"] == check["id"])
+        self.assertEqual([m["text"] for m in given["messages"]], ["The check `test $(x)` failed: https://ci/1", "The check `test $(x)` failed: https://ci/2"])
+        flaky = {**self.t2, "id": check["id"], "reason": "flaky"}
+        self.artifact("verdicts.json", [self.t1, self.t2, self.general, flaky])
+        self.k("verdicts")
+        self.decide("it is flaky")
+        self.assertEqual(read(*matrix)[1], [])
+        # Failed again over the same commit: with the same link, with none, and when an app reuses its check.
+        for again in (("https://ci/1", "c", "T1"), (None, "d", "T1"), ("https://ci/1", "a", "T2")):
+            self.assertEqual([c["id"] for c in read(again)[1]], [check["id"]])
+            self.assertEqual(json.loads((self.run_dir / "comments.json").read_text())[-1]["previous"]["reason"], "flaky")
+            self.artifact("verdicts.json", [flaky])
+            self.k("verdicts")
+            self.decide("still flaky")
+            self.assertEqual(read(again)[1], [])
+        read(("https://ci/1", "e", "T3"))
+        self.artifact("verdicts.json", [{**self.t1, "id": check["id"]}])
+        self.k("verdicts")
+        self.repair("--pr-comments")
+        self.assertEqual(self.k("show")["comments"][check["id"]]["round"], 1)
+
+    def test_says_if_a_check_is_still_running(self):
+        """Also when another one has already failed: the state of them all is then FAILURE."""
+        def job(conclusion):
+            return {"name": "e2e", "conclusion": conclusion, "detailsUrl": "https://ci/9", "id": "j", "completedAt": conclusion and "T1"}
+
+        def status(state):
+            return {"context": "deploy", "state": state, "targetUrl": None, "id": "s", "createdAt": "T1"}
+
+        def read(*others, failed=(("rspec", "https://ci/1", "a", "T1"),), state="FAILURE"):
+            self.publish(commits=github.failing(*failed, others=others, state=state))
+            out = self.k("comments")
+            return [c["author"] for c in out["pending"] if c["kind"] == "ci"], out["checks"], out.get("checks_running")
+
+        self.assertEqual(read(job(None)), (["rspec"], "FAILURE", True))
+        judged = next(i for i in self.k("show")["comments"] if i.startswith("ci-"))
+        self.artifact("verdicts.json", [self.t1, self.t2, self.general, {**self.t2, "id": judged, "reason": "flaky"}])
+        self.k("verdicts")
+        self.decide("it is flaky")
+        for other in (job(None), status("PENDING"), status("EXPECTED")):
+            self.assertEqual(read(job("SUCCESS"), other), ([], "FAILURE", True), other)
+        self.assertEqual(read(job("SUCCESS"), job("SKIPPED"), status("SUCCESS")), ([], "FAILURE", False))
+        # Only the first 100 are read: the state of them all tells of the rest.
+        for state, is_running in (("PENDING", True), ("EXPECTED", True), ("SUCCESS", False)):
+            self.assertEqual(read(job("SUCCESS"), failed=(), state=state), ([], state, is_running))
+        self.publish()
+        without_ci = self.k("comments")
+        self.assertEqual((without_ci["checks"], without_ci["checks_running"]), (None, False))
 
     def test_decided_ones_come_back_only_with_a_new_message(self):
         self.judge(self.t1, self.t2, self.general)

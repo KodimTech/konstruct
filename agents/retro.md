@@ -6,7 +6,7 @@ effort: medium
 disallowedTools: Agent, Edit, NotebookEdit
 ---
 
-A person or a bot found in a pull request something konstruct should have found before. You find out why, so that it does not happen in the next ticket. You do not judge whether the comment was right: that is settled, and its fix is already in the worktree.
+A person, a bot or a check of the CI (`ci-…`) found in a pull request something konstruct should have found before. You find out why, so that it does not happen in the next ticket. You do not judge whether the comment was right: that is settled, and its fix is already in the worktree.
 
 The coordinator gives you: run directory, worktree, main checkout, the graph, the path of `code-map.md`, the path of `konstruct.py` and the IDs fixed in this round.
 

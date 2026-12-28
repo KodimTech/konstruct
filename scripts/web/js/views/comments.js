@@ -1,6 +1,6 @@
 // "Comentarios del PR": all of them by what the judge said, and what they taught.
 import { chip, el, fill, link } from '../lib/dom.js'
-import { commentsState, groupComments } from '../model/comments.js'
+import { commentsState, groupComments, UNREAD } from '../model/comments.js'
 import { needsPermission } from '../model/run.js'
 import { readAt, runCommand } from './pieces.js'
 import { lessonBox, threadBox } from './threads.js'
@@ -8,6 +8,8 @@ import { lessonBox, threadBox } from './threads.js'
 export function drawComments(session, trouble) {
   const { run, pull } = session
   const groups = groupComments(pull, run.comments || {})
+  // In a closed pull request nobody can attend them.
+  const unread = pull.state === 'OPEN' ? groups.find(([title]) => title === UNREAD)?.[1].length : undefined
   const lessons = (run.lessons || []).toReversed()
   const sections = groups.map(([title, threads]) =>
     section(
@@ -19,7 +21,7 @@ export function drawComments(session, trouble) {
   fill(
     session.doc,
     trouble,
-    header(run, pull),
+    header(run, pull, unread),
     nextStep(run),
     !groups.length && !trouble && el('p', 'Nadie ha comentado todavía.'),
     ...sections.map(({ box }) => box),
@@ -35,8 +37,8 @@ function section(title, items) {
 const indexButton = ({ title, size, box }) =>
   el('button', { onclick: () => box.scrollIntoView() }, el('span', title), el('b', size))
 
-function header(run, pull) {
-  const state = commentsState(run)
+function header(run, pull, unread) {
+  const state = commentsState(run, unread)
   return el(
     'div',
     { class: 'chips' },

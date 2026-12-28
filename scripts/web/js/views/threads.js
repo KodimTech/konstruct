@@ -2,7 +2,7 @@
 import { chip, el, foldable, link } from '../lib/dom.js'
 import { dateAndHour } from '../lib/format.js'
 import { inline, markdown, withoutHtml } from '../lib/markdown.js'
-import { fateOf } from '../model/comments.js'
+import { fateOf, isJudged } from '../model/comments.js'
 import { STAGES, VERDICTS } from '../model/labels.js'
 
 const REVIEWS = {
@@ -24,7 +24,9 @@ export const verdictChip = ruling =>
 // `session`: the window that shows it, which knows the run, what is new and what the user unfolded.
 // `place`: 'line', under its line of the diff; 'apart', out of the diff; 'list', among all the comments.
 export function threadBox(thread, session, place) {
-  const ruling = rulingOf(session.run, thread.id)
+  const known = rulingOf(session.run, thread.id)
+  // A check that failed again shows its runs of now: the old verdict would seem to be about it.
+  const ruling = known?.kind === 'ci' && !isJudged(thread, known) ? null : known
   const isNew = thread.comments.some(comment => session.fresh.has(comment.id))
   // In the list, a comment with a verdict is told in short and opens only if it needs the person.
   const isBrief = place === 'list' && ruling != null

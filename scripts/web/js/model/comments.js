@@ -23,9 +23,9 @@ export function waitingText(run) {
 }
 
 // What happens with the comments. Null while there is nothing to comment on.
-export function commentsState(run) {
+// `unseen`: the window that shows them all counts more than threads.
+export function commentsState(run, unseen = unseenCount(run)) {
   const comments = commentsOf(run)
-  const unseen = unseenCount(run)
   if (run.ask && run.status === 'blocked') return { tone: 'blocked', text: 'Detenido' }
   if (run.ask && run.status === 'running') {
     if (needsPermission(run)) return { tone: 'changes', text: 'Espera tu permiso' }
@@ -90,7 +90,7 @@ export function fateOf({ round, approved, verdict }) {
   return ['applies', 'other_fix'].includes(verdict) ? 'por corregir' : 'no cambia el código'
 }
 
-// --- every comment with what the judge said: the pull request as gh reads it now, and what the user brought in a file.
+// --- every comment with what the judge said: the pull request as gh reads it now, and what the run keeps, the failed checks and what the user brought in a file.
 
 const GROUP_OF = {
   applies: 'Proceden',
@@ -101,12 +101,17 @@ const GROUP_OF = {
   preference: 'No proceden',
   nothing: 'No piden cambios',
 }
-const UNREAD = 'Por revisar'
+export const UNREAD = 'Por revisar'
 const OUTSIDERS = 'De personas sin acceso de escritura: nadie actúa sobre ellos'
 const RESOLVED = 'Resueltos en GitHub'
 const GROUPS = [UNREAD, ...new Set(Object.values(GROUP_OF)), OUTSIDERS, RESOLVED]
 
 const isOurReply = comment => /<!-- konstruct -->\s*$/.test(comment.body)
+const withoutOurs = thread => thread.comments.filter(comment => !isOurReply(comment))
+
+// The verdict is for what the judge read: something new in it, and it waits again.
+export const isJudged = (thread, ruling) =>
+  ruling?.verdict && withoutOurs(thread).every(comment => ruling.seen.includes(comment.id))
 
 export function groupComments(pull, judged) {
   const groups = new Map(GROUPS.map(name => [name, []]))
@@ -115,27 +120,37 @@ export function groupComments(pull, judged) {
 }
 
 function groupOf(thread, ruling) {
-  const comments = thread.comments.filter(comment => !isOurReply(comment))
-  const isJudged = ruling?.verdict && comments.every(comment => ruling.seen.includes(comment.id))
-  if (isJudged) return GROUP_OF[ruling.verdict]
+  if (isJudged(thread, ruling)) return GROUP_OF[ruling.verdict]
   if (thread.resolved) return RESOLVED
-  return comments.some(comment => comment.team) ? UNREAD : OUTSIDERS
+  return withoutOurs(thread).some(comment => comment.team) ? UNREAD : OUTSIDERS
 }
 
 function allThreads(pull, judged) {
   const known = Object.entries(judged).map(([id, ruling]) => ({ ...ruling, id }))
-  const fromFiles = known.filter(ruling => ruling.kind === 'file')
+  const isKept = ruling => ['file', 'ci'].includes(ruling.kind)
   const talk = (pull.talk || []).filter(comment => comment.body.trim() && !isOurReply(comment))
   return [
-    ...(pull.threads || known.filter(ruling => ruling.kind !== 'file').map(threadWithoutText)),
+    ...(pull.threads || known.filter(ruling => !isKept(ruling)).map(threadWithoutText)),
     ...talk.map(comment => ({ id: comment.id, comments: [comment] })),
-    ...fromFiles.map(({ id, path, line, author, text }) => ({
-      id,
-      path,
-      line,
-      comments: [{ id, author, kind: 'file', team: true, body: text }],
+    ...known.filter(isKept).map(ruling => ({
+      id: ruling.id,
+      path: ruling.path,
+      line: ruling.line,
+      comments: runsOf(ruling, pull).map(({ run, url }) => ({
+        id: run,
+        author: ruling.author,
+        kind: ruling.kind,
+        team: true,
+        body: ruling.text ?? `Este check falló. ${url || ''}`,
+      })),
     })),
   ]
+}
+
+// The runs of a check that fail now, which may not be the ones the judge saw. None, or what the user brought: the copy of the run.
+function runsOf({ kind, author, seen, url }, pull) {
+  const failing = kind === 'ci' ? (pull.checks?.failed || []).filter(({ name }) => name === author) : []
+  return failing.length ? failing : [{ run: seen[0], url }]
 }
 
 // GitHub did not answer: what the judge said is in the run, without the words of the comment.

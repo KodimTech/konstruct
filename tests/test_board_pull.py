@@ -17,7 +17,8 @@ def said(n, body="<b>hi</b>", **over):
 
 
 def page(*threads, after=None):
-    checks = {"state": "FAILURE", "contexts": {"totalCount": 2, "nodes": [{"name": "lint", "conclusion": "FAILURE"}, {"context": "ci", "state": "SUCCESS"}]}}
+    checks = {"state": "FAILURE", "contexts": {"totalCount": 3, "nodes": [
+        {"name": "lint", "conclusion": "FAILURE", "detailsUrl": "https://ci/1", "id": "CR", "completedAt": "T1"}, {"context": "ci", "state": "ERROR", "targetUrl": "https://ci/2", "id": "SC", "createdAt": "T2"}, {"context": "ok", "state": "SUCCESS"}]}}
     reviews = [{**said(1, "summary 1", **COPILOT), "state": "COMMENTED"}, {**said(2, "summary 2", **COPILOT), "state": "COMMENTED"},
                {**said(3, "", login="ana"), "state": "APPROVED"}, {**said(4, "", login="luis"), "state": "COMMENTED"}]
     return github.pull("abc", [github.thread(f"t{n}", said(n, **COPILOT), resolved=n == 2, line=1) for n in threads], talk=[said(5, author=None)], after=after,
@@ -82,7 +83,7 @@ class Read(PullBase):
         self.assertEqual([(t["id"], t["resolved"]) for t in d["threads"]], [("t1", False), ("t2", True), ("t3", False)])  # both pages
         self.assertEqual([(c["author"], c["kind"], c["body"]) for c in d["talk"]],
                          [("copilot-pull-request-reviewer", "copilot", "summary 2"), ("ana", "person", ""), ("ghost", "person", "<b>hi</b>")])
-        self.assertEqual((d["checks"]["failed"], d["conflicts"], [f["patch"] for f in d["files"]], d["error"]), (["lint"], True, ["@@ -1 +1 @@\n+x", None], None))
+        self.assertEqual((d["checks"]["failed"], d["conflicts"], [f["patch"] for f in d["files"]], d["error"]), ([{"name": "lint", "url": "https://ci/1", "run": "CR T1"}, {"name": "ci", "url": "https://ci/2", "run": "SC T2"}], True, ["@@ -1 +1 @@\n+x", None], None))
 
     def test_keeps_the_last_copy(self):
         """Same commit: the diff is not asked again. GitHub down: the last copy, and why."""

@@ -40,7 +40,7 @@ export function drawPull(session, trouble) {
     trouble,
     header(pull),
     pull.checks?.failed.length > 0 &&
-      el('p', { class: 'notice' }, `Fallan: ${pull.checks.failed.join(', ')}`),
+      el('p', { class: 'notice' }, `Fallan: ${pull.checks.failed.map(check => check.name).join(', ')}`),
     unseenNotice(run, pull),
     filterButtons(session),
     conversation,
