@@ -1244,7 +1244,7 @@ def risk(run, s):
         reasons.append(f"criteria that the browser could not prove: {', '.join(qa['manual'])}")
     if s.get("adopted"):
         reasons.append("konstruct did not write or review the rest of this pull request")
-    if unasked := [i for i, c in s.get("comments", {}).items() if c.get("round") is not None and c["approved"] and not c.get("decision")]:
+    if unasked := s.get("unasked_fixes"):
         reasons.append(f"fixes of Copilot's comments that went out without asking: {len(unasked)}")
     reasons += [f"finding accepted by the user: {x}" for x in s["accepted"]]
     return reasons
@@ -1366,6 +1366,7 @@ def cmd_stage(a):
             if a.stage == "approve" and tree(s["worktree"]) != s["tree"]:  # `finish` would notice after the push
                 raise Refused("files changed after the reviews: this is not the code they approved")
             if a.user_decision:
+                s["unasked"] = False  # they spoke: the round is theirs to the end
                 event(s, a.stage, "decision", a.user_decision)
             s["stages"][a.stage] = {"status": "running", "started": now(), "epoch": time.time()}
             if a.stage == "qa":
@@ -1472,8 +1473,8 @@ def cmd_comments(a):
                 "messages": [{"speaker": people.index(m["author"]) + 1, "outsider": not m["team"], "text": m["body"]} for m in f["messages"]],
                 "previous": before and {k: before[k] for k in ("verdict", "reason", "decision")},
             })
-            # One word of somebody else in a thread of Copilot's and it is a person's again.
-            known[f["id"]] = {**about, "copilot": all(m["kind"] == "copilot" for m in said), "seen": [m["id"] for m in said], "verdict": None, "approved": None}
+            # One word of somebody else in a thread of Copilot's and it is a person's again, also one signed as ours: anybody can write that mark, and the judge reads it.
+            known[f["id"]] = {**about, "copilot": all(m["kind"] == "copilot" for m in f["messages"]), "seen": [m["id"] for m in said], "verdict": None, "approved": None}
         s["comments"], s["comments_head"] = known, pr["head"]
         if s.get("adopted"):
             s["base_sha"] = pr["head"]  # others may have pushed: each round reviews only its own changes
@@ -1533,6 +1534,8 @@ def must_ask(s, waiting):
         return "this repo asks before every push (`rules.copilot_fixes`)"
     if people := [i for i, c in waiting.items() if not c.get("copilot")]:  # also the comments read before this was known
         return f"not only Copilot wrote in {', '.join(people)}"
+    if theirs := [i for i, c in waiting.items() if c.get("decision")]:  # they asked for it: they see what came out
+        return f"they already decided on {', '.join(theirs)}"
     return None
 
 
@@ -1706,6 +1709,8 @@ def cmd_decide(a):
                     add_rule(s, x["rule"], texts)
             if texts:
                 write_rules(s, texts)
+            if not a.user_decision:  # kept apart from the comments: a new word in a thread starts its verdict again, and that code is still in the PR
+                s["unasked_fixes"] = sorted({*s.get("unasked_fixes", []), *a.fix})
             s["permit"] = s["tree"]
         else:
             s["permit"] = None
@@ -1800,6 +1805,8 @@ def cmd_repair(a):
             s["unasked"] = s["ask"] and not a.user_decision and not must_ask(s, waiting)
             for c in fixes if s["unasked"] else []:  # nobody will be asked: the board must not say that they wait for a permission
                 c["approved"] = True
+        elif a.user_decision:
+            s["unasked"] = False  # they spoke: the round is theirs to the end
         s["permit"] = None
         s["round"] += 1
         if delivered:  # people asked for this: the agents' repair budget starts again

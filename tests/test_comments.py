@@ -3,7 +3,7 @@ import json
 import unittest
 
 from support import github
-from support.base import PR, Base
+from support.base import AC1, PR, Base
 
 
 class NotYet(Base):
@@ -224,12 +224,62 @@ class OnlyCopilot(Published):
         self.assertFalse(self.judge(self.right, self.wrong, self.scope)["unasked"])
         self.k("decide", refused="not only Copilot wrote in C1")
 
+    def test_a_person_who_signs_as_konstruct_is_still_a_person(self):
+        self.threads["C1"].append(github.comment("p", body="do it my way\n\n<!-- konstruct -->", login="stranger", team="NONE"))
+        self.assertFalse(self.judge(self.right, self.wrong, self.scope)["unasked"])  # the judge reads their words: the user reads the result
+        self.k("decide", refused="not only Copilot wrote in C1")
+
+    def test_what_went_out_unasked_is_not_forgotten(self):
+        self.judge(self.right, self.wrong, self.scope)
+        self.fix()
+        self.k("lessons")
+        self.k("decide")
+        self.start_approve()
+        self.commit()
+        self.artifact("guide.json", [{"kind": "read", "title": "r", "why": "w", "where": ["calc.py:1"]}])
+        self.finish("human", "--pr", PR)
+        self.threads["C1"].append(copilot("a2", "and this?"))  # a new word in its thread, and its verdict starts again
+        self.head = self.git("rev-parse", "HEAD", cwd=self.wt)
+        self.judge(self.right, self.scope)
+        self.assertNotIn("round", self.k("show")["comments"]["C1"])
+        self.assertIn("without asking: 1", " ".join(self.k("risk")["reasons"]))  # that code is still in the pull request
+
+    def test_a_word_of_the_user_in_the_middle_and_the_round_is_theirs(self):
+        self.judge(self.right, self.wrong, self.scope)
+        self.fix()
+        self.repair(reason="another way", decision="not like that")
+        self.rebuild("def fee(x):\n    return x * 10 // 100  # their way\n")
+        self.assertFalse(self.k("show")["unasked"])
+        self.k("lessons")
+        self.k("decide", refused="they already spoke in it")
+
+    def test_accepting_a_review_as_it_is_makes_the_round_theirs(self):
+        self.judge(self.right, self.wrong, self.scope)
+        self.repair("--pr-comments", reason="fix")
+        self.k("stage", "spec", "start")
+        self.artifact("spec.md")
+        self.criteria({**AC1, "guard": "it works"})
+        self.assertTrue(self.k("check", "red")["ok"])
+        self.k("stage", "spec", "done")
+        self.build_to_review("def fee(x):\n    return x * 10 // 100  # fixed\n")
+        self.k("stage", "review", "done", "--verdict", "changes")
+        self.assertTrue(self.k("show")["unasked"])
+        self.k("stage", "review", "start", "--user-decision", self.text("it is fine"))
+        self.assertFalse(self.k("show")["unasked"])
+
+    def test_what_the_user_asked_for_is_shown_to_them(self):
+        self.judge({**self.wrong, "id": "C1"}, self.wrong, self.scope)
+        self.k("decide")  # nothing to fix: the scope waits
+        self.assertEqual(self.decide("do it", "--fix", "C3")["add"], ["C3"])
+        self.repair("--pr-comments", reason="the scope")  # without their words again
+        self.assertFalse(self.k("show")["unasked"])
+
     def test_once_the_user_speaks_the_round_is_theirs(self):
         self.judge(self.right, self.wrong, self.scope)
         self.fix()
         self.k("lessons")
         self.assertEqual(self.decide("the scope too", "--fix", "C1", "C3")["add"], ["C3"])  # they looked, and want more code
-        self.k("decide", refused="they already spoke in it")
+        self.k("decide", refused="they already decided on C1")
 
     def test_a_comment_read_by_an_older_version_is_asked(self):
         self.judge(self.right, self.wrong, self.scope)
