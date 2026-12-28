@@ -11,7 +11,7 @@
     "push": null, "pr": null, "pr_ready": null, "thread_replies": null, "thread_resolve": null,
     "tracker_status": null, "tracker_comment": null, "issue_create": null
   },
-  "rules": { "new_dependencies": "ask", "migrations": "ask" },
+  "rules": { "new_dependencies": "ask", "migrations": "ask", "copilot_fixes": "ask" },
   "commands": { "test_all": null, "test_one": null, "lint": null, "typecheck": null, "security": null, "build": null, "gate": [] },
   "tracker": { "adapter": "none", "workspace": null, "project": null, "in_progress_state": null, "review_state": null },
   "human_review": {

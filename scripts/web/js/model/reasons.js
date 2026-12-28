@@ -12,6 +12,10 @@ const REASONS = [
   ],
   [/^finding accepted by the user: (.+)$/s, finding => `hallazgo que aceptaste: ${finding}`],
   [
+    /^fixes of Copilot's comments that went out without asking: (\d+)$/,
+    fixes => `correcciones de comentarios de Copilot que se subieron sin preguntarte: ${fixes}`,
+  ],
+  [
     /^criteria that the browser could not prove: (.+)$/,
     criteria => `QA no pudo probar en el navegador: ${criteria}`,
   ],

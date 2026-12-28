@@ -15,6 +15,8 @@ FAILED = {"FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STAR
 WHO = "author{login __typename} authorAssociation"
 MARK = "<!-- konstruct -->"  # ends every reply the approver posts, so it is not taken for a new comment
 TEAM = {"OWNER", "MEMBER", "COLLABORATOR"}  # write access
+# GitHub's own reviewer. An app's name is unique, a prefix is not: "copilot-anything" would push without asking.
+COPILOT = "copilot-pull-request-reviewer"
 QUERY = """query($owner:String!,$repo:String!,$number:Int!,$after:String){repository(owner:$owner,name:$repo){pullRequest(number:$number){
  title state isDraft mergeable reviewDecision headRefOid additions deletions
  commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:100){totalCount nodes{... on CheckRun{name conclusion} ... on StatusContext{context state}}}}}}}
@@ -64,7 +66,7 @@ def gh(host, *args):
 def who(node):
     a = node.get("author") or {"login": "ghost", "__typename": "User"}
     bot = a["__typename"] == "Bot"  # anyone can name their account "copilot…"
-    kind = "copilot" if bot and a["login"].lower().startswith("copilot") else "bot" if bot else "person"
+    kind = "copilot" if bot and a["login"] == COPILOT else "bot" if bot else "person"
     return {"author": a["login"], "kind": kind, "team": bot or node.get("authorAssociation") in TEAM}
 
 

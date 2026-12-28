@@ -18,7 +18,8 @@ Every permission in `allow` gets an explicit `true` or `false` from the user: wh
 
 1. **New dependencies** (`rules.new_dependencies`): ask (recommended) · allowed when nothing else covers it · never.
 2. **Database migrations** (`rules.migrations`), only when the repo has them: ask (recommended) · allowed · never.
-3. **Language per action.** One question for the usual case: "everything in <detected or user's language>, with code and commits in English" (recommended), everything in English, or choose one by one. One by one → chat, artifacts (brief, spec, reports), PR, answers to PR comments (`replies`; without it, the PR's), commits, code comments, tracker comments. Store tags (`es`, `en`, `pt-BR`). Identifiers always follow the repo.
+3. **Fixes of Copilot's review comments** (`rules.copilot_fixes`): ask before each push (recommended) · allowed. With `allowed`, a round where Copilot alone wrote every comment is judged, fixed, reviewed and pushed without asking, and the board then asks for a look before merging; one word of a person in a thread and the user is asked as always. Say that it is not for a repo where people outside the team can open pull requests.
+4. **Language per action.** One question for the usual case: "everything in <detected or user's language>, with code and commits in English" (recommended), everything in English, or choose one by one. One by one → chat, artifacts (brief, spec, reports), PR, answers to PR comments (`replies`; without it, the PR's), commits, code comments, tracker comments. Store tags (`es`, `en`, `pt-BR`). Identifiers always follow the repo.
 
 ## Round 3: how it runs
 

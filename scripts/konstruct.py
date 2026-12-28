@@ -49,6 +49,7 @@ VERDICTS = {  # what the judge says of a PR comment: the fields it must bring
     "done": ("evidence", "reply"), "preference": ("evidence", "reply"), "scope": ("fix", "reply"), "nothing": (),
 }
 FIXES = ("applies", "other_fix")  # verdicts that change the code without asking first: the user sees them before the push
+UNASKED = "unasked"  # what a decision says when nobody made it: every comment was Copilot's and the repo lets those out
 LESSON_FILES = ("conventions.md", "testing.md")  # what every agent reads before it writes or reviews
 MARK = github.MARK
 LOCAL_ONLY = (".konstruct", ".kickoff")  # folders a team may not want in its repository
@@ -194,6 +195,8 @@ def load_config(repo):
             bad.append("human_review.paths must be a list")
         if not isinstance(c["human_review"].get("max_lines"), int):
             bad.append("human_review.max_lines must be an integer")
+        if (c.get("rules") or {}).get("copilot_fixes", "ask") not in ("ask", "allowed"):  # contracts written before it existed have none
+            bad.append("rules.copilot_fixes must be `ask` or `allowed`")
         if not all(x in LOCAL_ONLY for x in c["repo"].get("local_only") or []):
             bad.append(f"repo.local_only: valid folders are {list(LOCAL_ONLY)}")
         qa = c.get("qa") or {}  # contracts written before it existed have none
@@ -1202,7 +1205,7 @@ def need_locked(run, s):
 
 
 def only_approved_rules(s, tree_now, path):
-    """Whether this file of the contract is exactly the one of the base plus the rules the user approved: they already reviewed it."""
+    """Whether this file of the contract is exactly the one of the base plus the rules of the retro: the user was shown them with the fixes, and a round that asked nobody says so by itself."""
     rules = [x["rule"] for x in s.get("lessons", []) if x["approved"] and x["rule"] and f".konstruct/{x['rule']['file']}" == path]
     before, after = (blob_at(s["worktree"], at, path) for at in (s["base_sha"], tree_now))
     if not rules or not before or not after:
@@ -1241,6 +1244,8 @@ def risk(run, s):
         reasons.append(f"criteria that the browser could not prove: {', '.join(qa['manual'])}")
     if s.get("adopted"):
         reasons.append("konstruct did not write or review the rest of this pull request")
+    if unasked := s.get("unasked_fixes"):
+        reasons.append(f"fixes of Copilot's comments that went out without asking: {len(unasked)}")
     reasons += [f"finding accepted by the user: {x}" for x in s["accepted"]]
     return reasons
 
@@ -1355,12 +1360,13 @@ def cmd_stage(a):
             if waiting := [p for p in STAGES[a.stage][0] if p in s["stages"] and s["stages"][p]["status"] != "done"]:
                 raise Refused(f"{a.stage} needs {', '.join(waiting)} done first")
             if a.stage == "approve" and s.get("ask") and s.get("permit") != s["tree"]:
-                raise Refused("the user has not seen this code: show them the verdicts, the diff and the lessons, then `decide`")
+                raise Refused("the user has not seen this code: show them the verdicts, the diff and the lessons, then `decide`; alone, it only lets out Copilot's comments where the repo allows it")
             if st["status"] == "done" or (st["status"] == "changes" and not a.user_decision):
                 raise Refused(f"{a.stage} already finished; use repair, or --user-decision to review it again as is")
             if a.stage == "approve" and tree(s["worktree"]) != s["tree"]:  # `finish` would notice after the push
                 raise Refused("files changed after the reviews: this is not the code they approved")
             if a.user_decision:
+                s["unasked"] = False  # they spoke: the round is theirs to the end
                 event(s, a.stage, "decision", a.user_decision)
             s["stages"][a.stage] = {"status": "running", "started": now(), "epoch": time.time()}
             if a.stage == "qa":
@@ -1441,6 +1447,8 @@ def cmd_comments(a):
         items, outsiders, answered, declined, unresolved = [], [], 0, [], []
         for p, answer in config["allow"].items():  # a permission that did not exist when the run started
             s["config"]["allow"].setdefault(p, answer)
+        # Whether to ask is what the repo says now, also for a pull request that was already open.
+        s["config"]["rules"] = {**(s["config"].get("rules") or {}), "copilot_fixes": (config.get("rules") or {}).get("copilot_fixes", "ask")}
         s["reply_language"] = a.reply_language or config["language"].get("replies") or config["language"]["pr"]
         for f in found:
             said = [m for m in f["messages"] if not m["body"].rstrip().endswith(MARK)]
@@ -1465,7 +1473,8 @@ def cmd_comments(a):
                 "messages": [{"speaker": people.index(m["author"]) + 1, "outsider": not m["team"], "text": m["body"]} for m in f["messages"]],
                 "previous": before and {k: before[k] for k in ("verdict", "reason", "decision")},
             })
-            known[f["id"]] = {**about, "seen": [m["id"] for m in said], "verdict": None, "approved": None}
+            # One word of somebody else in a thread of Copilot's and it is a person's again, also one signed as ours: anybody can write that mark, and the judge reads it.
+            known[f["id"]] = {**about, "copilot": all(m["kind"] == "copilot" for m in f["messages"]), "seen": [m["id"] for m in said], "verdict": None, "approved": None}
         s["comments"], s["comments_head"] = known, pr["head"]
         if s.get("adopted"):
             s["base_sha"] = pr["head"]  # others may have pushed: each round reviews only its own changes
@@ -1515,7 +1524,19 @@ def cmd_verdicts(a):
         for v in found:
             pending[v["id"]].update({k: v.get(k) for k in ("verdict", "reason", "evidence", "fix", "reply", "conflicts_with")})
         event(s, "approve", "verdicts", ", ".join(f"{sum(v['verdict'] == k for v in found)} {k}" for k in VERDICTS if any(v["verdict"] == k for v in found)))
-        return {"verdicts": [{"id": i, **c} for i, c in pending.items()]}
+        return {"verdicts": [{"id": i, **c} for i, c in pending.items()], "unasked": not must_ask(s, pending)}
+
+
+def must_ask(s, waiting):
+    """Why the user decides on these comments, or None when the repo lets them out without asking: every one is Copilot's."""
+    # shortcut: it judges what `comments` read, so a person who writes after that is not seen before the push; read the PR again here if that ever lets a fix out
+    if (s["config"].get("rules") or {}).get("copilot_fixes") != "allowed":
+        return "this repo asks before every push (`rules.copilot_fixes`)"
+    if people := [i for i, c in waiting.items() if not c.get("copilot")]:  # also the comments read before this was known
+        return f"not only Copilot wrote in {', '.join(people)}"
+    if theirs := [i for i, c in waiting.items() if c.get("decision")]:  # they asked for it: they see what came out
+        return f"they already decided on {', '.join(theirs)}"
+    return None
 
 
 def cmd_lessons(a):
@@ -1642,12 +1663,22 @@ def with_rule(text, rule, path):
 
 
 def cmd_decide(a):
-    """The user's only decision: on the verdicts, the code already fixed for them and the lessons. It opens the commit and the push."""
+    """The only decision on the verdicts and the code already fixed for them: the user's, or nobody's when every comment is Copilot's and the repo lets those out. It writes the rules of the retro and opens the commit and the push."""
     with state_of(a.run) as s:
         comments, delivered = s.get("comments", {}), s["stages"]["approve"]["status"] == "done"
         fixed = this_round(s) if not delivered else []
         # What the user declined before can be approved now, by naming it.
         current = {i: c for i, c in comments.items() if c["approved"] is None or i in fixed or (c["approved"] is False and i in a.fix)}
+        if not a.user_decision:
+            if a.fix or a.resolve or a.reply_language:
+                raise Refused("--fix, --resolve and --reply-language are the user's: pass their words in --user-decision")
+            # A round they already spoke in is theirs to the end, whoever wrote the comments.
+            if why := must_ask(s, current) or (not delivered and not s.get("unasked") and "they already spoke in it"):
+                raise Refused(f"the user decides this round: {why}. Ask them, then --user-decision")
+            if current and all(c["verdict"] == "scope" and i not in fixed for i, c in current.items()):
+                raise Refused("only a change of scope is waiting, and the user decides it: ask them, then --user-decision")
+            current = {i: c for i, c in current.items() if c["verdict"] != "scope" or i in fixed}  # a change of scope waits for the user
+            a.fix = [i for i, c in current.items() if c["verdict"] in FIXES or i in fixed]
         if (delivered and not current and not a.resolve) or not all(c["verdict"] for c in current.values()):  # every fix may have been undone
             raise Refused("there are no verdicts to decide on; run `comments`, the judge and `verdicts` first")
         if unknown := sorted(set(a.fix) - set(current)):
@@ -1665,34 +1696,38 @@ def cmd_decide(a):
                 raise Refused("files changed after the reviews: this is not the code they approved")
         add = [i for i in a.fix if i not in fixed]
         undo = [i for i in fixed if i not in a.fix]
+        if not a.user_decision and not add and s["config"]["allow"].get("thread_resolve"):
+            a.resolve = [i for i, c in current.items() if c.get("thread")]
         lessons = [x for x in s.get("lessons", []) if x["approved"] is None and x["round"] == s["round"]]
         texts = {}
         if not delivered and not add and not undo:
             if fixed and sorted(i for x in lessons for i in x["comments"]) != sorted(fixed):
                 raise Refused("the retro of this round is missing: run it and `lessons` first")
-            if wrong := [n for n in a.learn if not 1 <= n <= len(lessons) or not (lessons[n - 1]["rule"] or lessons[n - 1]["check"])]:
-                raise Refused(f"these lessons propose nothing: {', '.join(map(str, wrong))}")
-            for n, x in enumerate(lessons, 1):
-                x["approved"] = n in a.learn
-                if x["approved"] and x["rule"]:
+            for x in lessons:  # nobody chooses among them: what the retro proposes is written
+                x["approved"] = bool(x["rule"] or x["check"])
+                if x["rule"]:
                     add_rule(s, x["rule"], texts)
             if texts:
                 write_rules(s, texts)
+            if not a.user_decision:  # kept apart from the comments: a new word in a thread starts its verdict again, and that code is still in the PR
+                s["unasked_fixes"] = sorted({*s.get("unasked_fixes", []), *a.fix})
             s["permit"] = s["tree"]
         else:
             s["permit"] = None
-            if a.learn or (a.resolve and (add or undo)):
-                raise Refused("the code changes first: approve the lessons and the threads to close when you approve the result")
+            if a.resolve and (add or undo):
+                raise Refused("the code changes first: approve the threads to close when you approve the result")
         for i, c in current.items():
             c.update(approved=i in a.fix, decision=a.user_decision, resolve=False)
         for i in a.resolve:
             comments[i].update(resolve=True, resolved=False)  # closed before and still approved: somebody opened it again
         if a.reply_language:
             s["reply_language"] = a.reply_language
-        event(s, "approve", "decision", a.user_decision)
+        if a.user_decision:
+            s["unasked"] = False  # they were asked after all
+        event(s, "approve", "decision", a.user_decision or UNASKED)
         return {"push": not delivered and not add and not undo, "add": add, "undo": undo,
                 "learned": [x["rule"] or x["check"] for x in lessons if x["approved"]], "rules_in": [str(path) for path in texts],
-                "answer_only": [i for i in current if i not in a.fix]}
+                "answer_only": [i for i in current if i not in a.fix], "waiting": [i for i, c in comments.items() if c["approved"] is None]}
 
 
 def cmd_resolve(a):
@@ -1766,6 +1801,12 @@ def cmd_repair(a):
             del c["round"]
         if delivered:
             s["ask"] = bool(fixes) or any(c["approved"] is None for c in comments.values())
+            waiting = {i: c for i, c in comments.items() if c["approved"] is None or c in fixes}
+            s["unasked"] = s["ask"] and not a.user_decision and not must_ask(s, waiting)
+            for c in fixes if s["unasked"] else []:  # nobody will be asked: the board must not say that they wait for a permission
+                c["approved"] = True
+        elif a.user_decision:
+            s["unasked"] = False  # they spoke: the round is theirs to the end
         s["permit"] = None
         s["round"] += 1
         if delivered:  # people asked for this: the agents' repair budget starts again
@@ -1942,8 +1983,7 @@ def main():
     c.add_argument("--fix", nargs="*", default=[], metavar="ID", help="comments whose fix the user approves; the others only get an answer")
     c.add_argument("--resolve", nargs="*", default=[], metavar="ID", help="threads the user approves to close in GitHub, once delivered")
     c.add_argument("--reply-language", type=language, metavar="TAG", help="the user wants the answers in another language")
-    c.add_argument("--learn", nargs="*", type=int, default=[], metavar="N", help="lessons the user approves, by the number `lessons` gave them")
-    c.add_argument("--user-decision", type=text, required=True, help="@file: the user's words")
+    c.add_argument("--user-decision", type=text, help="@file: the user's words. Without it nobody was asked: only for Copilot's comments, where `rules.copilot_fixes` allows it")
     c = add("repair", cmd_repair)
     c.add_argument("--reason", type=text, required=True, help="@file")
     c.add_argument("--user-decision", type=text, help="@file")
