@@ -90,7 +90,7 @@ export function fateOf({ round, approved, verdict }) {
   return ['applies', 'other_fix'].includes(verdict) ? 'por corregir' : 'no cambia el código'
 }
 
-// --- every comment with what the judge said: the pull request as gh reads it now, and what the user brought in a file.
+// --- every comment with what the judge said: the pull request as gh reads it now, and what the run keeps, the failed checks and what the user brought in a file.
 
 const GROUP_OF = {
   applies: 'Proceden',
@@ -124,16 +124,16 @@ function groupOf(thread, ruling) {
 
 function allThreads(pull, judged) {
   const known = Object.entries(judged).map(([id, ruling]) => ({ ...ruling, id }))
-  const fromFiles = known.filter(ruling => ruling.kind === 'file')
+  const isKept = ruling => ['file', 'ci'].includes(ruling.kind)
   const talk = (pull.talk || []).filter(comment => comment.body.trim() && !isOurReply(comment))
   return [
-    ...(pull.threads || known.filter(ruling => ruling.kind !== 'file').map(threadWithoutText)),
+    ...(pull.threads || known.filter(ruling => !isKept(ruling)).map(threadWithoutText)),
     ...talk.map(comment => ({ id: comment.id, comments: [comment] })),
-    ...fromFiles.map(({ id, path, line, author, text }) => ({
+    ...known.filter(isKept).map(({ id, path, line, seen, author, kind, url, text }) => ({
       id,
       path,
       line,
-      comments: [{ id, author, kind: 'file', team: true, body: text }],
+      comments: [{ id: seen[0], author, kind, team: true, body: text ?? `Este check falló. ${url || ''}` }],
     })),
   ]
 }

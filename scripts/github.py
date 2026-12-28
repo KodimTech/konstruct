@@ -17,7 +17,7 @@ MARK = "<!-- konstruct -->"  # ends every reply the approver posts, so it is not
 TEAM = {"OWNER", "MEMBER", "COLLABORATOR"}  # write access
 QUERY = """query($owner:String!,$repo:String!,$number:Int!,$after:String){repository(owner:$owner,name:$repo){pullRequest(number:$number){
  title state isDraft mergeable reviewDecision headRefOid additions deletions
- commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:100){totalCount nodes{... on CheckRun{name conclusion} ... on StatusContext{context state}}}}}}}
+ commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:100){totalCount nodes{... on CheckRun{name conclusion detailsUrl} ... on StatusContext{context state targetUrl}}}}}}}
  reviews(last:100){nodes{id url state body submittedAt %(who)s}}
  comments(last:100){nodes{id url body createdAt %(who)s}}
  reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id isResolved isOutdated path line startLine diffSide
@@ -90,7 +90,7 @@ def checks(pr):
     roll = ((pr["commits"]["nodes"] or [{}])[0].get("commit") or {}).get("statusCheckRollup")
     if not roll:
         return None
-    failed = [c.get("name") or c.get("context") for c in roll["contexts"]["nodes"] if (c.get("conclusion") or c.get("state")) in FAILED]
+    failed = [{"name": c.get("name") or c.get("context"), "url": c.get("detailsUrl") or c.get("targetUrl")} for c in roll["contexts"]["nodes"] if (c.get("conclusion") or c.get("state")) in FAILED]
     return {"state": roll["state"], "failed": failed, "total": roll["contexts"]["totalCount"]}
 
 

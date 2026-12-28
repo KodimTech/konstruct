@@ -42,10 +42,10 @@ esac
         self.general = {"id": "G", "verdict": "nothing", "reason": "r"}
         self.publish()
 
-    def publish(self, state="OPEN", head=None):
+    def publish(self, state="OPEN", head=None, **over):
         """GitHub shows the threads as they are now."""
         threads = [github.thread(i, *comments, resolved=i == "T4") for i, comments in self.threads.items()]
-        (self.tmp / "pr.json").write_text(github.pull(head or self.head, threads, talk=[github.comment("G", body="and the docs?")], state=state))
+        (self.tmp / "pr.json").write_text(github.pull(head or self.head, threads, talk=[github.comment("G", body="and the docs?")], state=state, **over))
 
     def says(self, thread, id, body):
         self.threads[thread].append(github.comment(id, body=body))
@@ -91,6 +91,29 @@ esac
         self.k("verdicts", refused="read-only")
         self.git("checkout", "-q", "calc.py", cwd=self.wt)
         self.assertEqual([v["author"] for v in self.k("verdicts")["verdicts"]], ["boss", "copilot-pull-request-reviewer", "boss"])
+
+    def test_a_failed_check_is_judged_until_it_passes(self):
+        """What was decided on one holds for that run of it: failing again brings it back."""
+        def read(*links):
+            self.publish(commits=github.failing(*(("test $(x)", url) for url in links)))
+            out = self.k("comments")
+            return out["checks"], [c for c in out["pending"] if c["kind"] == "ci"]
+
+        state, (check,) = read("https://ci/1", "https://ci/2")  # a matrix: one check, two jobs
+        self.assertEqual((state, check["author"], check["url"], check["thread"]), ("FAILURE", "test $(x)", "https://ci/1", False))
+        self.assertRegex(check["id"], r"^ci-[0-9a-f]{10}$")  # it goes in commands: never the name
+        given = next(c for c in json.loads((self.run_dir / "comments.json").read_text()) if c["id"] == check["id"])
+        self.assertEqual([m["text"] for m in given["messages"]], ["The check `test $(x)` failed: https://ci/1", "The check `test $(x)` failed: https://ci/2"])
+        self.artifact("verdicts.json", [self.t1, self.t2, self.general, {**self.t2, "id": check["id"], "reason": "flaky"}])
+        self.k("verdicts")
+        self.decide("it is flaky")
+        self.assertEqual(read("https://ci/1", "https://ci/2")[1], [])
+        self.assertEqual([c["id"] for c in read("https://ci/3")[1]], [check["id"]])
+        self.assertEqual(json.loads((self.run_dir / "comments.json").read_text())[-1]["previous"]["reason"], "flaky")
+        self.artifact("verdicts.json", [{**self.t1, "id": check["id"]}])
+        self.k("verdicts")
+        self.repair("--pr-comments")
+        self.assertEqual(self.k("show")["comments"][check["id"]]["round"], 1)
 
     def test_decided_ones_come_back_only_with_a_new_message(self):
         self.judge(self.t1, self.t2, self.general)

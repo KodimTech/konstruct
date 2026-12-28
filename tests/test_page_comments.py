@@ -70,6 +70,13 @@ answer([ids(groupComments(pull, judged)), ids(groupComments({ error: 'network' }
         # Without GitHub, the verdicts the run keeps.
         self.assertEqual(offline, [["Proceden", ["fixed"]], ["Necesitan tu decisión", ["md-1"]], ["No proceden", ["again"]]])
 
+    def test_a_failed_check_is_shown_with_and_without_github(self):
+        judged = {"ci-1": {"kind": "ci", "author": "rspec", "url": "https://ci/1", "seen": ["abc https://ci/1", "abc https://ci/2"], "verdict": "applies", "reason": "r"}}
+        got = self.js("""
+const { groupComments } = await import('./model/comments.js')
+answer([{ threads: [], talk: [] }, { error: 'network' }].map(pull => groupComments(pull, args[0]).map(([title, threads]) => [title, threads.map(thread => thread.comments[0].body)])))""", judged)
+        self.assertEqual(got, [[["Proceden", ["Este check falló. https://ci/1"]]]] * 2)
+
     def test_which_start_unfolded(self):
         """Among all the comments, only what still needs the person; in the code, every open thread."""
         threads = [thread("new", said("x")), thread("fixed", said("x")), thread("md-1", said("x")), thread("fixed", said("news")), thread("closed", said("x"), resolved=True)]

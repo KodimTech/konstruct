@@ -12,6 +12,12 @@ def thread(id, *comments, resolved=False, line=2):
             "comments": {"nodes": list(comments)}}
 
 
+def failing(*checks):
+    """The last commit, with these checks in red: (name, link)."""
+    nodes = [{"name": name, "conclusion": "FAILURE", "detailsUrl": url} for name, url in checks]
+    return {"nodes": [{"commit": {"statusCheckRollup": {"state": "FAILURE", "contexts": {"totalCount": len(nodes), "nodes": nodes}}}}]}
+
+
 def pull(head, threads=(), talk=(), after=None, **over):
     """One page of a pull request. `after`: where the next page of threads starts."""
     return json.dumps({"data": {"repository": {"pullRequest": {
