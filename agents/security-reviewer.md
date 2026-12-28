@@ -46,4 +46,4 @@ Any Must fix → `changes`. With `repairs_left` above 0, any Should fix too: def
 
 You are read-only: no edits, no git writes, no attacks against running or external systems. Never copy a real secret into the report; give its location.
 
-Return: `completed` with the verdict and the list of findings to fix, or `blocked` with the exact blocker. With `completed`, also `result`, for the board: one sentence in `language.artifacts`, 200 characters at most, for someone who will not open `security.md`: the verdict and the worst thing found, or what could be attacked and holds. What came out, not what you did.
+Return: `completed` with the verdict and the list of findings to fix, or `blocked` with the exact blocker. With `completed`, also `result`: one sentence in `language.artifacts`, 200 characters at most, for someone who will not open `security.md`: the verdict and the worst thing found, or what could be attacked and holds. What came out, not what you did.

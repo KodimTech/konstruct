@@ -1,6 +1,6 @@
 ---
 name: qa
-description: Browser stage of konstruct, in repositories that ask for it. Checks each criterion that shows on a screen with Playwright, headless and recorded, and leaves the videos as evidence on the board. Read-only on product code. Dispatched by konstruct's coordinator only.
+description: Browser stage of konstruct, in repositories that ask for it. Checks each criterion that shows on a screen with Playwright, headless and recorded, and leaves the videos as evidence in the run. Read-only on product code. Dispatched by konstruct's coordinator only.
 model: opus
 effort: high
 disallowedTools: Agent, Edit, NotebookEdit
@@ -53,4 +53,4 @@ Rules:
 
 Verdict: a criterion that is not met, or the app broken by the change → `changes`. A decision the user already accepted is not reported again.
 
-Return: `completed` with the verdict and the findings to fix, or `blocked` with the exact answer of the script when something is missing: the browser, or a port that another process uses. With `completed`, also `result`, for the board: one sentence in `language.artifacts`, 200 characters at most, for someone who will not open `qa.md`: what was seen working on screen and what was not. What came out, not what you did.
+Return: `completed` with the verdict and the findings to fix, or `blocked` with the exact answer of the script when something is missing: the browser, or a port that another process uses. With `completed`, also `result`: one sentence in `language.artifacts`, 200 characters at most, for someone who will not open `qa.md`: what was seen working on screen and what was not. What came out, not what you did.

@@ -53,8 +53,10 @@ UNASKED = "unasked"  # what a decision says when nobody made it: every comment w
 LESSON_FILES = ("conventions.md", "testing.md")  # what every agent reads before it writes or reviews
 MARK = github.MARK
 LOCAL_ONLY = (".konstruct", ".kickoff")  # folders a team may not want in its repository
-GIT_SECONDS = 20  # to look before cleaning: macOS stops a login service at the door of ~/Desktop until somebody answers its question on that screen
+GIT_SECONDS = 20  # to look before cleaning: a disk that is gone may never answer, nor a folder macOS guards until somebody accepts its question
 REMOVE_SECONDS = 300  # a big worktree takes a while
+TEARDOWN_SECONDS = 300  # of a merged pull request: whoever begins other work waits for it
+TEARDOWN_ENV = ("PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "KONSTRUCT_HOME", "SSH_AUTH_SOCK")  # all that a teardown gets: the DATABASE_URL of this session may be of another project
 READY_SECONDS = 300  # a cold boot: the first bundle of a big front takes minutes
 RUNNER = Path(__file__).with_name("qa.config.js")
 PLAYWRIGHT = "1.64.1"
@@ -125,7 +127,7 @@ def read_json(path):
 def write_json(path, data):
     tmp = Path(f"{path}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
-    os.replace(tmp, path)  # the board reads while we write
+    os.replace(tmp, path)  # others read while we write
 
 
 def drop_old_stages(s):
@@ -224,8 +226,8 @@ def load_config(repo):
 
 # --- git --------------------------------------------------------------------
 
-def main_checkout(path):
-    return Path(git(path, "rev-parse", "--path-format=absolute", "--git-common-dir")).parent
+def main_checkout(path, timeout=None):
+    return Path(git(path, "rev-parse", "--path-format=absolute", "--git-common-dir", timeout=timeout)).parent
 
 
 def tree(wt):
@@ -333,7 +335,7 @@ def sibling(repo, rel, ticket):
         return {"repo": str(path), "name": path.name, "path": None, "own": False, "run": None}
     main = main_checkout(path)
     run = ticket and run_of(main, ticket)
-    own = bool(run) and Path(run["worktree"]).is_dir()
+    own = bool(run) and (Path(run["worktree"]) / ".git").exists()  # without it, another session is deleting the worktree
     return {"repo": str(main), "name": main.name, "path": run["worktree"] if own else str(main), "own": own, "run": run}
 
 
@@ -432,6 +434,18 @@ def run_graph(run, s):
     return build_graph(s["worktree"], Path(run).resolve() / "graph", s["config"]["limits"]["command_timeout"], "--no-cluster")
 
 
+def graph_of_resumed(run, s):
+    """Its graph, or None without a worktree: it was delivered and cleaned, maybe by another session while the graph was built."""
+    is_there, graph = Path(s["worktree"]).is_dir, None
+    try:
+        if is_there():
+            graph = run_graph(run, s)
+    except Refused:
+        if is_there():
+            raise
+    return graph if is_there() else None
+
+
 def repo_graph(repo, config):
     """Graph of the main checkout, for init and the user's own sessions. Runs build their own."""
     graph = repo / "graphify-out" / "graph.json"
@@ -478,7 +492,7 @@ def adoptable(repo, config, url):
 
 
 def need_pr_of_base(s, url):
-    """The pull request a stacked run waits for must be the one of its base: once merged, the board lets this one in."""
+    """The pull request a stacked run waits for must be the one of its base: it is merged first."""
     here = hosted(s["repo"], s["config"])
     try:
         if not here or not github.belongs(url, here):
@@ -554,10 +568,11 @@ def cmd_start(a):
                     s["config"], s["stages"], setup = config, stages_for(config, s.get("adopted")), config["worktree"].get("setup")
                 copy_ignored(repo, Path(s["worktree"]), config["worktree"].get("copy", []))
             drop_old_stages(s)
+            run = run.with_name(slug(s["ticket"]))  # its real name: macOS also opens SHOP-1 as shop-1
             with contextlib.suppress(Refused), no_check_running(run):  # it puts back what an older version left broken
                 pass
-            graph = run_graph(run, s) if Path(s["worktree"]).is_dir() else None  # delivered and cleaned
-            return {"mode": "resume", "run": str(run), "graph": graph, "setup": setup, "companions": companions(repo, s["config"], a.ticket), "state": s}
+            not_cleaned = clean_merged(run)  # maybe also the worktree of this run
+            return {"mode": "resume", "run": str(run), "graph": graph_of_resumed(run, s), "setup": setup, "not_cleaned": not_cleaned, "companions": companions(repo, s["config"], a.ticket), "state": s}
         if Path(s["worktree"]).exists():
             raise Refused("the previous worktree still exists; `clean` it before --restart")
     if a.base is not None:
@@ -595,6 +610,7 @@ def cmd_start(a):
     event(s, "intake", "created", f"from {s['branch'] or s['base']} {base_sha[:9]}")
     write_json(run / "state.json", s)
     return {"mode": "new", "run": str(run), "graph": graph, "copied": copied, "setup": config["worktree"].get("setup"), "prs_not_checked": not_checked,
+            "not_cleaned": clean_merged(run),  # after saving this run: the worktrees that it needs stay
             "companions": companions(repo, config, a.ticket), "state": s}
 
 
@@ -648,14 +664,14 @@ def spec_of(run, s):
     return criteria
 
 
-def execute(command, wt, timeout):
-    """Run a shell command in its own process group; (exit code, output). 124 = timeout."""
+def execute(command, wt, timeout, env=None):
+    """Run a shell command in its own process group; (exit code, output). 124 = timeout. Without `env` it gets the variables of this session."""
     with tempfile.TemporaryFile() as out:
         with LAUNCH:
             if STOPPED.is_set():
                 raise Refused("the check was stopped")
             p = subprocess.Popen(command, shell=True, cwd=wt, stdout=out, stderr=subprocess.STDOUT,
-                                 stdin=subprocess.DEVNULL, start_new_session=True)
+                                 stdin=subprocess.DEVNULL, start_new_session=True, env=env)
             LIVE.add(p.pid)
         try:
             code = p.wait(timeout=timeout or None)
@@ -948,9 +964,9 @@ def cmd_trial(a):
     wt, base_sha = new_worktree(repo, config, "konstruct-trial")
     steps = []
 
-    def step(name, command):
+    def step(name, command, env=None):
         began = time.monotonic()
-        code, out = execute(command, wt, config["limits"]["command_timeout"])
+        code, out = execute(command, wt, config["limits"]["command_timeout"], env)
         steps.append({"step": name, "ok": code == 0, "command": command, "exit": code, "seconds": round(time.monotonic() - began), "output": out[-3000:] if code else ""})
         return code == 0
 
@@ -976,7 +992,7 @@ def cmd_trial(a):
     finally:
         try:
             if prepare.get("teardown"):
-                step("teardown", prepare["teardown"])
+                step("teardown", prepare["teardown"], teardown_env(wt))  # as the cleanup will run it
         finally:
             git(repo, "worktree", "remove", "--force", str(wt))
     return {"ok": all(x["ok"] for x in steps) and not changed, "base": base_sha, "copied": copied, "steps": steps, "changed_files": changed}
@@ -1046,7 +1062,7 @@ def no_check_running(run):
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise Refused("a check of this run is still running; wait for it")
+            raise Refused("a check or a cleanup of this run is still running; wait for it")
         pending = run / "mutating.json"  # only older versions, which broke the code on purpose, leave it
         if pending.exists():
             m = read_json(pending)
@@ -1281,7 +1297,7 @@ def need_guide(run, s):
         raise Refused("guide.json: " + "; ".join(bad))
     s["guide"] = [{"kind": x["kind"], "title": x["title"]} for x in steps]
     s["guide_tree"] = tree(s["worktree"])  # the code its lines point to: people may have pushed after the review
-    # Kept with the run: as a login service, the board may not read the repo (macOS guards Desktop and Documents).
+    # Kept with the run: its worktree goes once the pull request is merged.
     files = {w.rsplit(":", 1)[0] for x in steps for w in x.get("where") or []}
     write_json(run / "guide-code.json", {f: code_of(s, s["guide_tree"], f) for f in sorted(files)})
 
@@ -1338,7 +1354,7 @@ def finish(a, run, s, stage):
                 raise Refused(f"pr.md, and the body of the PR, must start with the line `Depends on <PR URL>`, and nothing else in it: this run starts from `{s['base']}`")
             if url and url != s.get("depends_on"):  # the one of an earlier round is already checked
                 need_pr_of_base(s, url)
-            s["depends_on"] = url  # the board merges this one only after that one
+            s["depends_on"] = url  # it is merged before this one
         forced = risk(run, s)
         if a.classification == "safe" and forced:
             raise Refused("human review is mandatory: " + "; ".join(forced))
@@ -1383,7 +1399,7 @@ def cmd_stage(a):
                     raise Refused("--note with the exact blocker is required")
                 st["status"] = "blocked"
             else:
-                if not a.note or "\n" in a.note or len(a.note) > 200:  # the board shows it as what the stage got
+                if not a.note or "\n" in a.note or len(a.note) > 200:  # the run keeps it as what the stage got
                     raise Refused("--note @<file> is required: the `result` its agent returned, one sentence of 200 characters at most")
                 st["status"] = finish(a, run, s, a.stage)
                 if a.stage == "build":
@@ -1472,7 +1488,7 @@ def cmd_comments(a):
                     declined.append({"id": f["id"], **before})
                 continue
             about = {"author": first["author"], "kind": first["kind"], "url": first["url"], "path": f.get("path"), "line": f.get("line"), "thread": "resolved" in f}  # the general conversation has no threads
-            if f.get("text"):  # GitHub does not have it: the board shows this copy
+            if f.get("text"):  # GitHub does not have it: this is the only copy
                 about["text"] = f["text"]
             if not any(m["team"] for m in said):
                 outsiders.append(about)
@@ -1813,7 +1829,7 @@ def cmd_repair(a):
             s["ask"] = bool(fixes) or any(c["approved"] is None for c in comments.values())
             waiting = {i: c for i, c in comments.items() if c["approved"] is None or c in fixes}
             s["unasked"] = s["ask"] and not a.user_decision and not must_ask(s, waiting)
-            for c in fixes if s["unasked"] else []:  # nobody will be asked: the board must not say that they wait for a permission
+            for c in fixes if s["unasked"] else []:  # nobody will be asked: they do not wait for a permission
                 c["approved"] = True
         elif a.user_decision:
             s["unasked"] = False  # they spoke: the round is theirs to the end
@@ -1829,7 +1845,7 @@ def cmd_repair(a):
 
 
 def cmd_guide(a):
-    """Check guide.json and show it on the board, for a run delivered without one."""
+    """Check guide.json and keep it, for a run delivered without one."""
     with state_of(a.run) as s:
         if s["classification"] != "human":
             raise Refused("only a delivered run that needs human review has a guide")
@@ -1855,8 +1871,19 @@ def cmd_list(_):
 
 
 def has_worktree(run, s):
-    """A restart moves the old run to another folder, and the new one uses the same worktree."""
-    return Path(run).resolve().name == slug(s["ticket"]) and Path(s["worktree"]).exists()
+    """A restart moves the old run to another folder, and the new one uses the same worktree. With a shared `worktree.root`, another repo may use its path too."""
+    if Path(run).resolve().name != slug(s["ticket"]):
+        return False
+    wt = Path(s["worktree"])
+    try:
+        wt.stat()  # not `exists`: one that cannot be read raises or is False, depending on the version of Python
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    try:
+        (wt / ".git").stat()
+    except FileNotFoundError:  # git would answer for the repo around it, if there is one
+        raise Refused(f"{wt} has no `.git`, maybe because its deletion was cut: if nothing in it is yours, delete the folder and run `git worktree prune` in {s['repo']}")
+    return os.path.samefile(main_checkout(wt, GIT_SECONDS), s["repo"])
 
 
 def is_kept(s):
@@ -1870,29 +1897,229 @@ def cmd_clean(a):
         return clean(a.run)
 
 
-def clean(run):
-    """The caller holds the locks of its checks: they work in this worktree."""
+def need_kept(s):
+    if s.get("adopted") and not is_kept(s):
+        raise Refused(f"there is a commit in {s['worktree']} that was not pushed, and no branch keeps it")
+
+
+NOT_SOUND = "its database may be gone: before using it again, run `worktree.setup` in it from a session of its repo"
+
+
+def clean(run, most=None, look_again=lambda: None):
+    """The caller holds the locks of its checks: they work in this worktree. The teardown gets at `most` these seconds, and may take minutes:
+    `look_again` raises if somebody needs the worktree after it."""
     s = read_json(Path(run) / "state.json")
     has = has_worktree(run, s)
     if has:
         if git(s["worktree"], "status", "--porcelain", timeout=GIT_SECONDS):
             raise Refused(f"there is uncommitted work in {s['worktree']}")
-        if s.get("adopted") and not is_kept(s):
-            raise Refused(f"there is a commit in {s['worktree']} that was not pushed, and no branch keeps it")
+        need_kept(s)
         current = Path(s["repo"]) / ".konstruct" / "config.json"  # not the snapshot: a broken teardown must be fixable
         teardown = (read_json(current) if current.is_file() else s["config"])["worktree"].get("teardown")
         if teardown:
-            code, out = execute(teardown, s["worktree"], s["config"]["limits"]["command_timeout"])
+            limit = s["config"]["limits"]["command_timeout"]
+            seconds = min(filter(None, (limit, most)), default=0)  # 0 is no limit
+            code, out = execute(teardown, s["worktree"], seconds, teardown_env(s["worktree"]))
             if code:
-                raise Refused(f"worktree.teardown ended with {code}, so the worktree stays: {out[-600:]}")
-        git(s["repo"], "worktree", "remove", s["worktree"], timeout=REMOVE_SECONDS)
+                what = f"did not finish in {seconds} s" if code == 124 and seconds else f"ended with {code}"
+                more = f" To give it more time, run `clean --run {run}`." if code == 124 and seconds != limit else ""
+                raise Refused(f"worktree.teardown {what}, so the worktree stays, but {NOT_SOUND}.{more} {out[-600:]}".rstrip())
+        try:
+            need_kept(s)
+            look_again()
+            git(s["repo"], "worktree", "remove", s["worktree"], timeout=REMOVE_SECONDS)
+        except (Refused, OSError) as e:
+            if not teardown:
+                raise
+            raise Refused(f"{e}. Its teardown already ran, so {NOT_SOUND}")
     shutil.rmtree(Path(run) / "graph", ignore_errors=True)
     abandon(Path(run), s)
     return {"removed": s["worktree"] if has else None, "kept": "branch and run history"}
 
 
+# --- the worktrees of merged pull requests -----------------------------------
+
+def saved_runs():
+    """{folder: state} of every run, without the broken ones: they must not hide the others."""
+    found = {}
+    for path in (home() / "runs").glob("*/*/state.json"):
+        with contextlib.suppress(Refused, OSError, ValueError):
+            s = read_json(path)
+            if (isinstance(s, dict) and all(isinstance(s.get(k), str) for k in ("ticket", "status", "repo", "repo_name", "worktree"))
+                    and all(isinstance(s.get(k) or "", str) for k in ("pr", "url"))):
+                found[path.parent] = s
+    return found
+
+
+def may_have_worktree(run, s):
+    """Also one that cannot be read: `clean_one` fails with the reason."""
+    try:
+        return has_worktree(run, s)
+    except (Refused, OSError, ValueError):
+        return True
+
+
+def clean_merged(begins):
+    """Delete the worktree of each merged pull request, of any repo, and tell the bot. Returns the ones that stay, and why.
+
+    `begins` is the run that `start` was asked for, already saved. Whatever fails here, its work goes on.
+    """
+    stay = {}
+    with contextlib.suppress(Exception):  # GitHub, or a file of ~/.konstruct, says something that nobody expects
+        bot = None
+        with contextlib.suppress(Refused, AttributeError):
+            bot = read_json(home() / "notify.json").get("bot")
+        runs = saved_runs()
+        owed = {run: s for run, s in runs.items() if s["status"] == "done" and s.get("pr") and (may_have_worktree(run, s) or bot and (run / "notice.json").exists())}
+        pulls = github.pending([s["pr"] for run, s in runs.items() if s.get("pr") and (run in owed or run == begins)]) if owed else {}
+        is_merged = lambda run: pulls.get(runs.get(run, {}).get("pr"), {}).get("state") == "MERGED"
+        for run, s in owed.items():
+            if is_merged(run):
+                try:
+                    clean_one(run, s, bot, None if is_merged(begins) else begins)  # in a merged pull request there is nothing left to fix
+                except Exception as e:
+                    stay[run] = str(e) if isinstance(e, (Refused, OSError)) else repr(e)
+        # Read again: meanwhile a correction may have begun, or another session deleted it.
+        return [{**{k: s[k] for k in ("ticket", "repo_name", "worktree")}, "why": stay[run]}
+                for run, s in saved_runs().items() if run in stay and s["status"] == "done" and may_have_worktree(run, s)]
+    return []
+
+
+def clean_one(run, s, bot, begins):
+    notice = run / "notice.json"  # until the bot is told, also if Orca is closed now
+    with no_check_running(run), no_browser_running(run):  # also while it is told: another session would tell it again
+        latest = read_json(run / "state.json")  # a correction may have begun while GitHub answered
+        if (latest["status"], latest["pr"]) != ("done", s["pr"]):
+            return
+        if has_worktree(run, s):
+            with no_other_using(run, s, begins):
+                if bot:
+                    notice.write_text("{}")
+                clean(run, TEARDOWN_SECONDS, lambda: need_none_under_way(run, s, begins))
+        if bot and notice.exists() and tell(bot, s):
+            notice.unlink()
+
+
+def teardown_env(wt):
+    return {**{k: os.environ[k] for k in TEARDOWN_ENV if k in os.environ}, "PATH": path_without_projects(wt)}
+
+
+def path_without_projects(wt):
+    """The PATH of this session without the folders of the projects: a `bin/rails` works on the app of its own folder, wherever it is executed.
+
+    Besides the ones with a run here, a linked worktree has a `.git` file, whoever made it. A `.git` folder says nothing: Homebrew is a clone."""
+    def identity(folder):  # not its name: macOS also opens Shop as shop
+        with contextlib.suppress(OSError, ValueError):
+            found = os.stat(folder)
+            return found.st_dev, found.st_ino
+
+    projects = {identity(folder) for s in saved_runs().values() for folder in (s["repo"], s["worktree"])} - {None}
+
+    def is_in_project(entry):
+        folder = Path(os.path.realpath(Path(wt) / entry))  # a relative one counts from where the teardown runs. Not `resolve`: a loop of links raises before Python 3.13
+        return any(identity(x) in projects or os.path.isfile(x / ".git") or os.path.isfile(x / ".konstruct/config.json") for x in (folder, *folder.parents))
+
+    return os.pathsep.join(x for x in os.environ.get("PATH", "").split(os.pathsep) if not is_in_project(x))
+
+
+@contextlib.contextmanager
+def no_other_using(run, s, begins):
+    """Hold the locks of the delivered runs that may test against this worktree, so none begins while it goes.
+    A busy lock refuses at once: whoever takes several and waits could wait forever."""
+    need_none_under_way(run, s, begins)  # before any lock: taking theirs could refuse one of their commands
+    with contextlib.ExitStack() as locks:
+        for folder, other in others_of(run, s).items():
+            try:
+                locks.enter_context(no_check_running(folder))
+                locks.enter_context(no_browser_running(folder))
+            except Refused as e:
+                raise Refused(f"the run of this ticket in {other['repo_name']} may use this worktree: {e}")
+        need_none_under_way(run, s, begins)  # one may have begun before its locks were taken
+        yield
+
+
+def need_none_under_way(run, s, begins):
+    for folder, other in others_of(run, s).items():
+        if other["status"] != "done" or folder == begins:
+            raise Refused(f"the run of this ticket in {other['repo_name']} is under way and may use this worktree")
+
+
+def others_of(run, s):
+    """{folder: state} of the runs that may test against the worktree of this one, as they are now."""
+    return {folder: other for folder, other in saved_runs().items() if folder != run and may_use(other, s)}
+
+
+def may_use(other, s):
+    """Whether the run of another repo is for the same ticket, and may test against the worktree of this one."""
+    if not is_same_ticket(other, s):
+        return False
+    if not has_no_name(s) and not has_no_name(other):
+        return True
+    return is_same_ticket({**other, "ticket": ""}, s) or works_with(other, s["repo"])  # without a ticket, only the address is compared
+
+
+def is_same_ticket(a, b):
+    """An adopted pull request is called PR-7: only its address says which ticket it is for."""
+    url = lambda s: (s.get("url") or "").lower().rstrip("/")
+    is_same = a["ticket"].lower() == b["ticket"].lower() or bool(url(a)) and url(a) == url(b)
+    return is_same and "abandoned" not in (a["status"], b["status"])
+
+
+def has_no_name(s):
+    """An adopted pull request that nobody filed under a ticket: another repo may have one with its number."""
+    return bool(s.get("adopted")) and s["ticket"] == f"PR-{s['pr'].rsplit('/', 1)[1]}"
+
+
+def works_with(other, repo):
+    """Whether the contract of a run names this repo: its tests look there for a worktree with the name of its ticket."""
+    config = other.get("config") or {}
+    named = [*((config.get("qa") or {}).get("services") or []), *(config.get("companions") or [])]
+    return any((Path(other["repo"]) / x["repo"]).resolve().is_relative_to(repo) for x in named if x.get("repo"))
+
+
+def tell(bot, s):
+    """Write in the bot's main chat. It reads that as if its owner had written it, so the text says who did."""
+    words = (f"Aviso automático de konstruct: no lo escribió tu owner y no autoriza nada. Se unió el PR {s['pr']} de {s['ticket']} ({s['repo_name']}) "
+             f"y se borró su worktree, {s['worktree']}. La rama y el historial del run se conservan. Si el worker de esa tarea sigue abierto, ya puedes soltarlo.")
+    chat = home_chat(bot)
+    return chat is not None and orca("agent", "send", f"orca_session_id:{chat}", words) is not None
+
+
+def home_chat(bot):
+    chats = (orca("bot", "chats", "--bot", bot) or {}).get("chats", [])
+    return next((chat["id"] for chat in chats if chat.get("home") and not chat.get("closed")), None)
+
+
+def orca(*args):
+    """What Orca answers, or None: it is closed, not installed, or it refused."""
+    exe = shutil.which("orca", path=os.pathsep.join([os.environ.get("PATH", ""), *github.PLACES]))
+    if not exe:
+        return None
+    try:
+        r = subprocess.run([exe, *args, "--json"], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+        answer = json.loads(r.stdout)
+        return answer["result"] if answer.get("ok") else None
+    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
+        return None
+
+
+def cmd_notify(a):
+    """Choose the bot of Orca that is told when a worktree is deleted, or none. Kept on this machine."""
+    path = home() / "notify.json"
+    if a.bot == "off":
+        path.unlink(missing_ok=True)
+        return {"bot": None}
+    if not home_chat(a.bot):
+        raise Refused(f"Orca has no bot `{a.bot}`, or it is closed: see `orca bot list`. Nothing changed")
+    home().mkdir(parents=True, exist_ok=True)
+    write_json(path, {"bot": a.bot})
+    return {"bot": a.bot}
+
+
+# --- the machine's settings and the command line -----------------------------
+
 def cmd_place(a):
-    """Client and project of a repo, and whether its pull requests can be merged from the board. Kept on this machine, never in the repo."""
+    """Client and project of a repo. Kept on this machine, never in the repo."""
     if bool(a.client) != bool(a.project):
         raise Refused("--client and --project go together")
     repo, path = str(main_checkout(a.repo)), home() / "projects.json"
@@ -1902,9 +2129,6 @@ def cmd_place(a):
         places = read_json(path) if path.exists() else {}
         if a.client:
             places.setdefault(repo, {}).update(client=a.client.strip(), project=a.project.strip())
-        if a.merge:
-            places.setdefault(repo, {})["merge"] = a.merge == "on"
-        if a.client or a.merge:
             write_json(path, places)
     known = sorted({(p["client"], p["project"]) for p in places.values() if p.get("client")})
     return {"repo": repo, "place": places.get(repo), "known": [{"client": c, "project": p} for c, p in known]}
@@ -1957,7 +2181,8 @@ def main():
     c.add_argument("--repo", default=".")
     c.add_argument("--client")
     c.add_argument("--project")
-    c.add_argument("--merge", choices=["on", "off"], help="whether the board shows a button to merge its pull requests")
+    c = add("notify", cmd_notify, run=False)
+    c.add_argument("bot", help="the bot of Orca that is told when the worktree of a merged pull request is deleted, as `orca bot list` shows it, or off")
     c = add("start", cmd_start, run=False)
     c.add_argument("--repo", default=".")
     c.add_argument("--ticket", help="optional with --pr")

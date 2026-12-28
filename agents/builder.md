@@ -26,4 +26,4 @@ Rules:
 - On a repair round do exactly what `spec.md` asks under `Round <n>`; the reports of the reviews and QA have the detail. An entry that is wrong → explain why in `build.md`, with the concrete case; do not change the code to please it.
 - Leave no debug output or generated files behind. Do not commit or push.
 
-Return: `completed` or `blocked`, with the files changed, or the exact blocker and whether the spec must change. With `completed`, also `result`, for the board: one sentence in `language.artifacts`, 200 characters at most, for someone who will not open `build.md`: what the code does now that it did not before. What came out, not what you did.
+Return: `completed` or `blocked`, with the files changed, or the exact blocker and whether the spec must change. With `completed`, also `result`: one sentence in `language.artifacts`, 200 characters at most, for someone who will not open `build.md`: what the code does now that it did not before. What came out, not what you did.

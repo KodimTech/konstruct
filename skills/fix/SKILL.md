@@ -2,7 +2,7 @@
 name: fix
 description: Attends the review comments and the failed CI checks of an open pull request, konstruct's or somebody else's, or makes what the user's own review of a delivered one asks for, with konstruct's subagents - each one is judged, and what holds is fixed and reviewed. Use when the user asks to attend, answer or fix the comments or the red CI of a pull request with konstruct, or to correct a delivered ticket after their review. Not for building a ticket - that is konstruct:run.
 argument-hint: "<ticket ID or pull request URL> [comments.md] [language of the replies] [or what to fix after your review]"
-allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/konstruct.py" *), Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/board.py" *)
+allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/konstruct.py" *)
 ---
 
 # konstruct fix
@@ -22,7 +22,7 @@ The reference files are in `${CLAUDE_PLUGIN_ROOT}/skills/run/references/`.
    - `refused` because its worktree is gone and it names `--pr` with `--restart` → the correction cannot be resumed: tell the user and, if they agree, go on as `Somebody else's PR`, adding `--restart` to its step 1.
    - `setup` not null → run it inside the worktree, also with `mode: resume`: it had not finished. It fails → stop with its output; once `.konstruct/config.json` is fixed, the same command picks it up.
    - A stage left `running` may belong to another live session: ask the user before taking it over, then `stage <x> blocked --note @<file>` and start it again.
-3. `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/board.py" start` and give the user the URL it prints.
+   - `not_cleaned` not empty → `start` also deletes the worktrees of merged pull requests, of any repo, and could not delete these: tell the user, in one line each, which one stays and why, and continue.
 
 Then follow the section that applies:
 
@@ -35,7 +35,7 @@ Then follow the section that applies:
 
 A pull request that no run on this machine delivered: made by hand, or by a colleague's konstruct. konstruct adopts it to attend its comments and its failed checks, and never reviews or rewrites the rest.
 
-1. `K start --repo . --pr '<URL>'`, with `--ticket '<ID>' --url '<URL>'` when the user gave the ticket or the PR's title or branch names it. It creates a worktree at the PR's last commit, without a branch of its own. If a run here did deliver it, this resumes that run: go on with the section that applies to it. `refused` → it is closed, from a fork, of another repo or you cannot push to it: say so and stop. `setup` and the board, as in `Start`.
+1. `K start --repo . --pr '<URL>'`, with `--ticket '<ID>' --url '<URL>'` when the user gave the ticket or the PR's title or branch names it. It creates a worktree at the PR's last commit, without a branch of its own. If a run here did deliver it, this resumes that run: go on with the section that applies to it. `refused` → it is closed, from a fork, of another repo or you cannot push to it: say so and stop. `setup` and `not_cleaned`, as in `Start`.
 2. `intake` with `konstruct:intake` in mode `adopt` and the PR's URL. No `branch`: `done` when it returns.
 3. The user said what to fix, other than the CI → `The user's own review`, with their exact words, also when a cleaned run brought you here: the worktree is already up to date. Otherwise `Comments on a delivered PR`, from its step 2, with the rest of what they wrote. This PR has no spec: the one the first `repair` asks for, and its tests, cover only what is fixed. Give the reviewers the `base_sha` of the state, which is the PR as it was, so they look only at the fixes.
 4. At the end, say that konstruct did not review the rest of the PR, and that whoever has the branch checked out must pull.
@@ -54,8 +54,8 @@ The run is already `done` → its PR may have comments and failed CI checks, whi
      - Semaphore: `claude mcp add --transport http semaphore https://mcp.semaphoreci.com/mcp`, then `/mcp` to sign in.
      - CircleCI: `claude mcp add --transport http circleci-mcp-server https://mcp.circleci.com/v1/mcp`, then `/mcp` to sign in.
    - `checks_running` `true` → the CI has not finished, also with `checks` in `FAILURE`: another check failed first. Something is `pending` → go on, and say at step 6 that what fails later is for another round. Nothing is → `gh pr checks '<URL>' --watch`, for ten minutes at most, and `K comments` again; still running → say so and stop.
-   - `state` not `OPEN` → say so and offer `clean`. `outsiders` are comments from people without write access: show them to the user, nobody acts on them. `declined` are the ones the user left unfixed before: one line each at step 6. `unresolved` are threads already answered that are still open: with `thread_resolve`, offer to close them. `pending` empty → show the result, with the state of the CI, and stop, unless the user wants to close some of those (`K decide --user-decision @<file> --resolve '<id>'`, then step 8), or unless the user now wants a `declined` one: `K decide --user-decision @<file> --fix '<id>'` and go to step 4.
-3. Dispatch `konstruct:comment-judge` with the `graph` this step returned. Do not tell it who wrote what, nor your opinion. Then `K verdicts`; refused → give the judge the exact answer once more. Tell the user in one line how many hold, how many do not and that the board shows each one. Do not ask. `unasked` true → `Only Copilot wrote` takes the place of steps 6 and 7.
+   - `state` not `OPEN` → say so and, if its worktree is still there, offer `clean`. `outsiders` are comments from people without write access: show them to the user, nobody acts on them. `declined` are the ones the user left unfixed before: one line each at step 6. `unresolved` are threads already answered that are still open: with `thread_resolve`, offer to close them. `pending` empty → show the result, with the state of the CI, and stop, unless the user wants to close some of those (`K decide --user-decision @<file> --resolve '<id>'`, then step 8), or unless the user now wants a `declined` one: `K decide --user-decision @<file> --fix '<id>'` and go to step 4.
+3. Dispatch `konstruct:comment-judge` with the `graph` this step returned. Do not tell it who wrote what, nor your opinion. Then `K verdicts`; refused → give the judge the exact answer once more. Tell the user in one line how many hold and how many do not. Do not ask: step 6 shows each one. `unasked` true → `Only Copilot wrote` takes the place of steps 6 and 7.
 4. Something is `applies` or `other_fix`, or was approved by name → `K repair --pr-comments --reason @<file>`, then the whole line up to `security`, `review` and `qa`. Builder and spec writer get the IDs to fix from `state.json` → `comments`: `fix`, `reason` and, when there is one, the user's `decision`, which wins over both. `scope` is never coded here: it needs the user. Nothing to fix → step 6.
 5. Dispatch `konstruct:retro` with the IDs of this round. It closes when `K lessons` accepts its file.
 6. **Ask, once, for everything.** In `language.chat`, short, numbered:
@@ -79,15 +79,15 @@ Steps 4 and 5 as they are. Then, in place of steps 6 and 7, `K decide` with no o
 
 - Refused → the user decides this round after all: steps 6 and 7.
 - `push: true` → start `approve` and dispatch `konstruct:approver`. Nothing was fixed → the approver in mode `answers`. Then steps 8 and 9.
-- At the end tell the user, in `language.chat`: what was fixed and why, what was only answered, the rules written and where, that the board asks them to look at those fixes before merging, and each comment in `waiting` with your recommendation. What they answer about those → `K decide --user-decision @<file> --fix <IDs>`, as in step 7.
+- At the end tell the user, in `language.chat`: what was fixed and why, what was only answered, the rules written and where, that they should look at those fixes before merging, and each comment in `waiting` with your recommendation. What they answer about those → `K decide --user-decision @<file> --fix <IDs>`, as in step 7.
 
 A run left at this point says so on resume: `ask` true, the reviews `done` and `approve` pending → `permit` equal to `tree`: they already said yes, so do not ask again, go on from `push: true` in step 7. Otherwise, step 5 if this round has no `lessons`, or step 6 if it has; `unasked` true in `state.json` → `Only Copilot wrote` in its place.
 
 ## The user's own review
 
-Words after the ticket that are not just the path of a file or the language of the replies, on a run that is `done`: the user finished the review the board guides (`guide.json`) and says what to fix. They already decided, so there is no judge. Bring the worktree up to date as in step 1 of `Comments on a delivered PR`; there is none → `Somebody else's PR`, adding `--restart` to its step 1, and come back here with their words after its `intake`. Then record what changes the ticket in `brief.md`, and `repair --pr-comments --reason @<file> --user-decision @<file>`, with their exact words in the second. Give those words to every agent, then the whole line. Something they ask is unclear → ask before `repair`.
+Words after the ticket that are not just the path of a file or the language of the replies, on a run that is `done`: the user finished the review that `guide.json` guides and says what to fix. They already decided, so there is no judge. Bring the worktree up to date as in step 1 of `Comments on a delivered PR`; there is none → `Somebody else's PR`, adding `--restart` to its step 1, and come back here with their words after its `intake`. Then record what changes the ticket in `brief.md`, and `repair --pr-comments --reason @<file> --user-decision @<file>`, with their exact words in the second. Give those words to every agent, then the whole line. Something they ask is unclear → ask before `repair`.
 
-A delivered `human` run without `guide.json`, not `adopted` → offer to prepare it: `konstruct:approver` in mode `guide`. They asked for nothing of their own → then `Comments on a delivered PR`.
+A delivered `human` run without `guide.json`, not `adopted` → offer to prepare it: `konstruct:approver` in mode `guide`, and then show it as `The guide in the chat` of `line.md` says. They asked for nothing of their own → then `Comments on a delivered PR`.
 
 ## Finish
 

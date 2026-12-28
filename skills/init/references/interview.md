@@ -1,6 +1,6 @@
 # Interview
 
-Ask after detecting, so every question shows what was found and recommends an answer. Use AskUserQuestion, up to four questions at a time, in the user's language. One line per option on what changes in practice. Never ask what the repo or a previous answer already settles. Never offer merging: agents do not merge, and the button of the board is turned on with `/konstruct:board`, only when the user asks for it.
+Ask after detecting, so every question shows what was found and recommends an answer. Use AskUserQuestion, up to four questions at a time, in the user's language. One line per option on what changes in practice. Never ask what the repo or a previous answer already settles. Never offer merging: agents do not merge.
 
 ## Round 1: what is allowed
 
@@ -18,12 +18,12 @@ Every permission in `allow` gets an explicit `true` or `false` from the user: wh
 
 1. **New dependencies** (`rules.new_dependencies`): ask (recommended) · allowed when nothing else covers it · never.
 2. **Database migrations** (`rules.migrations`), only when the repo has them: ask (recommended) · allowed · never.
-3. **Fixes of Copilot's review comments** (`rules.copilot_fixes`): ask before each push (recommended) · allowed. With `allowed`, a round where Copilot alone wrote every comment is judged, fixed, reviewed and pushed without asking, and the board then asks for a look before merging; one word of a person in a thread and the user is asked as always. Say that it is not for a repo where people outside the team can open pull requests.
+3. **Fixes of Copilot's review comments** (`rules.copilot_fixes`): ask before each push (recommended) · allowed. With `allowed`, a round where Copilot alone wrote every comment is judged, fixed, reviewed and pushed without asking, and they are then told to look at it before merging; one word of a person in a thread and the user is asked as always. Say that it is not for a repo where people outside the team can open pull requests.
 4. **Language per action.** One question for the usual case: "everything in <detected or user's language>, with code and commits in English" (recommended), everything in English, or choose one by one. One by one → chat, artifacts (brief, spec, reports), PR, answers to PR comments (`replies`; without it, the PR's), commits, code comments, tracker comments. Store tags (`es`, `en`, `pt-BR`). Identifiers always follow the repo.
 
 ## Round 3: how it runs
 
-1. **Browser QA** (`qa.enabled`): say what kind of repo it is and with what evidence, and ask if its tickets need checking in a browser. An agent does it with Playwright, without opening anything on screen, and the videos stay on the board; what fails goes back to the builder. It adds minutes and one agent to each run with something to see. Yes when it has an interface (recommended), no otherwise; no interface at all → do not ask, it is `false`.
+1. **Browser QA** (`qa.enabled`): say what kind of repo it is and with what evidence, and ask if its tickets need checking in a browser. An agent does it with Playwright, without opening anything on screen, and the videos stay on this machine, with the run; what fails goes back to the builder. It adds minutes and one agent to each run with something to see. Yes when it has an interface (recommended), no otherwise; no interface at all → do not ask, it is `false`.
 2. **Services** (`qa.services`), when the answer is yes: show the table of what would start, from which repo and on which port, and ask if it is right. The API is another repo → confirm which.
 3. **Other repos** (`companions`), when there is evidence of one: show the relation, with its `path:line`, and what it does: which change here asks for a PR there, or which file of the other says what it offers.
 4. **Databases**, when the setup creates them: one per worktree, dropped when it is removed (recommended) · shared, one ticket at a time. Show the exact `setup` and `teardown`.
@@ -35,9 +35,11 @@ Every permission in `allow` gets an explicit `true` or `false` from the user: wh
 2. **Maximum size** (`human_review.max_lines`): 400 changed lines (recommended) · 200 · 800.
 3. **Repair rounds** (`limits.repair_rounds`): how many times agents may fix findings before stopping: 2 (recommended) · 1 · 3.
 
-## Round 5: where it goes on the board
+## Round 5: whose it is, and who is told
 
 **Client and project**: `python3 "<plugin>/scripts/konstruct.py" place --repo .` returns the current place and the ones already used. No place yet → ask for both in one question. Offer the known pairs that fit, and one inferred from the parent folders and the remote's organization (`~/work/Acme/store` → client Acme, project Store); say that several repos can share a project. Then `place --repo . --client '<client>' --project '<project>'`. It is saved in `~/.konstruct/`, on this machine only: never write a client's name in the repo.
+
+**A bot of Orca**, only when `orca` is installed and `~/.konstruct/notify.json` does not name one yet, or when the user asks to change it: each `/konstruct:run` and `/konstruct:fix` deletes the worktrees of merged pull requests, and a bot can be told of each one, to let go of its worker. Nobody (recommended) · the bot they name, as `orca bot list` shows it → `python3 "<plugin>/scripts/konstruct.py" notify '<bot>'`. `notify off` stops it. It is one for the whole machine, not for this repo.
 
 ## Round 6: what goes in the repo
 

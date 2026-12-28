@@ -54,6 +54,23 @@ class Trial(WithSetup):
         self.assertEqual(out["changed_files"], ["M calc.py"])
         self.assertIn("ended with 4\nboom", out["steps"][2]["output"])
 
+    def test_the_teardown_is_proven_as_the_cleanup_will_run_it(self):
+        """With what only this session has, it would work here and leave its database behind when the pull request is merged."""
+        drop = self.repo / "bin/drop-db"
+        drop.parent.mkdir()
+        drop.write_text(f"#!/bin/sh\ntouch {self.tmp}/ran\n")
+        drop.chmod(0o755)
+        self.env.update(APP_DB="shop_dev", PATH=f"{drop.parent}:{self.env['PATH']}")
+        self.config["worktree"]["setup"] = 'echo "$APP_DB" > .env.local'  # it does run in the session of whoever works there
+        for teardown, works in {'test -n "$APP_DB"': False, "drop-db": False, 'test "$(cat .env.local)" = shop_dev && test -d "$HOME"': True}.items():
+            with self.subTest(teardown):
+                self.config["worktree"]["teardown"] = teardown
+                self.save_config()
+                out = self.k("trial")
+                self.assertEqual([(x["step"], x["ok"]) for x in out["steps"]], [("setup", True), ("teardown", works)], "init proves another teardown than the one of the cleanup")
+                self.assertEqual(out["ok"], works)
+        self.assertFalse((self.tmp / "ran").exists(), "it ran the program of the main checkout, on its database")
+
     def test_a_taken_port_is_never_taken_for_the_worktree(self):
         server = "import http.server as h; s = h.HTTPServer(('127.0.0.1', 0), h.SimpleHTTPRequestHandler); print(s.server_port, flush=True); s.serve_forever()"
         other = subprocess.Popen([sys.executable, "-c", server], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, cwd=self.tmp)

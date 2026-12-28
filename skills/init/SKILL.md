@@ -1,6 +1,6 @@
 ---
 name: init
-description: Sets up a repository for konstruct. Detects stack, commands, tests, conventions and tracker from evidence, interviews the user about what agents may do, language per action and when a person must review, builds the graphify code graph and writes .konstruct/. Use before the first konstruct run in a repo, or to refresh or change that setup.
+description: Sets up a repository for konstruct. Detects stack, commands, tests, conventions and tracker from evidence, interviews the user about what agents may do, language per action and when a person must review, builds the graphify code graph and writes .konstruct/. Use before the first konstruct run in a repo, or to refresh or change that setup, the client and project of a repo, or the bot of Orca that is told when a worktree is deleted.
 argument-hint: "[what to change]"
 ---
 
@@ -20,7 +20,7 @@ The user asked for: $ARGUMENTS
 
 ## Steps
 
-1. **State.** Not a git repository → stop. Work in the main checkout, never in a linked worktree. `.konstruct/config.json` exists → this is an update: keep every recorded answer, detect again, show what drifted and ask only about that or about what the user asked to change. Never overwrite a document that a person edited: propose the change.
+1. **State.** Only the client and project or the bot of Orca to change → do that part of round 5 of `references/interview.md` and stop. Not a git repository → stop. Work in the main checkout, never in a linked worktree. `.konstruct/config.json` exists → this is an update: keep every recorded answer, detect again, show what drifted and ask only about that or about what the user asked to change. Never overwrite a document that a person edited: propose the change.
 2. **Existing docs.** Read `AGENTS.md`, `CLAUDE.md`, the files they link and the headings of `docs/`. What they already state gets linked, not copied. `.shipit/` exists → import it as `references/detection.md` says.
 3. **Graph** (required: without graphify, init stops), then **detection**, following `references/detection.md`. Use the graph as `${CLAUDE_PLUGIN_ROOT}/skills/run/references/code-map.md` says to find layers and exemplars, and confirm each one in source.
 4. **Interview**, following `references/interview.md`. Where the references say `<plugin>`, use `${CLAUDE_PLUGIN_ROOT}`.

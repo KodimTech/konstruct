@@ -95,14 +95,8 @@
     "copy": []
   },
   "qa": {
-    "enabled": true,
-    "services": [
-      {
-        "name": "board",
-        "run": "export KONSTRUCT_HOME=\"$(mktemp -d)\" GH_TOKEN=none; PYTHONPATH=tests python3 -c \"import json, os, pathlib; from support import page\nfor name, run in dict(started=page.STARTED, delivered=page.DELIVERED, attended=page.ATTENDED, fixing=page.FIXING).items():\n    folder = pathlib.Path(os.environ['KONSTRUCT_HOME'], 'runs/x', name); folder.mkdir(parents=True)\n    (folder / 'state.json').write_text(json.dumps(dict(run, ticket=name, title='Sample ' + name, worktree='/nonexistent')))\" && exec python3 scripts/board.py serve --port {board}",
-        "url": "http://localhost:{board}"
-      }
-    ]
+    "enabled": false,
+    "services": []
   },
   "companions": [],
   "unknown": []
