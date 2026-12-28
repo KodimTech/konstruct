@@ -180,13 +180,14 @@ const permissionItem = (run, { tone, title, about, file }) =>
     el('small', { class: 'go' }, 'Ver'),
   )
 
-// Whether comments have to be sent to the judge. Without GitHub's answer nobody knows if there are more.
+// Whether comments have to be sent to the judge. Without GitHub's answer nobody knows if there are more, nor here if a check failed again.
 export function commentsNotice(run) {
   const pull = pullOf(run)
   const comments = commentsOf(run)
   if (run.status === 'abandoned' || (pull && pull.state !== 'OPEN')) return null
   if (comments.some(comment => !comment.verdict)) return null
-  const text = unseenCount(run) ? lateText(run) : comments.length > 0 && judgedText(comments.length, pull)
+  const isAll = pull && !comments.some(comment => comment.kind === 'ci')
+  const text = unseenCount(run) ? lateText(run) : comments.length > 0 && judgedText(comments.length, isAll)
   return text ? el('p', { class: 'sent' }, text) : null
 }
 
@@ -196,7 +197,7 @@ function lateText(run) {
   return `${arrived} después de empezar esta ronda. Mándalos a revisar cuando termine.`
 }
 
-function judgedText(n, pull) {
+function judgedText(n, isAll) {
   const all = n === 1 ? 'el único leído ya tiene veredicto.' : `los ${n} leídos ya tienen veredicto.`
-  return pull ? `No hace falta mandar comentarios a revisar: ${all}` : capitalize(all)
+  return isAll ? `No hace falta mandar comentarios a revisar: ${all}` : capitalize(all)
 }

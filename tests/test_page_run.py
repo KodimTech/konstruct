@@ -127,6 +127,22 @@ answer([stepsOf(run).map(step => `${step.here ? '>' : ''}${step.name}:${step.sta
         self.check({**ready, "unasked": True}, pull("T1"), steps([name for name in FIX if name != "Dar tu permiso"], "done done done >running pending"),
                    says=["Paso 4 de 5", "revisar el PR y unirlo"], never=["tu permiso", "Qué apruebas"])
 
+    def test_a_judged_check_may_have_failed_again(self):
+        """The page is not told which runs fail now, so it cannot say that there is nothing to send."""
+        check = {**JUDGED, "kind": "ci", "author": "rspec", "verdict": "rejected", "approved": False, "round": None}
+        attended = {"T1": {**JUDGED, "approved": True}}
+        delivered = {**FIXED, "reasons": []}
+        nothing_to_send = "No hace falta mandar comentarios a revisar"
+        for name, run, says, never in (
+                ("only the check", {**delivered, "comments": {"ci-1": check}}, "El único leído ya tiene veredicto.", nothing_to_send),
+                ("and a thread", {**delivered, "comments": {**attended, "ci-1": check}}, "Los 2 leídos ya tienen veredicto.", nothing_to_send),
+                ("while it is fixed", {**FIXING, "comments": {"T1": JUDGED, "ci-1": check}}, "Los 2 leídos ya tienen veredicto.", nothing_to_send),
+                ("no check", delivered, f"{nothing_to_send}: el único leído ya tiene veredicto.", "El único leído")):
+            with self.subTest(name):
+                shown = self.draw("answer(show([args[0]], { r: args[1] }))", run, pull(*{"T1"} & {*run["comments"]}))
+                self.assertShows(shown, says)
+                self.assertHides(shown, never)
+
     def test_delivered(self):
         last = steps(LINE, "done done done done >changes")
         self.check(ATTENDED, pull("T1", "T2"), last, says=["Hay 2 comentarios sin revisar en el PR", "Mándalos a revisar", "/konstruct:fix T-1"])

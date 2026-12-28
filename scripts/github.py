@@ -12,6 +12,7 @@ URL = re.compile(r"https://([\w.-]+)/([\w.-]+)/([\w.-]+)/pull/(\d+)/?")
 # A login service starts with a bare PATH.
 PLACES = ["/opt/homebrew/bin", "/usr/local/bin", os.path.expanduser("~/.local/bin"), "/home/linuxbrew/.linuxbrew/bin"]
 FAILED = {"FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"}
+UNFINISHED = {None, "PENDING", "EXPECTED"}  # a CheckRun has no conclusion until it ends
 WHO = "author{login __typename} authorAssociation"
 MARK = "<!-- konstruct -->"  # ends every reply the approver posts, so it is not taken for a new comment
 TEAM = {"OWNER", "MEMBER", "COLLABORATOR"}  # write access
@@ -95,7 +96,9 @@ def checks(pr):
     # `run`: the link does not tell a new run from the last one, some checks always give the same or none. The time does, when an app reuses its check.
     failed = [{"name": c.get("name") or c.get("context"), "url": c.get("detailsUrl") or c.get("targetUrl"), "run": f"{c['id']} {c.get('completedAt') or c.get('createdAt')}"}
               for c in roll["contexts"]["nodes"] if (c.get("conclusion") or c.get("state")) in FAILED]
-    return {"state": roll["state"], "failed": failed, "total": roll["contexts"]["totalCount"]}
+    # With one in red the state of them all is FAILURE, also while others run. It still tells of the ones past the first 100.
+    running = roll["state"] in UNFINISHED or any((c.get("conclusion") or c.get("state")) in UNFINISHED for c in roll["contexts"]["nodes"])
+    return {"state": roll["state"], "running": running, "failed": failed, "total": roll["contexts"]["totalCount"]}
 
 
 def fetch(url, before):

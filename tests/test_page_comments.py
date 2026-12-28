@@ -69,6 +69,66 @@ answer([showAll(args[0]), textOf(args[0].lessons.map(lessonBox))].join(' '))""",
         self.assertHides(shown, "unasked", "aprobaste", "tu permiso")
 
 
+FLAKY = {"kind": "ci", "author": "rspec", "url": "https://ci/a", "seen": ["A T1", "B T1"], "verdict": "rejected", "approved": False,
+         "reason": "flaky, run it again", "evidence": ["calc.py:2"]}
+SEEN = {"name": "rspec", "url": "https://ci/b", "run": "B T1"}
+NEW = {"name": "rspec", "url": "https://ci/c", "run": "C T1"}
+SILENT = {"state": None, "threads": None, "talk": None, "checks": None, "error": "network"}  # GitHub never answered
+
+
+class Window(PageBase):
+    """«Comentarios del PR», as it is drawn: its header and its entries say the same."""
+
+    def window(self, failed=(), comments=None, last=None, **pull):
+        """What it shows and which entries start unfolded. `last`: the open threads that the list of runs knows of."""
+        run = {**ATTENDED, "comments": {"ci-1": FLAKY} if comments is None else comments}
+        pull = {"state": "OPEN", "threads": [], "talk": [], "checks": {"state": "FAILURE", "failed": failed, "total": 3}, **pull}
+        return self.js("""
+const { state } = await import('./model/state.js'), { drawComments } = await import('./views/comments.js'), [run, pull, last] = args
+state.pulls = { r: { state: pull.state || 'OPEN', open: 1, last } }
+const session = { run, pull, doc: new Fake('div'), toc: new Fake('div'), fresh: new Set(), unfolded: new Map() }
+drawComments(session, null)
+const entries = node => (node.tagName === 'DETAILS' ? [node] : (node.childNodes || []).flatMap(entries))
+answer([session.doc.text, entries(session.doc).map(entry => entry.open)])""", run, pull, last or {})
+
+    def test_a_check_that_failed_again_is_drawn_without_its_old_verdict(self):
+        """That verdict was for another run: next to the new link, it would tell that nobody has to look at it."""
+        old = "No procede", "flaky, run it again", "no se cambia el código", "calc.py:2"
+        for failed, links in (([NEW], ["https://ci/c"]), ([SEEN, NEW], ["https://ci/b", "https://ci/c"])):
+            shown, unfolded = self.window(failed)
+            self.assertShows(shown, "Por revisar (1)", "rspec", *links)
+            self.assertHides(shown, *old)
+            self.assertEqual(unfolded, [True])
+        for pull, link in (({"failed": [SEEN]}, "https://ci/b"), ({}, "https://ci/a"), (SILENT, "https://ci/a")):
+            shown, unfolded = self.window(**pull)
+            self.assertShows(shown, "No proceden (1)", link, *old)
+            self.assertEqual(unfolded, [False])
+        # In a thread, what the judge read is still there, above the new message: its verdict stays.
+        shown, unfolded = self.window(comments={"T1": {**FLAKY, "kind": "person", "seen": ["a"]}}, threads=[thread("T1", said("a"), said("b", body="I still see it"))])
+        self.assertShows(shown, "Por revisar (1)", "I still see it", *old)
+        self.assertEqual(unfolded, [False])
+
+    def test_its_header_counts_what_waits_for_the_judge(self):
+        """The list of runs knows only of threads: the window has everything in front."""
+        talk = [{**said("G"), "author": "ana"}]
+        late = {"threads": [thread("T9", said("x"))], "last": {"T9": "x"}}
+        for name, wanted, others, given in (
+                ("failed again", "1 sin revisar", ["Atendidos"], {"failed": [NEW]}),
+                ("and a thread", "2 sin revisar", ["Atendidos", "1 sin revisar"], {"failed": [NEW], **late}),
+                ("nothing judged yet", "1 sin revisar", ["Sin hilos pendientes"], {"comments": {}, "talk": talk}),
+                ("nothing new", "Atendidos", ["sin revisar"], {"failed": [SEEN]}),
+                ("the user has to answer first", "Espera tu respuesta", ["sin revisar", "Atendidos"], {"failed": [NEW], "comments": {"ci-1": {**FLAKY, "approved": None}}}),
+                ("only the list could be read", "1 sin revisar", ["Atendidos"], {**SILENT, "last": {"T9": "x"}}),
+                # Nobody can attend what is left in a closed pull request.
+                ("merged", "Sin hilos pendientes", ["sin revisar"], {"comments": {}, "talk": talk, "state": "MERGED"}),
+                ("closed", "Sin hilos pendientes", ["sin revisar"], {"comments": {}, "talk": talk, "state": "CLOSED"}),
+                ("merged in red", "Atendidos", ["sin revisar"], {"failed": [NEW], "state": "MERGED"})):
+            with self.subTest(name):
+                shown, _ = self.window(**given)
+                self.assertShows(shown, wanted)
+                self.assertHides(shown, *others)
+
+
 class Threads(PageBase):
     def test_grouped_by_verdict(self):
         live = {"threads": [thread("new", said("a")), thread("fixed", said("b"), said("c", body="Done.\n\n<!-- konstruct -->")), thread("again", said("d"), said("e")),
@@ -89,6 +149,31 @@ answer([ids(groupComments(pull, judged)), ids(groupComments({ error: 'network' }
 const { groupComments } = await import('./model/comments.js')
 answer([{ threads: [], talk: [] }, { error: 'network' }].map(pull => groupComments(pull, args[0]).map(([title, threads]) => [title, threads.map(thread => thread.comments[0].body)])))""", judged)
         self.assertEqual(got, [[["Proceden", ["Este check falló. https://ci/1"]]]] * 2)
+
+    def test_a_check_that_failed_again_waits_for_the_judge(self):
+        """Its verdict was for the runs the judge saw. Each run GitHub gives now is shown with its own link."""
+        def failed(run, link, name="rspec"):
+            return {"name": name, "url": link and f"https://ci/{link}", "run": run}
+
+        judged = {"ci-1": {"kind": "ci", "author": "rspec", "url": "https://ci/a", "seen": ["A T1", "B T1"], "verdict": "rejected", "reason": "flaky"}}
+        saved = [["No proceden", ["rspec https://ci/a"]]]
+        cases = {
+            "another run": ([failed("C T1", "c")], [["Por revisar", ["rspec https://ci/c"]]]),
+            "the same link, later": ([failed("A T2", "a")], [["Por revisar", ["rspec https://ci/a"]]]),
+            "one job seen and one new": ([failed("A T1", "a"), failed("C T1", "c")], [["Por revisar", ["rspec https://ci/a", "rspec https://ci/c"]]]),
+            "a new one without a link": ([failed("D T1", None)], [["Por revisar", ["rspec"]]]),
+            "only one the judge saw": ([failed("B T1", "b")], [["No proceden", ["rspec https://ci/b"]]]),
+            "only another check, not judged": ([failed("E T1", "e", name="lint")], saved),
+            "none fails now": ([], saved)}
+        pulls = {name: {"threads": [], "talk": [], "checks": {"state": "FAILURE", "failed": runs, "total": 3}} for name, (runs, _) in cases.items()}
+        pulls |= {"no CI": {"threads": [], "talk": [], "checks": None}, "no GitHub": {"error": "network"}}
+        got = self.js("""
+const { groupComments } = await import('./model/comments.js'), [pulls, judged] = args
+const told = ({ author, body }) => [author, ...(body.match(/https:\\S+|null|undefined/g) || [])].join(' ')
+answer(Object.fromEntries(Object.entries(pulls).map(([name, pull]) =>
+  [name, groupComments(pull, judged).map(([title, threads]) => [title, threads.flatMap(thread => thread.comments.map(told))])])))""", pulls, judged)
+        for name in pulls:
+            self.assertEqual(got[name], cases[name][1] if name in cases else saved, name)
 
     def test_which_start_unfolded(self):
         """Among all the comments, only what still needs the person; in the code, every open thread."""

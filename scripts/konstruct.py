@@ -1491,7 +1491,7 @@ def cmd_comments(a):
         event(s, "approve", "comments", f"{len(items)} pending")
         write_json(run / "comments.json", items)
         graph = run_graph(run, s)
-    return {"state": "OPEN", "checks": (pr.get("checks") or {}).get("state"), "pending": [{"id": i["id"], **known[i["id"]]} for i in items], "answered": answered, "unresolved": unresolved, "reply_language": s["reply_language"],
+    return {"state": "OPEN", "checks": (pr.get("checks") or {}).get("state"), "checks_running": (pr.get("checks") or {}).get("running", False), "pending": [{"id": i["id"], **known[i["id"]]} for i in items], "answered": answered, "unresolved": unresolved, "reply_language": s["reply_language"],
             "declined": declined, "outsiders": outsiders, "not_taken": unused, "file": str(run / "comments.json"), "graph": graph}
 
 

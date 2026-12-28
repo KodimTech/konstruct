@@ -131,6 +131,34 @@ class PrComments(Published):
         self.repair("--pr-comments")
         self.assertEqual(self.k("show")["comments"][check["id"]]["round"], 1)
 
+    def test_says_if_a_check_is_still_running(self):
+        """Also when another one has already failed: the state of them all is then FAILURE."""
+        def job(conclusion):
+            return {"name": "e2e", "conclusion": conclusion, "detailsUrl": "https://ci/9", "id": "j", "completedAt": conclusion and "T1"}
+
+        def status(state):
+            return {"context": "deploy", "state": state, "targetUrl": None, "id": "s", "createdAt": "T1"}
+
+        def read(*others, failed=(("rspec", "https://ci/1", "a", "T1"),), state="FAILURE"):
+            self.publish(commits=github.failing(*failed, others=others, state=state))
+            out = self.k("comments")
+            return [c["author"] for c in out["pending"] if c["kind"] == "ci"], out["checks"], out.get("checks_running")
+
+        self.assertEqual(read(job(None)), (["rspec"], "FAILURE", True))
+        judged = next(i for i in self.k("show")["comments"] if i.startswith("ci-"))
+        self.artifact("verdicts.json", [self.t1, self.t2, self.general, {**self.t2, "id": judged, "reason": "flaky"}])
+        self.k("verdicts")
+        self.decide("it is flaky")
+        for other in (job(None), status("PENDING"), status("EXPECTED")):
+            self.assertEqual(read(job("SUCCESS"), other), ([], "FAILURE", True), other)
+        self.assertEqual(read(job("SUCCESS"), job("SKIPPED"), status("SUCCESS")), ([], "FAILURE", False))
+        # Only the first 100 are read: the state of them all tells of the rest.
+        for state, is_running in (("PENDING", True), ("EXPECTED", True), ("SUCCESS", False)):
+            self.assertEqual(read(job("SUCCESS"), failed=(), state=state), ([], state, is_running))
+        self.publish()
+        without_ci = self.k("comments")
+        self.assertEqual((without_ci["checks"], without_ci["checks_running"]), (None, False))
+
     def test_decided_ones_come_back_only_with_a_new_message(self):
         self.judge(self.t1, self.t2, self.general)
         self.decide("x", "--fix", "T3", refused="T3")
