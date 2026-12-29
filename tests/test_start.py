@@ -1,4 +1,5 @@
 """`start`: a new run, one that goes on, and what is left of the old ones."""
+import json
 import shutil
 import unittest
 
@@ -42,6 +43,51 @@ class Start(Base):
         self.k("start", "--ticket", "SHOP-1", refused="--restart")
         self.k("start", "--ticket", "SHOP-1", "--restart")
         self.assertEqual(sorted(r["status"] for r in self.k("list")), ["abandoned", "running"])
+
+
+class History(Base):
+    """What every run leaves in ~/.konstruct, for whoever reads it later."""
+    GUIDE = [{"kind": "decide", "title": "t", "why": "w", "where": ["calc.py:1"], "options": [{"label": "a", "fix": False, "recommended": True}, {"label": "b", "fix": True}]}]
+
+    def deliver(self):
+        """A run that needs a person."""
+        self.to_approve()
+        self.commit()
+        self.artifact("guide.json", self.GUIDE)
+        self.finish("human", "--pr", "https://example.com/pr/1", "--reason", self.text("mine"))
+
+    def test_a_run_keeps_the_same_data(self):
+        self.deliver()
+        s = self.k("show")
+        self.assertLessEqual({"ticket", "url", "title", "repo", "repo_name", "worktree", "branch", "base", "base_sha", "config", "round", "reopened", "status", "created", "updated",
+                                  "stages", "events", "locked", "spec", "tree", "accepted", "pr", "classification", "reasons", "needs", "guide", "guide_tree", "delivered"}, set(s))
+        self.assertEqual((s["guide"], s["guide_tree"], s["reasons"], s["pr"]), ([{"kind": "decide", "title": "t"}], s["tree"], ["mine"], "https://example.com/pr/1"))
+        self.assertEqual({(x["status"], x["note"]) for x in s["stages"].values()}, {("done", "It works.")})
+        self.assertLessEqual({"at", "stage", "kind", "round", "text"}, set(s["events"][-1]))
+        self.assertLessEqual({"brief.md", "spec.md", "spec.json", "build.md", "security.md", "review.md", "pr.md", "guide.json", "guide-code.json", "check-red.json", "check-green.json"},
+                             {p.name for p in self.run_dir.iterdir()})
+        self.assertIn("return x * 10", json.loads((self.run_dir / "guide-code.json").read_text())["calc.py"])
+
+    def test_the_old_ones_are_not_touched(self):
+        self.deliver()
+        self.artifact("answers.json", {"t1": {"0": {"label": "a"}}})  # what a person answered in the last version
+        (self.run_dir / "qa").mkdir()
+        (self.run_dir / "qa/AC1.webm").write_bytes(b"video")
+        files = lambda: {p: p.read_bytes() for p in self.run_dir.rglob("*") if p.is_file() and not p.name.endswith("lock")}
+        before = files()
+        self.k("start", "--ticket", "SHOP-2")
+        self.assertEqual(files(), before)
+        self.assertEqual({(r["ticket"], r["status"], r["classification"]) for r in self.k("list")}, {("SHOP-2", "running", None), ("SHOP-1", "done", "human")})
+        self.assertEqual(self.k("show")["pr"], "https://example.com/pr/1")
+
+    def test_the_client_and_project_of_each_repo(self):
+        path = self.tmp / "home/projects.json"
+        path.write_text(json.dumps({"/web": {"client": "Acme", "project": "Store", "merge": True}}))
+        self.assertIsNone(self.k("place")["place"])
+        self.k("place", "--client", "Acme", refused="go together")
+        self.k("place", "--client", "Acme", "--project", "Back")
+        self.assertEqual(self.k("place")["known"], [{"client": "Acme", "project": "Back"}, {"client": "Acme", "project": "Store"}])
+        self.assertEqual(json.loads(path.read_text()), {"/web": {"client": "Acme", "project": "Store", "merge": True}, str(self.repo): {"client": "Acme", "project": "Back"}})
 
 
 class Fix(Base):

@@ -30,7 +30,6 @@ class AdoptBase(Base):
 [ -f {self.tmp}/down ] && echo 'error connecting to api.github.com' >&2 && exit 1
 case "$*" in
   *pulls*state=open*) cat {self.tmp}/open.json;;
-  */files*) echo "[[]]";;
   *"repos/acme/shop") echo '{{"full_name": "kodim/shop"}}';;
   *viewerPermission*) cat {self.tmp}/origin.json;;
   *) cat {self.tmp}/pr.json;;

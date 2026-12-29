@@ -7,7 +7,7 @@
   "plugins": [
     {
       "name": "konstruct",
-      "description": "Subagent line that takes one ticket to a reviewed, classified pull request, with a local board.",
+      "description": "Subagent line that takes one ticket to a reviewed, classified pull request.",
       "source": "./",
       "category": "development"
     }

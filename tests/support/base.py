@@ -40,6 +40,8 @@ class Base(unittest.TestCase):
         (self.tmp / "tools").mkdir()
         self.graphify = self.tool("graphify", FAKE_GRAPHIFY)
         self.tool("uv", f'#!/bin/sh\necho "$*" >> {self.tmp}/upgrades\n')
+        self.tool("gh", "#!/bin/sh\necho error connecting to api.github.com >&2\nexit 1\n")  # `start` asks about the delivered runs: never the real GitHub
+        self.tool("orca", "#!/bin/sh\nexit 1\n")  # nor a real bot
         version = re.search(r'^PLAYWRIGHT = "(.+)"', CLI.read_text(), re.M)[1]
         self.playwright = self.tmp / f"home/playwright-{version}/node_modules/.bin/playwright"
         self.playwright.parent.mkdir(parents=True)
@@ -103,9 +105,10 @@ class Base(unittest.TestCase):
         """Runs konstruct.py and returns what it answers. `refused`: words of the reason why it must say no."""
         if args[0] == "stage" and args[2] == "done" and note:  # no stage closes without saying what it got
             args = (*args, "--note", self.text(note))
-        if args[0] not in ("start", "config", "list", "place", "trial"):
+        if args[0] not in ("start", "config", "list", "place", "trial", "notify"):
             args = (*args, "--run", str(self.run_dir))
-        r = subprocess.run([sys.executable, str(CLI), *map(str, args)], cwd=self.repo, env=self.env, capture_output=True, text=True)
+        r = subprocess.run([sys.executable, str(CLI), *map(str, args)], cwd=self.repo, env=self.env, capture_output=True, text=True,
+                           timeout=120)  # a lock that waits must fail here, not hang
         self.assertEqual(r.stderr, "")
         out = json.loads(r.stdout)
         if refused:

@@ -2,7 +2,7 @@
 name: run
 description: Takes one existing ticket or issue (ID or URL) to a reviewed pull request by orchestrating konstruct's subagents - intake, spec writer, builder, security review, code review, browser QA where the repository asks for it, and approver. Use when the user asks to run, build or resume a specific ticket with konstruct. The comments and corrections of an open or delivered pull request are konstruct:fix. Not for creating tickets or for ideas without one.
 argument-hint: "<ticket ID, URL or markdown file> [--base <branch>]"
-allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/konstruct.py" *), Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/board.py" *)
+allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/konstruct.py" *)
 ---
 
 # konstruct run
@@ -27,8 +27,9 @@ Exactly one ticket per run; for several, tell the user to open one session per t
    - `refused` because the ticket already has an open pull request that no run here delivered → nothing was created. Show it to the user and ask: attend its comments (give them `/konstruct:fix <url>` and stop), do the ticket again in a new one (the same command with `--another-pr`), or nothing. Several → they say which.
    - The user wrote `--base <branch>` → add `--base '<branch>'`: the run starts from that branch of the remote, normally the open PR that blocks the ticket, and its PR goes against it. Only the user chooses it. `refused` because the branch does not exist → stop, nothing was created. `refused` because the run already starts from another one → ask: go on with it, without `--base`, or lose its work and begin again: `K clean --run <run>` and the same command with `--restart`. A `--restart` without `--base` starts from the default branch.
    - `prs_not_checked` not null → GitHub could not be asked if the ticket already has a PR: say it in one line and continue.
-3. `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/board.py" start` and give the user the URL it prints.
-4. New run and `tracker_status` allowed → move the ticket to `tracker.in_progress_state`. Null state → skip it and say so.
+   - `not_cleaned` not empty → `start` also deletes the worktrees of merged pull requests, of any repo, and could not delete these: tell the user, in one line each, which one stays and why, and continue.
+   - `merged_not_checked` not null → `start` could not look at all the merged pull requests, so some of their worktrees may still be there: say it in one line, with the reason, and continue. The next `start` tries again.
+3. New run and `tracker_status` allowed → move the ticket to `tracker.in_progress_state`. Null state → skip it and say so.
 
 ## Finish
 

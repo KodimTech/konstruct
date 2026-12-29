@@ -37,7 +37,6 @@ class Published(Base):
         self.talk = [github.comment("G", body="and the docs?")]
         self.tool("gh", f"""#!/bin/sh
 case "$*" in
-  */files*) echo "[[]]";;
   *resolveReviewThread*) echo "$6" >> {self.tmp}/closed; echo '{{"data":{{"resolveReviewThread":{{}}}}}}';;
   *) cat {self.tmp}/pr.json;;
 esac

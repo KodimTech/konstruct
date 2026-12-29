@@ -304,7 +304,7 @@ class Guide(Base):
         self.assertEqual(self.k("show")["reasons"][-2:], ["mine", "yours"])
         self.k("guide")  # prepared later: it says better what the approver had listed
         self.assertEqual(len(self.k("show")["reasons"]), 2)
-        # The code goes whole and with the change marked: the board cannot read the repo.
+        # The code goes whole and with the change marked, for who cannot read the repo.
         code = json.loads((self.run_dir / "guide-code.json").read_text())
         self.assertEqual(list(code), [".gitignore", "calc.py"])
         self.assertIn("-    return 0\n+", code["calc.py"])
