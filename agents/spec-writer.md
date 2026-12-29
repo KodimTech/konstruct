@@ -33,7 +33,7 @@ A criterion that no automated test can prove honestly → `manual`, with the rea
 
 ## A repair round
 
-Security, code review and QA looked at the same code, and all they found comes to you together. You decide what the builder does with it, and the builder reads it from you:
+Security, code review and QA looked at the same code, and all they found comes to you together. On a pull request that is already out, what a review left under `Later:` is no work of this round, a missing test included, unless the user asked for it. You decide what the builder does with the rest, and the builder reads it from you:
 
 1. **The code is wrong** → a test that fails because of it: a new case of the criterion it breaks or, if it breaks none, a new criterion with the next free `AC`, also in `brief.md`. Reproduce the finding's own case, and look in the rest of the change for other places with the same mistake: the ones that fail go in this round too, not in the next one. On a pull request that is already out, only the ones that `worth-fixing.md` fixes now. Several findings with one cause → one test over the code they share, with a case for each, and one thing for the builder to do: not a test and a patch per finding.
 2. **The code is right and a test is missing or weak** → write it. It passes at once: mark it `guard` with the reason.
