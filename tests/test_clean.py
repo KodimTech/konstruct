@@ -93,9 +93,10 @@ class CleanBase(Base):
         self.deliver(run, pr, branch=f"feat/{name}")
         return repo, run, wt
 
-    def contract(self, repo, teardown=None, **over):
+    def contract(self, repo, teardown=None, /, **over):
         config = {**self.config, "worktree": {**self.config["worktree"], "teardown": teardown}, **over}
         (repo / ".konstruct/config.json").write_text(json.dumps(config))
+        self.accept(repo)
 
     def other_run(self, name, **over):
         """The same ticket in another repo, where the agents work. Returns its state.json."""
@@ -463,6 +464,7 @@ class GoesOn(CleanBase):
         docs_wt = self.repo_with_run("docs", "DOCS-1", DOCS_PR)[2]
         self.contract(self.repo, "echo no server; exit 3")
         (web / ".konstruct/config.json").write_text("{}")  # nothing expects this
+        self.accept(web)
         for name, text in {"broken": "{", "empty": "{}", "list": "[]", "null": '{"status": "done", "pr": null, "worktree": null}'}.items():
             path = self.tmp / "home/runs" / name / "X-1/state.json"
             path.parent.mkdir(parents=True)

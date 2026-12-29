@@ -8,6 +8,7 @@ from pathlib import Path
 
 from support import github
 from support.base import AC1, CLI, PR, TEST, Base
+from test_clean import FAKE_GH, WEB_PR
 
 BRANCH = "feat/SHOP-1-fee"
 
@@ -314,6 +315,30 @@ class Adopt(AdoptBase):
         self.assertEqual(self.k(*resume)["setup"], "install --all")
         self.solve()
         self.assertIsNone(self.k(*resume)["setup"])
+
+    def test_a_round_cut_off_after_the_merge_also_says_which_worktree_stays(self):
+        """The same answer brings both: whoever resumes it has to prepare one worktree and tell the user of the other."""
+        self.config["worktree"]["setup"] = "install"
+        self.save_config()
+        self.k("start", "--ticket", "OLD-1")
+        [old] = self.k("list")
+        state = Path(old["run"]) / "state.json"
+        state.write_text(json.dumps({**json.loads(state.read_text()), "status": "done", "pr": WEB_PR}))
+        (Path(old["worktree"]) / "calc.py").write_text("mine")
+        self.base_moves()
+        self.adopt()
+        self.intake_pr()
+        self.comments(mergeable="CONFLICTING")
+        self.k("comments")
+        self.repair("--pr-comments")
+        (self.tmp / "gh-says").write_text(json.dumps({WEB_PR: "MERGED"}))
+        (self.tmp / "meanwhile").write_text("{}")
+        self.tool("gh", FAKE_GH.format(python=sys.executable, tmp=str(self.tmp)))
+        out = self.k("start", "--ticket", "PR-7", "--fix")
+        self.assertEqual((out["mode"], out["setup"]), ("resume", "install"))
+        [left] = out["not_cleaned"]
+        self.assertEqual((left["ticket"], left["worktree"]), ("OLD-1", old["worktree"]))
+        self.assertIn("uncommitted work", left["why"])
 
     def test_a_round_without_the_merge_repeats_no_setup(self):
         self.config["worktree"]["setup"] = "install"

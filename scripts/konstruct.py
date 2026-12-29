@@ -54,6 +54,7 @@ UNASKED = "unasked"  # what a decision says when nobody made it: every comment w
 LESSON_FILES = ("conventions.md", "testing.md")  # what every agent reads before it writes or reviews
 MARK = github.MARK
 LOCAL_ONLY = (".konstruct", ".kickoff")  # folders a team may not want in its repository
+CONTRACT = ".konstruct/config.json"
 GIT_SECONDS = 20  # to look before cleaning: a disk that is gone may never answer, nor a folder macOS guards until somebody accepts its question
 REMOVE_SECONDS = 300  # a big worktree takes a while
 TEARDOWN_SECONDS = 300  # of a merged pull request: whoever begins other work waits for it
@@ -98,9 +99,10 @@ def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def git(cwd, *args, env=None, timeout=None):
+def git(cwd, *args, env=None, timeout=None, encoding=None, errors=None):
     try:
-        r = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, env=env, timeout=timeout)
+        r = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, env=env, timeout=timeout,
+                           encoding=encoding, errors=errors)
     except subprocess.TimeoutExpired:
         raise Stuck(f"git {' '.join(args)}: no answer from {cwd} in {timeout} s")
     if r.returncode:
@@ -243,12 +245,15 @@ def tree(wt):
         return git(wt, "write-tree", env=env)
 
 
-def blob_at(wt, commit, rel):
+def blob_at(wt, commit, rel, timeout=None):
     """(mode, text) of a file in a commit or a tree, exact to the byte, or None."""
-    row = git(wt, "ls-tree", commit, "--", rel).split()
+    row = git(wt, "ls-tree", commit, "--", rel, timeout=timeout).split()
     if row[1:2] != ["blob"]:
         return None
-    read = subprocess.run(["git", "-C", str(wt), "cat-file", "blob", row[2]], capture_output=True, check=True)
+    try:
+        read = subprocess.run(["git", "-C", str(wt), "cat-file", "blob", row[2]], capture_output=True, check=True, timeout=timeout)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
+        raise Refused(f"{rel} of {commit} cannot be read in {wt}: {e}")
     return row[0], read.stdout.decode("utf-8", "surrogateescape")
 
 
@@ -1076,7 +1081,7 @@ def no_check_running(run):
             if path.is_file() and sha(path) == m["mutated"]:  # anything else is someone's work
                 path.write_bytes(base64.b64decode(m["original"]))
             pending.unlink()
-        yield
+        yield lock
 
 
 def already_passed(run, kind, criteria, code):
@@ -2006,19 +2011,63 @@ def has_worktree(run, s):
 
 
 def is_kept(s):
-    """Whether the last commit of an adopted run, which has no branch of its own, is somewhere else than in its worktree."""
-    ask = lambda *args: git(s["worktree"], *args, timeout=GIT_SECONDS)
-    return ask("rev-parse", "HEAD") in (s["base_sha"], s.get("delivered")) or bool(ask("for-each-ref", "--count=1", "--contains", "HEAD"))
+    """Whether something that lasts has the last commit of a worktree: `git stash`, `git bisect` and konstruct itself also have refs, and those go away."""
+    head = git(s["worktree"], "rev-parse", "HEAD", timeout=GIT_SECONDS)
+    pushed = s.get("adopted") and s.get("delivered")  # its branch is only in the remote
+    return head in (s["base_sha"], pushed) or bool(
+        git(s["repo"], "for-each-ref", "--count=1", "--contains", head, "refs/heads", "refs/remotes", "refs/tags", timeout=GIT_SECONDS))
 
 
 def cmd_clean(a):
-    with no_check_running(a.run), no_browser_running(a.run):
-        return clean(a.run)
+    run = Path(a.run).resolve()
+    with no_check_running(run), no_browser_running(run), no_other_using(run, read_json(run / "state.json")) as take_new:
+        return clean(run, look_again=take_new)
 
 
 def need_kept(s):
-    if s.get("adopted") and not is_kept(s):
-        raise Refused(f"there is a commit in {s['worktree']} that was not pushed, and no branch keeps it")
+    if not is_kept(s):
+        raise Refused(f"there is a commit in {s['worktree']}{' that was not pushed' if s.get('adopted') else ''}, and no branch keeps it: make one there with `git switch -c <name>`")
+
+
+def accepted_teardown(s):
+    """The one of the last commit of the default branch, as it was fetched; or of the file on this machine, if the repo keeps it out of git.
+
+    Not of the main checkout, which may be in somebody else's branch, nor of the snapshot: a broken one must be fixable."""
+    repo, remote, branch = s["repo"], s["config"]["repo"].get("remote"), s["config"]["repo"]["default_branch"]
+    name, ref = (f"{remote}/{branch}", f"refs/remotes/{remote}/{branch}") if remote else (branch, f"refs/heads/{branch}")
+    try:
+        commit = git(repo, "show-ref", "--verify", "--hash", ref, timeout=GIT_SECONDS)
+    except Stuck:
+        raise
+    except Refused:
+        fetch = f"Bring it with `git fetch {remote} +refs/heads/{branch}:{ref}`. " if remote else ""
+        raise Refused(f"no teardown ran and the worktree stays: {repo} has no branch `{name}`, which says the accepted one. {fetch}If it has another name now, "
+                      f"delete what the worktree left outside, like its database, and then run `git worktree remove {s['worktree']}` there")
+    if found := blob_at(repo, commit, CONTRACT, GIT_SECONDS):
+        return teardown_in(found[1], f"`{name}`")[0]
+    # Git may have replaced the local file with the one of a branch, or its folder with a link. Only the disk knows which other names open them.
+    local = Path(repo) / CONTRACT
+    # Read as the disk will look for them, not in the language of the terminal: a name that is not found would leave the comparison in silence.
+    files = git(repo, "ls-files", "-z", timeout=GIT_SECONDS, encoding=sys.getfilesystemencoding(), errors="surrogateescape").split("\0")
+    tracked = {identity(f"{repo}/{file}", os.lstat) for file in files}
+    if local.is_file() and tracked.isdisjoint(identity(path, stat) for path in (local, local.parent) for stat in (os.stat, os.lstat)):
+        teardown, is_local = teardown_in(local.read_text("utf-8", "surrogateescape"), f"{repo}, as `{name}` has none,")
+        if is_local:
+            return teardown
+    raise Refused(f"no teardown ran and the worktree stays: `{name}` has no {CONTRACT}, and {repo} has none that is only of this machine. "
+                  "Merge it into that branch and fetch it; or keep the file out of git there, with `.konstruct` in its `repo.local_only`")
+
+
+def teardown_in(text, place):
+    """The teardown of a contract, and whether it says that git does not keep it."""
+    try:
+        config = json.loads(text)
+        teardown = config["worktree"].get("teardown")
+        if teardown is not None and not isinstance(teardown, str):
+            raise TypeError("`worktree.teardown` is neither text nor null")
+        return teardown, ".konstruct" in (config.get("repo", {}).get("local_only") or [])
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        raise Refused(f"no teardown ran and the worktree stays: the {CONTRACT} of {place} is not valid, fix it there: {e!r}")
 
 
 NOT_SOUND = "its database may be gone: before using it again, run `worktree.setup` in it from a session of its repo"
@@ -2033,8 +2082,7 @@ def clean(run, most=None, look_again=lambda: None):
         if git(s["worktree"], "status", "--porcelain", timeout=GIT_SECONDS):
             raise Refused(f"there is uncommitted work in {s['worktree']}")
         need_kept(s)
-        current = Path(s["repo"]) / ".konstruct" / "config.json"  # not the snapshot: a broken teardown must be fixable
-        teardown = (read_json(current) if current.is_file() else s["config"])["worktree"].get("teardown")
+        teardown = accepted_teardown(s)
         if teardown:
             limit = s["config"]["limits"]["command_timeout"]
             seconds = min(filter(None, (limit, most)), default=0)  # 0 is no limit
@@ -2113,7 +2161,9 @@ def clean_one(run, s, bot, begins):
         if (latest["status"], latest["pr"]) != ("done", s["pr"]):
             return
         if has_worktree(run, s):
-            with no_other_using(run, s, begins):
+            need_none_under_way(run, s, begins)  # before any lock: taking theirs could refuse one of their commands
+            with no_other_using(run, s):
+                need_none_under_way(run, s, begins)  # one may have begun before its locks were taken
                 if bot:
                     notice.write_text("{}")
                 clean(run, TEARDOWN_SECONDS, lambda: need_none_under_way(run, s, begins))
@@ -2125,15 +2175,17 @@ def teardown_env():
     return {**{k: os.environ[k] for k in TEARDOWN_ENV if k in os.environ}, "PATH": path_without_projects()}
 
 
+def identity(path, stat=os.stat):
+    """What the disk opens, or None. Not its name: macOS also opens Shop as shop."""
+    with contextlib.suppress(OSError, ValueError):
+        found = stat(path)
+        return found.st_dev, found.st_ino
+
+
 def path_without_projects():
     """The PATH of this session without the folders of the projects: a `bin/rails` works on the app of its own folder, wherever it is executed.
 
     Besides the ones with a run here, a linked worktree has a `.git` file, whoever made it. A `.git` folder says nothing: Homebrew is a clone."""
-    def identity(folder):  # not its name: macOS also opens Shop as shop
-        with contextlib.suppress(OSError, ValueError):
-            found = os.stat(folder)
-            return found.st_dev, found.st_ino
-
     projects = {identity(folder) for s in saved_runs().values() for folder in (s["repo"], s["worktree"])} - {None}
 
     def is_in_project(entry):
@@ -2145,19 +2197,23 @@ def path_without_projects():
 
 
 @contextlib.contextmanager
-def no_other_using(run, s, begins):
-    """Hold the locks of the delivered runs that may test against this worktree, so none begins while it goes.
+def no_other_using(run, s):
+    """Hold the locks of the runs that may test against this worktree, so none begins while it goes. Yields what takes those of the runs born since.
     A busy lock refuses at once: whoever takes several and waits could wait forever."""
-    need_none_under_way(run, s, begins)  # before any lock: taking theirs could refuse one of their commands
+    held = set()  # the lock files: a restart moves a run with its own to another folder, and leaves a new run in this one
     with contextlib.ExitStack() as locks:
-        for folder, other in others_of(run, s).items():
-            try:
-                locks.enter_context(no_check_running(folder))
-                locks.enter_context(no_browser_running(folder))
-            except Refused as e:
-                raise Refused(f"the run of this ticket in {other['repo_name']} may use this worktree: {e}")
-        need_none_under_way(run, s, begins)  # one may have begun before its locks were taken
-        yield
+        def take_new():
+            for folder, other in others_of(run, s).items():
+                if identity(folder / ".check.lock") not in held:
+                    try:
+                        lock = locks.enter_context(no_check_running(folder))
+                        locks.enter_context(no_browser_running(folder))
+                    except Refused as e:
+                        raise Refused(f"the run of this ticket in {other['repo_name']} may use this worktree: {e}")
+                    held.add(identity(lock.fileno()))
+
+        take_new()
+        yield take_new
 
 
 def need_none_under_way(run, s, begins):
@@ -2168,7 +2224,7 @@ def need_none_under_way(run, s, begins):
 
 def others_of(run, s):
     """{folder: state} of the runs that may test against the worktree of this one, as they are now."""
-    return {folder: other for folder, other in saved_runs().items() if folder != run and may_use(other, s)}
+    return {folder: other for folder, other in saved_runs().items() if may_use(other, s) and not os.path.samefile(folder, run)}
 
 
 def may_use(other, s):
