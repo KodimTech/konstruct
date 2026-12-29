@@ -1392,8 +1392,8 @@ def cmd_stage(a):
             st.update(ended=now(), note=a.note)
         event(s, a.stage, s["stages"][a.stage]["status"], a.note or "")
         result = {"stage": a.stage, "status": s["stages"][a.stage]["status"], "round": s["round"], "repairs_left": repairs_left(s)}
-        if a.action == "start" and a.stage in ("security", "review"):  # nothing of a round is committed before `approve`: on a delivered PR they look at the round, not at all of it again
-            result["base"] = git(s["worktree"], "rev-parse", "HEAD") if s["reopened"] else s["base_sha"]
+        if a.action == "start" and a.stage in ("security", "review"):  # on a delivered PR they look at the round, not at all of it again
+            result["base"] = (s.get("reopened_at") or git(s["worktree"], "rev-parse", "HEAD")) if s["reopened"] else s["base_sha"]  # without it, an older version reopened the run
     return result
 
 
@@ -1595,8 +1595,8 @@ def cmd_lessons(a):
                     add_rule(as_it_is, x["rule"], texts)
                 except Refused as e:
                     bad.append(f"lesson {n}: {e}")
-        if sum(bool(x.get("rule") or x.get("check")) for x in found) > 3:
-            bad.append("three rules or checks at most: keep the ones that will prevent most")
+        if sum(bool(x.get("rule") or x.get("check")) for x in found if x.get("repeats") is None) > 3:  # a cause that came back must bring one
+            bad.append("three rules or checks at most, without the causes that came back: keep the ones that will prevent most")
         if bad:
             raise Refused("retro.json: " + "; ".join(bad))
         new = [{**{k: x.get(k) for k in ("comments", "stage", "cause", "also", "repeats", "rule", "check", "design")}, "round": s["round"] + delivered, "approved": None} for x in found]  # delivered: the round that the next `repair` opens
@@ -1834,7 +1834,7 @@ def cmd_repair(a):
         if any(c["approved"] is None and not c["verdict"] for c in comments.values()):
             raise Refused("there are comments without a verdict; run the judge and `verdicts` first")
         fixes = [comments[i] for i in to_fix(s)]
-        undo = [comments[i] for i in this_round(s) if comments[i]["approved"] is False] if not delivered else []
+        undo = [i for i in this_round(s) if comments[i]["approved"] is False] if not delivered else []
         if delivered and not fixes and not a.user_decision:
             raise Refused("no comment has something to fix; see `comments`, `verdicts` and `decide`")
         if s["stages"]["intake"]["status"] != "done":
@@ -1848,8 +1848,11 @@ def cmd_repair(a):
                 x["approved"] = True  # answered: nobody asks again
         for c in fixes:
             c["round"] = s["round"] + 1
-        for c in undo:
-            del c["round"]
+        for i in undo:
+            del comments[i]["round"]
+        for x in lessons_now(s) if undo else []:  # the agents work from the lessons: what was undone must not come back from there
+            x["comments"] = [i for i in x["comments"] if i not in undo]
+        s["lessons"] = [x for x in s.get("lessons", []) if x["comments"] or (x["approved"] and x["rule"])]  # that rule is already written
         if delivered:
             s["ask"] = bool(fixes) or any(c["approved"] is None for c in comments.values())
             waiting = {i: c for i, c in comments.items() if c["approved"] is None or c in fixes}
@@ -1861,7 +1864,7 @@ def cmd_repair(a):
         s["permit"] = None
         s["round"] += 1
         if delivered:  # people asked for this: the agents' repair budget starts again
-            s.update(reopened=s["round"], classification=None, reasons=[])
+            s.update(reopened=s["round"], reopened_at=git(s["worktree"], "rev-parse", "HEAD"), classification=None, reasons=[])
         names = list(s["stages"])
         for n in names[names.index("spec"):]:  # the spec writer decides what the builder does with what was found
             s["stages"][n] = {"status": "pending"}

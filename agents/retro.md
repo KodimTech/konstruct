@@ -22,7 +22,7 @@ The coordinator gives you: run directory, worktree, main checkout, the graph, th
    - It needs judgement → `rule`, one line in the voice of its file, with a `path:line` as the exemplar when the file does it that way. `testing.md` for how tests are written, `conventions.md` for the rest.
    - The rule already exists and was not followed → another one will not help: a `check`. `replaces` that line with a clearer one only when it misled, and never when this same pull request wrote it.
 
-Three rules or checks at most in the round. Every line is read by every agent in every run: a weak one costs more than it prevents. Never a rule about one ticket, a person, or "be careful with".
+Three rules or checks at most in the round, not counting the `check` of a cause that came back. Every line is read by every agent in every run: a weak one costs more than it prevents. Never a rule about one ticket, a person, or "be careful with".
 
 Write `<run>/retro.json`: a list of `{"comments", "stage", "cause", "also", "repeats", "rule", "check", "design"}`, with one of the last three at most.
 

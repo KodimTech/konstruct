@@ -130,10 +130,31 @@ class Permission(Judged):
         self.fix(lesson(one))
         self.assertEqual(self.decide("no")["undo"], [one])
         self.repair(reason="undo", decision="no")
+        self.assertEqual(self.k("show")["lessons"], [])  # nobody codes it again from there
         self.rebuild("def fee(x):\n    return x * 10 // 100\n")
         self.assertTrue(self.decide("now yes")["push"])
         self.assertEqual(self.conventions.read_text(), CONTRACT)  # nor is its rule written
         self.k("stage", "approve", "start")
+
+    def test_undoing_one_leaves_the_rest_of_its_lesson(self):
+        one, two = self.judged("applies", "applies")
+        self.fix(lesson(one, two))
+        self.decide("not the second", "--fix", one)
+        self.repair(reason="undo", decision="not the second")
+        self.assertEqual([x["comments"] for x in self.k("show")["lessons"]], [[one]])
+
+    def test_the_reviews_see_the_whole_round_after_a_commit(self):
+        """The approver committed and could not deliver, and the line runs again."""
+        [one] = self.judged("applies")
+        before = self.git("rev-parse", "HEAD", cwd=self.wt)
+        self.fix(lesson(one))
+        self.decide("yes", "--fix", one)
+        self.start_approve()
+        self.commit()
+        self.k("stage", "approve", "blocked", "--note", self.text("a hook changed a file"))
+        self.repair(reason="what the hook changed")
+        self.rebuild(FIXED + "# hook\n")
+        self.assertEqual(self.compared_with, before)
 
     def test_only_a_scope_goes_back_to_the_line(self):
         [one] = self.judged("scope")
@@ -164,6 +185,13 @@ class TheCauseComesBack(Judged):
         self.fix(lesson(self.again, repeats=1, rule=None, check="A test that goes through every fee.", also=["calc.py:2"]))
         self.assertEqual(self.k("show")["lessons"][-1]["also"], ["calc.py:2"])
         self.assertTrue(self.decide("yes", "--fix", self.again)["push"])
+
+    def test_each_cause_that_came_back_brings_its_check(self):
+        """Three proposals at most is for the new ones."""
+        ids = self.bring(*["applies"] * 4, about="one more of the same")
+        self.learn(*(lesson(i, rule=None, check="c") for i in ids), refused="three rules or checks at most")
+        self.learn(*(lesson(i, repeats=1, rule=None, check="c") for i in ids))
+        self.repair("--pr-comments", reason="fix")
 
     def test_a_change_of_design_is_asked_once_before_the_fix(self):
         out = self.learn(lesson(self.again, repeats=1, rule=None, design="One function for every fee."))
