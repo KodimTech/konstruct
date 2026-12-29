@@ -577,8 +577,8 @@ def cmd_start(a):
             run = run.with_name(slug(s["ticket"]))  # its real name: macOS also opens SHOP-1 as shop-1
             with contextlib.suppress(Refused), no_check_running(run):  # it puts back what an older version left broken
                 pass
-            not_cleaned = clean_merged(run)  # maybe also the worktree of this run
-            return {"mode": "resume", "run": str(run), "graph": graph_of_resumed(run, s), "setup": setup, "not_cleaned": not_cleaned, "companions": companions(repo, s["config"], a.ticket), "state": s}
+            cleaned = clean_merged(run)  # maybe also the worktree of this run
+            return {"mode": "resume", "run": str(run), "graph": graph_of_resumed(run, s), "setup": setup, **cleaned, "companions": companions(repo, s["config"], a.ticket), "state": s}
         if Path(s["worktree"]).exists():
             raise Refused("the previous worktree still exists; `clean` it before --restart")
     if a.base is not None:
@@ -616,7 +616,7 @@ def cmd_start(a):
     event(s, "intake", "created", f"from {s['branch'] or s['base']} {base_sha[:9]}")
     write_json(run / "state.json", s)
     return {"mode": "new", "run": str(run), "graph": graph, "copied": copied, "setup": config["worktree"].get("setup"), "prs_not_checked": not_checked,
-            "not_cleaned": clean_merged(run),  # after saving this run: the worktrees that it needs stay
+            **clean_merged(run),  # after saving this run: the worktrees that it needs stay
             "companions": companions(repo, config, a.ticket), "state": s}
 
 
@@ -998,7 +998,7 @@ def cmd_trial(a):
     finally:
         try:
             if prepare.get("teardown"):
-                step("teardown", prepare["teardown"], teardown_env(wt))  # as the cleanup will run it
+                step("teardown", prepare["teardown"], teardown_env())  # as the cleanup will run it
         finally:
             git(repo, "worktree", "remove", "--force", str(wt))
     return {"ok": all(x["ok"] for x in steps) and not changed, "base": base_sha, "copied": copied, "steps": steps, "changed_files": changed}
@@ -2038,7 +2038,7 @@ def clean(run, most=None, look_again=lambda: None):
         if teardown:
             limit = s["config"]["limits"]["command_timeout"]
             seconds = min(filter(None, (limit, most)), default=0)  # 0 is no limit
-            code, out = execute(teardown, s["worktree"], seconds, teardown_env(s["worktree"]))
+            code, out = execute(teardown, s["worktree"], seconds, teardown_env())
             if code:
                 what = f"did not finish in {seconds} s" if code == 124 and seconds else f"ended with {code}"
                 more = f" To give it more time, run `clean --run {run}`." if code == 124 and seconds != limit else ""
@@ -2079,18 +2079,18 @@ def may_have_worktree(run, s):
 
 
 def clean_merged(begins):
-    """Delete the worktree of each merged pull request, of any repo, and tell the bot. Returns the ones that stay, and why.
+    """Delete the worktree of each merged pull request, of any repo, and tell the bot. Returns the ones that stay, and why; and why it could not look at all.
 
     `begins` is the run that `start` was asked for, already saved. Whatever fails here, its work goes on.
     """
     stay = {}
-    with contextlib.suppress(Exception):  # GitHub, or a file of ~/.konstruct, says something that nobody expects
+    try:
         bot = None
-        with contextlib.suppress(Refused, AttributeError):
+        with contextlib.suppress(Refused, AttributeError, OSError, ValueError):  # without a bot, the worktrees go the same
             bot = read_json(home() / "notify.json").get("bot")
         runs = saved_runs()
         owed = {run: s for run, s in runs.items() if s["status"] == "done" and s.get("pr") and (may_have_worktree(run, s) or bot and (run / "notice.json").exists())}
-        pulls = github.pending([s["pr"] for run, s in runs.items() if s.get("pr") and (run in owed or run == begins)]) if owed else {}
+        pulls, failed = github.pending([s["pr"] for run, s in runs.items() if s.get("pr") and (run in owed or run == begins)]) if owed else ({}, [])
         is_merged = lambda run: pulls.get(runs.get(run, {}).get("pr"), {}).get("state") == "MERGED"
         for run, s in owed.items():
             if is_merged(run):
@@ -2099,9 +2099,11 @@ def clean_merged(begins):
                 except Exception as e:
                     stay[run] = str(e) if isinstance(e, (Refused, OSError)) else repr(e)
         # Read again: meanwhile a correction may have begun, or another session deleted it.
-        return [{**{k: s[k] for k in ("ticket", "repo_name", "worktree")}, "why": stay[run]}
+        left = [{**{k: s[k] for k in ("ticket", "repo_name", "worktree")}, "why": stay[run]}
                 for run, s in saved_runs().items() if run in stay and s["status"] == "done" and may_have_worktree(run, s)]
-    return []
+        return {"not_cleaned": left, "merged_not_checked": "; ".join(failed) or None}
+    except Exception as e:  # GitHub, or a file of ~/.konstruct, says something that nobody expects
+        return {"not_cleaned": [], "merged_not_checked": repr(e)}
 
 
 def clean_one(run, s, bot, begins):
@@ -2119,11 +2121,11 @@ def clean_one(run, s, bot, begins):
             notice.unlink()
 
 
-def teardown_env(wt):
-    return {**{k: os.environ[k] for k in TEARDOWN_ENV if k in os.environ}, "PATH": path_without_projects(wt)}
+def teardown_env():
+    return {**{k: os.environ[k] for k in TEARDOWN_ENV if k in os.environ}, "PATH": path_without_projects()}
 
 
-def path_without_projects(wt):
+def path_without_projects():
     """The PATH of this session without the folders of the projects: a `bin/rails` works on the app of its own folder, wherever it is executed.
 
     Besides the ones with a run here, a linked worktree has a `.git` file, whoever made it. A `.git` folder says nothing: Homebrew is a clone."""
@@ -2135,10 +2137,11 @@ def path_without_projects(wt):
     projects = {identity(folder) for s in saved_runs().values() for folder in (s["repo"], s["worktree"])} - {None}
 
     def is_in_project(entry):
-        folder = Path(os.path.realpath(Path(wt) / entry))  # a relative one counts from where the teardown runs. Not `resolve`: a loop of links raises before Python 3.13
+        folder = Path(os.path.realpath(entry))  # not `resolve`: a loop of links raises before Python 3.13
         return any(identity(x) in projects or os.path.isfile(x / ".git") or os.path.isfile(x / ".konstruct/config.json") for x in (folder, *folder.parents))
 
-    return os.pathsep.join(x for x in os.environ.get("PATH", "").split(os.pathsep) if not is_in_project(x))
+    # A relative one changes with each `cd` of the teardown, and an empty PATH is the current folder.
+    return os.pathsep.join(x for x in os.environ.get("PATH", "").split(os.pathsep) if os.path.isabs(x) and not is_in_project(x)) or os.devnull
 
 
 @contextlib.contextmanager

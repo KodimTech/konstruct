@@ -1,5 +1,4 @@
 """Reads pull requests through the user's own `gh`. It only writes in `resolve`."""
-import contextlib
 import json
 import os
 import re
@@ -140,16 +139,18 @@ def states(host, prs):
 
 
 def pending(urls):
-    """{url: {"state"}} of each pull request, in one request per 40. Without the ones that GitHub does not give."""
-    hosts, found = {}, {}
+    """{url: {"state"}} of each pull request, in one request per 40, without the ones that GitHub does not give; and why each server did not answer."""
+    hosts, found, failed = {}, {}, []
     for u in dict.fromkeys(urls):
         if m := URL.fullmatch(u):
             hosts.setdefault(m[1], []).append((u, *m.groups()[1:]))
     for host, prs in hosts.items():
         for i in range(0, len(prs), 40):
-            with contextlib.suppress(Unavailable):
+            try:
                 found.update(states(host, prs[i:i + 40]))
-    return found
+            except Unavailable as e:
+                failed.append(f"{host}: {e.kind}: {e.detail}")
+    return found, failed
 
 
 def address(remote):

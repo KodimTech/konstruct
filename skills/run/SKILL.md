@@ -28,6 +28,7 @@ Exactly one ticket per run; for several, tell the user to open one session per t
    - The user wrote `--base <branch>` → add `--base '<branch>'`: the run starts from that branch of the remote, normally the open PR that blocks the ticket, and its PR goes against it. Only the user chooses it. `refused` because the branch does not exist → stop, nothing was created. `refused` because the run already starts from another one → ask: go on with it, without `--base`, or lose its work and begin again: `K clean --run <run>` and the same command with `--restart`. A `--restart` without `--base` starts from the default branch.
    - `prs_not_checked` not null → GitHub could not be asked if the ticket already has a PR: say it in one line and continue.
    - `not_cleaned` not empty → `start` also deletes the worktrees of merged pull requests, of any repo, and could not delete these: tell the user, in one line each, which one stays and why, and continue.
+   - `merged_not_checked` not null → `start` could not look at all the merged pull requests, so some of their worktrees may still be there: say it in one line, with the reason, and continue. The next `start` tries again.
 3. New run and `tracker_status` allowed → move the ticket to `tracker.in_progress_state`. Null state → skip it and say so.
 
 ## Finish

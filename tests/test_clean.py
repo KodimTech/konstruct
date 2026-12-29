@@ -297,7 +297,8 @@ class Stays(CleanBase):
         """`start` only answers the coordinator: its instructions must name what it brings."""
         line = (ROOT / "skills/run/references/line.md").read_text()
         for skill in "run", "fix":
-            self.assertIn("not_cleaned", (ROOT / f"skills/{skill}/SKILL.md").read_text() + line, f"/konstruct:{skill} does not say what stayed")
+            for brings in "`not_cleaned`", "`merged_not_checked`":
+                self.assertIn(brings, (ROOT / f"skills/{skill}/SKILL.md").read_text() + line, f"/konstruct:{skill} does not say what stayed")
 
     def test_while_a_check_uses_it(self):
         for name in ".check.lock", ".qa.lock":
@@ -561,10 +562,22 @@ cd {wt} && mkdir -p "$GRAPHIFY_OUT" && ls *.py > "$GRAPHIFY_OUT/graph.json"
                 self.assertTrue(self.sweep()[0])
         working = (self.tmp / "tools/gh").read_text()
         self.tool("gh", "#!/bin/sh\necho error connecting to api.github.com >&2\nexit 1\n")
-        self.assertTrue(self.sweep()[0])
+        for args in ("--ticket", "NEXT-1"), ("--ticket", "SHOP-1", "--fix"):
+            started = self.begin(*args)
+            self.assertIn("github.com: network", started["merged_not_checked"] or "it does not say that it could not look")
+            self.assertEqual((self.wt.exists(), started["not_cleaned"]), (True, []))  # nobody knows if it was merged
         answer.unlink()
         self.tool("gh", working)
-        self.assertEqual(self.sweep(), (False, None), "GitHub answers again: it is cleaned now")
+        started = self.begin()
+        self.assertEqual((self.wt.exists(), started["not_cleaned"], started["merged_not_checked"]), (False, [], None), "GitHub answers again: it is cleaned now")
+
+    def test_a_failure_that_nobody_expects_is_told(self):
+        broken = self.tmp / "broken.py"
+        broken.write_text(f"import runpy, sys\nsys.path.insert(0, {str(CLI.parent)!r})\nimport github\ngithub.pending = lambda urls: 1 / 0\nrunpy.run_path({str(CLI)!r}, run_name='__main__')\n")
+        with mock.patch("support.base.CLI", broken):
+            started = self.begin()
+        self.assertEqual((started["mode"], started["not_cleaned"]), ("new", []))
+        self.assertIn("ZeroDivisionError", started["merged_not_checked"] or "it does not say that it failed")
 
 
 class ByHand(CleanBase):
@@ -654,6 +667,13 @@ class Tells(CleanBase):
         self.assertEqual(self.notices(), [PR])
         self.begin()
         self.assertEqual(self.notices(), [PR])
+
+    def test_a_setting_that_cannot_be_read_does_not_stop_the_cleanup(self):
+        setting = self.tmp / "home/notify.json"
+        setting.unlink()
+        setting.mkdir()
+        self.github(shop="MERGED")
+        self.assertEqual((*self.sweep(), self.told()), (False, None, []))
 
     def test_a_notice_that_the_last_version_left_waiting(self):
         self.k("clean")

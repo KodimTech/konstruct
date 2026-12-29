@@ -32,6 +32,19 @@ class Teardown(CleanBase):
         self.assertEqual(self.sweep(), (False, None))
         self.assertEqual((self.tmp / "ran").read_text().split(), ["machine", "worktree"])
 
+    def test_no_folder_of_the_path_depends_on_where_the_teardown_stands(self):
+        """From the worktree `../tools-x` is nothing; after a `cd` it is the folder of another project."""
+        self.program(self.tmp / "tools", "machine")
+        self.program(self.wt / "tools-x", "project")
+        (self.wt / "service").mkdir()
+        (self.wt / "service/keep").touch()
+        self.git("add", ".", cwd=self.wt)
+        self.git("commit", "-qm", "service", cwd=self.wt)
+        self.env["PATH"] = f"../tools-x:{self.env['PATH']}"
+        self.contract(self.repo, "cd service && drop")
+        self.assertEqual(self.sweep(), (False, None))
+        self.assertEqual((self.tmp / "ran").read_text().split(), ["machine"])
+
     def test_a_repo_without_a_limit_has_five_minutes_too(self):
         self.state["config"]["limits"]["command_timeout"] = 0
         (self.run_dir / "state.json").write_text(json.dumps(self.state))

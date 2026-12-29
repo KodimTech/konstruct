@@ -16,11 +16,11 @@ Líneas del 2026-12-29, con el código de los PR #18 y #20.
 - Solo biblioteca estándar. Un archivo por programa, sin paquetes (`scripts/konstruct.py:8`, `scripts/github.py`).
 - Sin anotaciones de tipos. Docstring de una línea solo cuando el nombre no basta (`scripts/konstruct.py:234`).
 - Constantes arriba, con su porqué al lado; el archivo se divide con `# --- tema` (`scripts/konstruct.py:34`).
-- Cada subcomando es `cmd_<nombre>(a)`, devuelve un diccionario que se imprime como JSON y se registra en `main` con `add(...)` (`scripts/konstruct.py:384`, `:2287`).
-- Lo que no se puede hacer lanza `Refused` con un motivo en inglés que dice cómo seguir; sale como `{"refused": …}` y código 1 (`scripts/konstruct.py:81`, `:2359`). GitHub que no contesta es `Unavailable(kind)` (`scripts/github.py:29`).
+- Cada subcomando es `cmd_<nombre>(a)`, devuelve un diccionario que se imprime como JSON y se registra en `main` con `add(...)` (`scripts/konstruct.py:384`, `:2290`).
+- Lo que no se puede hacer lanza `Refused` con un motivo en inglés que dice cómo seguir; sale como `{"refused": …}` y código 1 (`scripts/konstruct.py:81`, `:2362`). GitHub que no contesta es `Unavailable(kind)` (`scripts/github.py:29`).
 - El estado se cambia dentro de `with state_of(run)`, que bloquea y guarda; deja rastro con `event` (`scripts/konstruct.py:140`, `:161`).
 - Un archivo que otro proceso lee se escribe en un temporal y se cambia con `os.replace` (`scripts/konstruct.py:128`).
-- El texto libre llega a la CLI como `@archivo`, nunca dentro del comando (`scripts/konstruct.py:2264`).
+- El texto libre llega a la CLI como `@archivo`, nunca dentro del comando (`scripts/konstruct.py:2267`).
 - `git` solo por `git(...)` y `gh` solo por `github.gh(...)`, que ponen el tiempo máximo y traducen el error (`scripts/konstruct.py:101`, `scripts/github.py:36`). Excepción: cuando interesa el código de salida, como `git check-ignore` (`scripts/konstruct.py:283`).
 - Todo lo que se guarda va en `home()`, que respeta `KONSTRUCT_HOME`; nunca en el repo (`scripts/konstruct.py:93`).
 - Un run a medias sobrevive a la actualización del plugin: quien quita o cambia una etapa, un campo o un archivo del run trata lo que dejó la versión anterior al leerlo, no solo al guardar, y conserva la recuperación de lo que pudo quedar a medias. Se prueba con `start`, `stage` y `repair` sobre ese run (`drop_old_stages`, `scripts/konstruct.py:134`; `already_passed`, `:1082`).

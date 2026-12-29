@@ -83,8 +83,9 @@ esac
         """One that GitHub does not show does not hide the others."""
         one = lambda state: {"pullRequest": {"state": state}}
         self.github(states=json.dumps({"data": {"p0": one("MERGED"), "p1": None, "p2": one("OPEN")}}))
-        [states] = self.python("found = github.pending([u, u[:-1] + '8', u[:-1] + '9', 'https://example.com/pr/1']); show({url: x['state'] for url, x in found.items()})")
+        [states, failed] = self.python("found, failed = github.pending([u, u[:-1] + '8', u[:-1] + '9', 'https://example.com/pr/1']); show({url: x['state'] for url, x in found.items()}); show(failed)")
         self.assertEqual(states, {PR: "MERGED", PR[:-1] + "9": "OPEN"})
+        self.assertEqual(failed, [])
         self.assertEqual(self.calls.read_text().count("graphql"), 1)
 
 

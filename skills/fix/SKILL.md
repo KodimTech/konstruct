@@ -23,6 +23,7 @@ The reference files are in `${CLAUDE_PLUGIN_ROOT}/skills/run/references/`.
    - `setup` not null → run it inside the worktree, also with `mode: resume`: it had not finished, or the session was cut off after `repair` merged the base (`conflicts.sha` in the state), and then it is run again. In that second case, it needs a file that has conflicts → not now, but after they are solved: `On resume`, in step 5 of `Comments on a delivered PR`; and with `spec` `running`, the next point goes first. It fails → stop with its output; once `.konstruct/config.json` is fixed, the same command picks it up.
    - A stage left `running` may belong to another live session: ask the user before taking it over, then `stage <x> blocked --note @<file>` and start it again.
    - `not_cleaned` not empty → `start` also deletes the worktrees of merged pull requests, of any repo, and could not delete these: tell the user, in one line each, which one stays and why, and continue.
+   - `merged_not_checked` not null → `start` could not look at all the merged pull requests, so some of their worktrees may still be there: say it in one line, with the reason, and continue. The next `start` tries again.
 
 Then follow the section that applies:
 
@@ -35,7 +36,7 @@ Then follow the section that applies:
 
 A pull request that no run on this machine delivered: made by hand, or by a colleague's konstruct. konstruct adopts it to attend its comments, its failed checks and its conflicts, and never reviews or rewrites the rest.
 
-1. `K start --repo . --pr '<URL>'`, with `--ticket '<ID>' --url '<URL>'` when the user gave the ticket or the PR's title or branch names it. It creates a worktree at the PR's last commit, without a branch of its own. If a run here did deliver it, this resumes that run: go on with the section that applies to it. `refused` → it is closed, from a fork, of another repo or you cannot push to it: say so and stop. `setup` and `not_cleaned`, as in `Start`.
+1. `K start --repo . --pr '<URL>'`, with `--ticket '<ID>' --url '<URL>'` when the user gave the ticket or the PR's title or branch names it. It creates a worktree at the PR's last commit, without a branch of its own. If a run here did deliver it, this resumes that run: go on with the section that applies to it. `refused` → it is closed, from a fork, of another repo or you cannot push to it: say so and stop. `setup`, `not_cleaned` and `merged_not_checked`, as in `Start`.
 2. `intake` with `konstruct:intake` in mode `adopt` and the PR's URL. No `branch`: `done` when it returns.
 3. The user said what to fix, other than the CI or the conflicts → `The user's own review`, with their exact words, also when a cleaned run brought you here: the worktree is already up to date. Otherwise `Comments on a delivered PR`, from its step 2, with the rest of what they wrote. This PR has no spec: the one the first `repair` asks for, and its tests, cover only what is fixed. The `base` that their `start` returns is the PR as it was, so the reviewers look only at the fixes.
 4. At the end, say that konstruct did not review the rest of the PR, and that whoever has the branch checked out must pull.
