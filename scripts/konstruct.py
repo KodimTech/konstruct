@@ -1747,6 +1747,8 @@ def cmd_decide(a):
         if not delivered and not add and not undo:
             if not set(fixed) <= taught(lessons_now(s)):  # a round that an older version started
                 raise Refused("the retro of this round is missing: run it and `lessons` first")
+            if not a.user_decision and any(x.get("design") for x in lessons):  # that late retro: in any other round, `repair` asked before the fix
+                raise Refused("the retro proposes a change of design: ask the user whether to make it now, with `repair`, or later, then --user-decision")
             for x in lessons:  # nobody chooses among them: what the retro proposes is written, unless its fix was undone
                 x["approved"] = bool(x["rule"] or x["check"]) and not taught([x]).isdisjoint(fixed)
                 if x["approved"] and x["rule"]:

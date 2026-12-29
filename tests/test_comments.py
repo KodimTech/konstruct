@@ -290,6 +290,17 @@ class OnlyCopilot(Published):
         self.assertFalse(self.judge(self.right, self.wrong, self.scope)["unasked"])  # the judge reads their words: the user reads the result
         self.k("decide", refused="not only Copilot wrote in C1")
 
+    def test_a_change_of_design_that_comes_late_is_asked_too(self):
+        """An older version started the round, with the retro after the fix."""
+        self.judge(self.right, self.wrong, self.scope)
+        self.fix()
+        self.edit_state(lessons=[])
+        self.k("decide", refused="retro of this round is missing")
+        self.teach("C1", design="One function for every fee.")
+        self.k("decide", refused="ask the user")
+        self.assertTrue(self.decide("later", "--fix", "C1")["push"])
+        self.assertIs(self.k("show")["lessons"][0]["approved"], False)  # it goes in a ticket
+
     def test_what_went_out_unasked_is_not_forgotten(self):
         self.judge(self.right, self.wrong, self.scope)
         self.fix()
