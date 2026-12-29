@@ -117,7 +117,11 @@ function deliverySection(run, delivery, index, isNewest) {
 // An adopted pull request was delivered by others: konstruct only read it.
 function deliveryName(run, delivery, index) {
   if (run.adopted && index === 0) return { name: 'Lectura del PR', about: 'lo abrieron otros' }
-  const about = { comments: 'por los comentarios del PR', review: 'por tu revisión' }[delivery.by]
+  const about = {
+    comments: 'por los comentarios del PR',
+    conflicts: 'por los conflictos con la rama base',
+    review: 'por tu revisión',
+  }[delivery.by]
   return { name: `Entrega ${run.adopted ? index : index + 1}`, about: about || 'primera versión' }
 }
 
@@ -256,6 +260,7 @@ const EVENTS = {
   verdicts: 'Veredictos',
   lessons: 'Retro',
   resolved: 'Hilos resueltos',
+  conflicts: 'Conflictos con la rama base',
 }
 
 function clockLog(run, round, key) {

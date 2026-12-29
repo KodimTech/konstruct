@@ -6,7 +6,7 @@
 import { STATUS } from './labels.js'
 
 // People may answer days after the work ended.
-const ADDED_LATER = ['comments', 'verdicts', 'lessons', 'decision', 'resolved']
+const ADDED_LATER = ['comments', 'verdicts', 'lessons', 'decision', 'resolved', 'conflicts']
 const NOT_TOLD = ['created', 'branch']
 
 export function roundsOf(events) {
@@ -31,7 +31,7 @@ function addEvent({ rows }, event, previous) {
 }
 
 // Who sent the work back. `from`: the stages that asked for changes in the round before, or the one that stopped it.
-// `by`: when nobody in the line did, 'comments', 'review' (of what was delivered) or 'user' (when asked for the push).
+// `by`: when nobody in the line did, 'comments', 'conflicts' (with the base), 'review' (of what was delivered) or 'user' (when asked for the push).
 function senderOf(repair, before) {
   const asked = stagesThatAsked(before)
   const from = asked.length ? asked : before.filter(row => row.started).slice(-1)
@@ -41,8 +41,10 @@ function senderOf(repair, before) {
     .slice(before.indexOf(last))
     .findLast(row => row.kind === 'verdicts' && /applies|other_fix|scope|later/.test(row.text))
   if (judged) return { from, by: 'comments', judged: judged.text }
+  const userSpoke = repair.text.includes(' — user: ')
+  if (!userSpoke && before.some(row => row.kind === 'conflicts')) return { from, by: 'conflicts' }
   if (last.stage === 'approve') return { from, by: 'review' }
-  return { from, by: repair.text.includes(' — user: ') ? 'user' : null }
+  return { from, by: userSpoke ? 'user' : null }
 }
 
 // The stages whose last word in a round was to ask for changes.
@@ -56,12 +58,12 @@ export const lastPassOf = round => round.rows.findLast(row => row.started)
 export const repairsOf = run => roundsOf(run.events).map(repairOf).filter(Boolean)
 
 // A delivery is the rounds until the pull request is ready.
-// Only people start another one: with their review or their comments.
+// Only what comes after it starts another one: a review, comments or conflicts.
 export function deliveriesOf(events) {
   const deliveries = []
   for (const round of roundsOf(events)) {
     const by = repairOf(round)?.by
-    if (!deliveries.length || by === 'comments' || by === 'review') deliveries.push({ by, rounds: [] })
+    if (!deliveries.length || ['comments', 'conflicts', 'review'].includes(by)) deliveries.push({ by, rounds: [] })
     deliveries.at(-1).rounds.push(round)
   }
   return deliveries

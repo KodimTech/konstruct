@@ -295,16 +295,19 @@ def exclude(repo, file):
             f.write(f"\n/{file.split('/')[0]}/\n")
 
 
+def latest(repo, remote, branch):
+    """The last commit of a remote branch, fetched."""
+    ref = f"refs/konstruct/{os.getpid()}"  # not FETCH_HEAD: another session or an editor may fetch before it is read
+    git(repo, "fetch", remote, f"+{branch}:{ref}")
+    commit = git(repo, "rev-parse", ref)
+    git(repo, "update-ref", "-d", ref)
+    return commit
+
+
 def new_worktree(repo, config, name, branch=None):
     """A worktree at the latest base, or at the latest of another remote branch: (its path, the commit)."""
     branch, remote = f"refs/heads/{branch}" if branch else config["repo"]["default_branch"], config["repo"].get("remote")
-    if remote:
-        ref = f"refs/konstruct/{os.getpid()}"  # not FETCH_HEAD: another session or an editor may fetch before it is read
-        git(repo, "fetch", remote, f"+{branch}:{ref}")
-        base_sha = git(repo, "rev-parse", ref)
-        git(repo, "update-ref", "-d", ref)
-    else:
-        base_sha = git(repo, "rev-parse", branch)
+    base_sha = latest(repo, remote, branch) if remote else git(repo, "rev-parse", branch)
     root = Path(config["worktree"].get("root") or "../worktrees/{repo}".format(repo=repo.name))
     wt = (repo / root / name).resolve()
     if wt.exists():
@@ -554,6 +557,8 @@ def cmd_start(a):
                 with state_of(run) as s:
                     s["config"], s["stages"], setup = config, stages_for(config, s.get("adopted")), config["worktree"].get("setup")
                 copy_ignored(repo, Path(s["worktree"]), config["worktree"].get("copy", []))
+            elif (s.get("conflicts") or {}).get("sha") and s["stages"]["spec"]["status"] != "done":
+                setup = config["worktree"].get("setup")  # `repair` merged the base and gave it once: nobody knows whether it ran
             drop_old_stages(s)
             with contextlib.suppress(Refused), no_check_running(run):  # it puts back what an older version left broken
                 pass
@@ -1290,6 +1295,7 @@ def need_guide(run, s):
 def finish(a, run, s, stage):
     """Gates to leave a stage. Raises Refused; returns the stage's final status."""
     st, wt = s["stages"][stage], s["worktree"]
+    need_solved(s)
     artifact = run / STAGES[stage][1]
     if not artifact.is_file() or artifact.stat().st_mtime < st["epoch"] - 1:
         raise Refused(f"{artifact.name} was not written in this stage")
@@ -1328,6 +1334,9 @@ def finish(a, run, s, stage):
             raise Refused("--classification safe|human is required")
         if git(wt, "rev-parse", "HEAD^{tree}") != s["tree"] or tree(wt) != s["tree"]:
             raise Refused("the commit is not exactly what was reviewed")
+        found = s.get("conflicts") or {}
+        if found.get("sha") and git(wt, "rev-list", "-1", found["sha"], "^HEAD"):  # the same tree does not tell: what was solved may be what the branch had
+            raise Refused(f"the merge of `{found['base']}` is not committed yet, so the pull request keeps its conflicts: `git commit` ends it, with its two parents; then push it and finish again")
         if s["config"]["allow"]["pr"] and not (a.pr or "").startswith("https://"):
             raise Refused("--pr <url> is required")
         if s.get("adopted") and a.pr != s["pr"]:
@@ -1366,6 +1375,8 @@ def cmd_stage(a):
                 raise Refused(f"{a.stage} already finished; use repair, or --user-decision to review it again as is")
             if a.stage == "approve" and tree(s["worktree"]) != s["tree"]:  # `finish` would notice after the push
                 raise Refused("files changed after the reviews: this is not the code they approved")
+            if a.stage == "approve":
+                need_solved(s)
             if a.user_decision:
                 s["unasked"] = False  # they spoke: the round is theirs to the end
                 event(s, a.stage, "decision", a.user_decision)
@@ -1489,12 +1500,14 @@ def cmd_comments(a):
             # One word of somebody else in a thread of Copilot's and it is a person's again, also one signed as ours: anybody can write that mark, and the judge reads it.
             known[f["id"]] = {**about, "copilot": all(m["kind"] == "copilot" for m in f["messages"]), "seen": [m["id"] for m in said], "verdict": None, "approved": None}
         s["comments"], s["comments_head"] = known, pr["head"]
+        s["conflicts"] = {"base": pr["base"]} if pr.get("conflicts") else None
         if s.get("adopted"):
             s["base_sha"] = pr["head"]  # others may have pushed: each round reviews only its own changes
         event(s, "approve", "comments", f"{len(items)} pending")
         write_json(run / "comments.json", items)
         graph = run_graph(run, s)
-    return {"state": "OPEN", "checks": (pr.get("checks") or {}).get("state"), "checks_running": (pr.get("checks") or {}).get("running", False), "pending": [{"id": i["id"], **known[i["id"]]} for i in items], "answered": answered, "unresolved": unresolved, "reply_language": s["reply_language"],
+    return {"state": "OPEN", "checks": (pr.get("checks") or {}).get("state"), "checks_running": (pr.get("checks") or {}).get("running", False),
+            "conflicts": s["conflicts"], "conflicts_known": pr.get("conflicts", False) is not None, "pending": [{"id": i["id"], **known[i["id"]]} for i in items], "answered": answered, "unresolved": unresolved, "reply_language": s["reply_language"],
             "declined": declined, "outsiders": outsiders, "not_taken": unused, "file": str(run / "comments.json"), "graph": graph}
 
 
@@ -1548,6 +1561,8 @@ def must_ask(s, waiting):
     # shortcut: it judges what `comments` read, so a person who writes after that is not seen before the push; read the PR again here if that ever lets a fix out
     if (s["config"].get("rules") or {}).get("copilot_fixes") != "allowed":
         return "this repo asks before every push (`rules.copilot_fixes`)"
+    if s.get("conflicts"):
+        return f"the pull request has conflicts with `{s['conflicts']['base']}`, and how they are solved is no comment of Copilot's"
     if people := [i for i, c in waiting.items() if not c.get("copilot")]:  # also the comments read before this was known
         return f"not only Copilot wrote in {', '.join(people)}"
     if theirs := [i for i, c in waiting.items() if c.get("decision")]:  # they asked for it: they see what came out
@@ -1707,15 +1722,16 @@ def with_rule(text, rule, path):
 
 
 def cmd_decide(a):
-    """The only decision on the verdicts and the code already fixed for them: the user's, or nobody's when every comment is Copilot's and the repo lets those out. It writes the rules of the retro and opens the commit and the push."""
+    """The only decision on the verdicts and the code already fixed for them: the user's, or nobody's when every comment is Copilot's and the repo lets those out. It writes the rules of the retro and opens the commit and the push.
+    What goes out without being a comment, the merge of the base or what the user asked for in a `repair`, has no ID to leave out of --fix, so it needs a yes of its own, --push: nothing left to reject is not a yes."""
     with state_of(a.run) as s:
         comments, delivered = s.get("comments", {}), s["stages"]["approve"]["status"] == "done"
         fixed = this_round(s) if not delivered else []
         # What the user declined before can be approved now, by naming it.
         current = {i: c for i, c in comments.items() if c["approved"] is None or i in fixed or (c["approved"] is False and i in a.fix)}
         if not a.user_decision:
-            if a.fix or a.resolve or a.reply_language:
-                raise Refused("--fix, --resolve and --reply-language are the user's: pass their words in --user-decision")
+            if a.fix or a.resolve or a.reply_language or a.push:
+                raise Refused("--fix, --resolve, --reply-language and --push are the user's: pass their words in --user-decision")
             # A round they already spoke in is theirs to the end, whoever wrote the comments.
             if why := must_ask(s, current) or (not delivered and not s.get("unasked") and "they already spoke in it"):
                 raise Refused(f"the user decides this round: {why}. Ask them, then --user-decision")
@@ -1740,11 +1756,18 @@ def cmd_decide(a):
                 raise Refused("files changed after the reviews: this is not the code they approved")
         add = [i for i in a.fix if i not in fixed]
         undo = [i for i in fixed if i not in a.fix]
+        merged, unapproved = (s.get("conflicts") or {}).get("sha"), None
+        without_id = [f"the merge of `{s['conflicts']['base']}`"] if merged else []
+        if s.get("spoke") or not (merged or fixed):
+            without_id.append("any change that no comment asked for, theirs included")
+        if without_id and not (delivered or a.push):
+            unapproved = f"the user has not said yes to {' and '.join(without_id)}: only if they do, --push"
+        push = not (delivered or add or undo or unapproved)
         if not a.user_decision and not add and s["config"]["allow"].get("thread_resolve"):
             a.resolve = [i for i, c in current.items() if c.get("thread")]
         lessons = [x for x in lessons_now(s) if x["approved"] is None]
         texts = {}
-        if not delivered and not add and not undo:
+        if push:
             if not set(fixed) <= taught(lessons_now(s)):  # a round that an older version started
                 raise Refused("the retro of this round is missing: run it and `lessons` first")
             if not a.user_decision and any(x.get("design") for x in lessons):  # that late retro: in any other round, `repair` asked before the fix
@@ -1760,8 +1783,8 @@ def cmd_decide(a):
             s["permit"] = s["tree"]
         else:
             s["permit"] = None
-            if a.resolve and (add or undo):
-                raise Refused("the code changes first: approve the threads to close when you approve the result")
+            if a.resolve and (add or undo or unapproved):
+                raise Refused("nothing goes out yet: approve the threads to close when you approve the result")
         for i, c in current.items():
             c.update(approved=i in a.fix, decision=a.user_decision, resolve=False)
         for i in a.resolve:
@@ -1771,7 +1794,7 @@ def cmd_decide(a):
         if a.user_decision:
             s["unasked"] = False  # they were asked after all
         event(s, "approve", "decision", a.user_decision or UNASKED)
-        return {"push": not delivered and not add and not undo, "add": add, "undo": undo,
+        return {"push": push, "unapproved": unapproved, "add": add, "undo": undo,
                 "learned": [x["rule"] or x["check"] for x in lessons if x["approved"]], "rules_in": [str(path) for path in texts],
                 "answer_only": [i for i in current if i not in a.fix], "waiting": [i for i, c in comments.items() if c["approved"] is None]}
 
@@ -1816,6 +1839,46 @@ def cmd_resolve(a):
     return {"resolved": closed, "skipped": skipped}
 
 
+def merging(wt):
+    """The commit that a merge under way brings in, or an empty text."""
+    return subprocess.run(["git", "-C", str(wt), "rev-parse", "-q", "--verify", "MERGE_HEAD"], capture_output=True, text=True).stdout.strip()
+
+
+def merge_base_in(s):
+    """Bring the base into the branch without a commit, its conflicts left in the files. A merge: the branch is public and is never rewritten.
+    Returns the commit the reviews compare with: that merge as git left it, so they see how each conflict was solved and not all that the base brings."""
+    wt, base = s["worktree"], s["conflicts"]["base"]
+    if tree(wt) != git(wt, "rev-parse", "HEAD^{tree}"):
+        raise Refused(f"there is uncommitted work in {wt}: the base cannot be merged over it. A merge that was cut off half way → `git merge --abort`")
+    sha = latest(wt, s["config"]["repo"]["remote"], f"refs/heads/{base}")
+    r = subprocess.run(["git", "-C", wt, "merge", "--no-commit", "--no-ff", sha], capture_output=True, text=True)  # it ends with 1 when there are conflicts
+    if merging(wt) != sha:
+        raise Refused(f"git merge {base}: {r.stderr.strip() or r.stdout.strip()}. Nothing to merge → run `comments` again")
+    # shortcut: no branch holds this commit, so git may prune it after two weeks; give it a ref if a round ever lasts that long
+    try:
+        files = [f for f in git(wt, "diff", "--name-only", "--diff-filter=U", "-z").split("\0") if f]
+        before = git(wt, "commit-tree", tree(wt), "-p", "HEAD", "-p", sha, "-m", f"Merge {base}, with its conflicts")
+    except BaseException:
+        git(wt, "merge", "--abort")
+        raise
+    s["conflicts"] = {"base": base, "sha": sha, "files": files}
+    s["base_sha"] = before if s.get("adopted") else sha  # what the base brings is not a change of this pull request
+    return before
+
+
+def need_solved(s):
+    """In a round that merges the base: no conflict left, and the merge still there. Without it the commit has one parent, and the pull request the same conflicts."""
+    found, wt = s.get("conflicts") or {}, s["worktree"]
+    if not (sha := found.get("sha")):
+        return
+    left = {f for f in git(wt, "diff", "--name-only", "--diff-filter=U", "-z").split("\0") if f}
+    left |= {f for f in found["files"] if (Path(wt) / f).is_file() and f">>>>>>> {sha}".encode() in (Path(wt) / f).read_bytes()}
+    if left:
+        raise Refused(f"conflicts with `{found['base']}` not solved yet: {', '.join(sorted(left))}. Solve each file and `git add` it")
+    if merging(wt) != sha and git(wt, "rev-list", "-1", sha, "^HEAD"):
+        raise Refused(f"the merge of `{found['base']}` was lost: neither under way nor in the last commit. Without committing, `git merge --no-commit --no-ff {sha}` in the worktree brings it back")
+
+
 def repairs_left(s):
     return max(0, s["config"]["limits"]["repair_rounds"] - (s["round"] - s["reopened"]))
 
@@ -1837,7 +1900,11 @@ def cmd_repair(a):
             raise Refused("there are comments without a verdict; run the judge and `verdicts` first")
         fixes = [comments[i] for i in to_fix(s)]
         undo = [i for i in this_round(s) if comments[i]["approved"] is False] if not delivered else []
-        if delivered and not fixes and not a.user_decision:
+        # What `comments` read is only of that commit: somebody may have solved them since.
+        if delivered and s.get("conflicts") and s.get("comments_head") != git(s["worktree"], "rev-parse", "HEAD"):
+            s["conflicts"] = None
+        solve = delivered and s.get("conflicts")
+        if delivered and not fixes and not solve and not a.user_decision:
             raise Refused("no comment has something to fix; see `comments`, `verdicts` and `decide`")
         if s["stages"]["intake"]["status"] != "done":
             raise Refused("finish intake first")
@@ -1848,6 +1915,9 @@ def cmd_repair(a):
                 raise Refused("a cause came back after it was fixed, and only a change of design stops it: ask the user whether to make it now or to fix only these cases, then --user-decision")
             for x in designs:
                 x["approved"] = True  # answered: nobody asks again
+        start = merge_base_in(s) if solve else git(s["worktree"], "rev-parse", "HEAD")
+        if solve:
+            event(s, "approve", "conflicts", s["conflicts"]["base"])
         for c in fixes:
             c["round"] = s["round"] + 1
         for i in undo:
@@ -1856,22 +1926,25 @@ def cmd_repair(a):
             x["comments"] = [i for i in x["comments"] if i not in undo]
         s["lessons"] = [x for x in s.get("lessons", []) if x["comments"] or (x["approved"] and x["rule"])]  # that rule is already written
         if delivered:
-            s["ask"] = bool(fixes) or any(c["approved"] is None for c in comments.values())
+            s["ask"] = bool(fixes or solve) or any(c["approved"] is None for c in comments.values())
             waiting = {i: c for i, c in comments.items() if c["approved"] is None or c in fixes}
             s["unasked"] = s["ask"] and not a.user_decision and not must_ask(s, waiting)
             for c in fixes if s["unasked"] else []:  # nobody will be asked: the board must not say that they wait for a permission
                 c["approved"] = True
         elif a.user_decision:
             s["unasked"] = False  # they spoke: the round is theirs to the end
+        # Nobody can tell from here what their words asked for, so `decide` wants --push after any of them, until the round is delivered.
+        s["spoke"] = bool(a.user_decision) or (not delivered and s.get("spoke", False))
         s["permit"] = None
         s["round"] += 1
         if delivered:  # people asked for this: the agents' repair budget starts again
-            s.update(reopened=s["round"], reopened_at=git(s["worktree"], "rev-parse", "HEAD"), classification=None, reasons=[])
+            s.update(reopened=s["round"], reopened_at=start, classification=None, reasons=[])
         names = list(s["stages"])
         for n in names[names.index("spec"):]:  # the spec writer decides what the builder does with what was found
             s["stages"][n] = {"status": "pending"}
         event(s, "spec", "repair", a.reason + (f" — user: {a.user_decision}" if a.user_decision else ""))
-        return {"round": s["round"], "limit": limit, "next": "spec"}
+        return {"round": s["round"], "limit": limit, "next": "spec",
+                **({"conflicts": s["conflicts"], "setup": s["config"]["worktree"].get("setup")} if solve else {})}  # the base may bring other dependencies
 
 
 def cmd_guide(a):
@@ -2038,12 +2111,13 @@ def main():
     c = add("decide", cmd_decide)
     c.add_argument("--fix", nargs="*", default=[], metavar="ID", help="comments whose fix the user approves; the others only get an answer")
     c.add_argument("--resolve", nargs="*", default=[], metavar="ID", help="threads the user approves to close in GitHub, once delivered")
+    c.add_argument("--push", action="store_true", help="the user said yes to all that goes out without being a comment: the merge of the base, and what they asked for in any `repair` of the round. Also needed when no comment is left fixed. Never to get past a `push` that is false")
     c.add_argument("--reply-language", type=language, metavar="TAG", help="the user wants the answers in another language")
     c.add_argument("--user-decision", type=text, help="@file: the user's words. Without it nobody was asked: only for Copilot's comments, where `rules.copilot_fixes` allows it")
     c = add("repair", cmd_repair)
     c.add_argument("--reason", type=text, required=True, help="@file")
     c.add_argument("--user-decision", type=text, help="@file")
-    c.add_argument("--pr-comments", action="store_true", help="reopen a delivered run to fix the comments that hold, or what their own review asked for (--user-decision)")
+    c.add_argument("--pr-comments", action="store_true", help="reopen a delivered run to fix the comments that hold, to solve the conflicts that `comments` found, or what their own review asked for (--user-decision)")
     c = add("companion", cmd_companion)
     c.add_argument("--name", required=True, help="the other repo, as `needs` names it")
     c.add_argument("--pr", help="its pull request, when no run opened it")

@@ -44,6 +44,7 @@ export const FILES = {
   'spec.json': 'Tests por criterio',
   'check-red.json': 'Tests antes del build',
   'build.md': 'Qué cambió',
+  'conflicts.md': 'Cómo se resolvieron los conflictos',
   'check-green.json': 'Tests después del build',
   'verify.md': 'Informe de cobertura',
   'mutations.json': 'Mutaciones planeadas',
