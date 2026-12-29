@@ -109,10 +109,11 @@ answer([stepsOf(run).map(step => `${step.here ? '>' : ''}${step.name}:${step.sta
                    says=["Sigue Spec Writer", "no tienes que hacer nada", "revisar el PR y unirlo"], never=["No hace falta mandar"])
 
     def test_fixing_the_comments(self):
-        no_code_yet = {**FIXING, "tree": None, "adopted": True, "stages": stages("pending", intake={"status": "done"})}  # nothing is permitted
+        no_code_yet = {**FIXING, "lessons": [LESSON], "tree": None, "adopted": True, "stages": stages("pending", intake={"status": "done"})}  # nothing is permitted
         self.check(no_code_yet, pull("T1"), steps(FIX, "done >running pending pending pending pending"), says=["dar tu permiso", "No hace falta mandar comentarios a revisar"])
-        self.check(FIXING, pull("T1"), steps(FIX, "done done >running pending pending pending"), says=["En curso: Retro"])
-        stopped = {**FIXING, "status": "blocked", "stages": {**FIXING["stages"], "review": {"status": "blocked"}}}
+        judged = {**ATTENDED, "comments": {"T1": {**JUDGED, "round": None}}}  # the retro goes before the code
+        self.check(judged, pull("T1"), [">Juzgar comentarios:running", *steps(LINE[1:], "pending pending pending pending")], says=["Retro"], never=["Falta tu respuesta"])
+        stopped = {**FIXING, "lessons": [LESSON], "status": "blocked", "stages": {**FIXING["stages"], "review": {"status": "blocked"}}}
         self.check(stopped, pull("T1"), steps(FIX, "done done >blocked pending pending pending"), says=["te necesita"])
 
     def test_waiting_for_permission(self):
@@ -552,7 +553,7 @@ answer([said, posts])""", STARTED)
         cases = [
             ("they wait for an answer", judged(verdict="scope"), pull("T1"), waits, waits, True),
             ("the judge reads them", judged(verdict=None), pull("T1"), "Revisando los comentarios del PR", "Revisando los comentarios del PR", True),
-            ("nobody sent the new one", judged(approved=True), pull("T1", "T2"), "Hay 1 comentario sin revisar en el PR", "Hay 1 comentario sin revisar en el PR", False),
+            ("nobody sent the new one", judged(approved=True, round=1), pull("T1", "T2"), "Hay 1 comentario sin revisar en el PR", "Hay 1 comentario sin revisar en el PR", False),
             ("merged before the answer", judged(verdict="scope"), pull("T1", state="MERGED"), "PR unido", waits, False)]
         found = self.draw("""
 const { askRemoval } = await import('./model/remove.js')

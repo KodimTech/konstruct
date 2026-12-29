@@ -98,21 +98,23 @@ export const rulingBox = ruling =>
 const evidenceText = places => places.flatMap((place, i) => [i > 0 && ', ', el('code', place)])
 
 // Why the line let a comment through, and what would stop the next one.
-export function lessonBox({ stage, cause, rule, check, approved }) {
+export function lessonBox({ stage, cause, also, rule, check, design, approved }) {
   const hasProposal = rule || check
   return el(
     'div',
     { class: 'ruling' },
     el('p', el('b', missedBy(stage)), ...inline(cause)),
+    also?.length > 0 && el('p', el('b', 'También ocurría en: '), el('code', also.join(', '))),
     rule && el('p', ...ruleText(rule)),
     !rule && check && el('p', el('b', 'Check automático: '), ...inline(check)),
+    design && el('p', el('b', 'Volvió a pasar. Cambio de diseño propuesto: '), ...inline(design)),
     hasProposal && approved != null && el('p', approved ? adoptedText(rule) : 'No la aprobaste.'),
   )
 }
 
 // Nobody chooses among them any more: the ones declined are of older runs.
 const adoptedText = rule =>
-  rule ? 'Se añadió a las reglas del repo, con las correcciones.' : 'Queda propuesto como ticket.'
+  rule ? 'Se añadió a las reglas del repo, con las correcciones.' : 'Va como test con las correcciones, o como ticket.'
 
 function missedBy(stage) {
   if (stage === 'outside') return 'No pasó por konstruct: '

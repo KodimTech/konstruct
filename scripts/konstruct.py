@@ -47,6 +47,7 @@ ALLOW = {  # permission: the one it depends on
 VERDICTS = {  # what the judge says of a PR comment: the fields it must bring
     "applies": ("evidence", "fix"), "other_fix": ("evidence", "fix", "reply"), "rejected": ("evidence", "reply"),
     "done": ("evidence", "reply"), "preference": ("evidence", "reply"), "scope": ("fix", "reply"), "nothing": (),
+    "later": ("evidence", "fix", "reply"),  # it is right, and not worth another round of this pull request
 }
 FIXES = ("applies", "other_fix")  # verdicts that change the code without asking first: the user sees them before the push
 UNASKED = "unasked"  # what a decision says when nobody made it: every comment was Copilot's and the repo lets those out
@@ -1391,6 +1392,8 @@ def cmd_stage(a):
             st.update(ended=now(), note=a.note)
         event(s, a.stage, s["stages"][a.stage]["status"], a.note or "")
         result = {"stage": a.stage, "status": s["stages"][a.stage]["status"], "round": s["round"], "repairs_left": repairs_left(s)}
+        if a.action == "start" and a.stage in ("security", "review"):  # nothing of a round is committed before `approve`: on a delivered PR they look at the round, not at all of it again
+            result["base"] = git(s["worktree"], "rev-parse", "HEAD") if s["reopened"] else s["base_sha"]
     return result
 
 
@@ -1525,6 +1528,8 @@ def cmd_verdicts(a):
                 continue
             if missing := [k for k in ("reason", *VERDICTS[v["verdict"]]) if not v.get(k)]:
                 bad.append(f"{v['id']}: `{v['verdict']}` needs {', '.join(missing)}")
+            if v["verdict"] == "later" and pending.get(v["id"], {}).get("kind") == "ci":
+                bad.append(f"{v['id']}: a failed check never waits for later: it is fixed, or it is not of this pull request")
             bad += [f"{v['id']}: evidence `{e}` is not a line of the worktree or a commit" for e in v.get("evidence") or [] if not is_evidence(wt, str(e))]
             bad += [f"{v['id']}: conflicts_with `{o}` is not a pending comment" for o in v.get("conflicts_with") or [] if o not in pending]
         fixed = {v.get("id") for v in found if v.get("verdict") in FIXES}
@@ -1533,6 +1538,7 @@ def cmd_verdicts(a):
             raise Refused("verdicts.json: " + "; ".join(bad))
         for v in found:
             pending[v["id"]].update({k: v.get(k) for k in ("verdict", "reason", "evidence", "fix", "reply", "conflicts_with")})
+        s["lessons"] = [x for x in s.get("lessons", []) if x["round"] <= s["round"]]  # the retro of a round that never started looked at other verdicts
         event(s, "approve", "verdicts", ", ".join(f"{sum(v['verdict'] == k for v in found)} {k}" for k in VERDICTS if any(v["verdict"] == k for v in found)))
         return {"verdicts": [{"id": i, **c} for i, c in pending.items()], "unasked": not must_ask(s, pending)}
 
@@ -1550,40 +1556,68 @@ def must_ask(s, waiting):
 
 
 def cmd_lessons(a):
-    """Gate for the retro: why the line let each fixed comment through, and what would stop the next one."""
+    """Gate for the retro, before the fix: why the line let each comment through, where else the same goes wrong, and what would stop the next one."""
     run = Path(a.run)
     with state_of(run) as s:
-        fixed = this_round(s)
-        if not fixed or s["stages"]["approve"]["status"] == "done":
-            raise Refused("no comment was fixed in this round")
+        delivered, current = s["stages"]["approve"]["status"] == "done", lessons_now(s)
+        earlier = [x for x in s.get("lessons", []) if x not in current]
+        kept = [x for x in current if x["approved"] is not None]  # already decided: its rule is written
+        under_way = [] if delivered else [i for i in this_round(s) if s["comments"][i]["approved"] is not False]
+        waiting = [i for i in [*under_way, *to_fix(s)] if i not in taught(kept)]
+        if not waiting:
+            raise Refused("no comment is waiting for the retro")
         found, bad = read_json(run / "retro.json"), []
         if not isinstance(found, list) or not all(isinstance(x, dict) and isinstance(x.get("comments"), list) for x in found):
             raise Refused("retro.json must be a list of objects with `comments`")
-        told = [i for x in found for i in x["comments"]]
-        if sorted(map(str, told)) != sorted(fixed):
-            bad.append(f"each of these must be in exactly one lesson: {', '.join(fixed)}")
+        if sorted(str(i) for x in found for i in x["comments"]) != sorted(waiting):
+            bad.append(f"each of these must be in exactly one lesson: {', '.join(waiting)}")
         stages, texts = [n for n in s["stages"] if n != "approve"] + ["none"] + ["outside"] * bool(s.get("adopted")), {}
+        rounds, rules = {x["round"] for x in earlier}, {x["rule"]["text"] for x in earlier if x["approved"] and x["rule"]}
+        as_it_is = {**s, "tree": tree(s["worktree"])}  # before the fix, `tree` is the one of the last delivery: others may have pushed since
         for n, x in enumerate(found, 1):
             if x.get("stage") not in stages:
                 bad.append(f"lesson {n}: `stage` must be one of {', '.join(stages)}")
             if not x.get("cause"):
                 bad.append(f"lesson {n}: needs `cause`")
-            if x.get("rule") and x.get("check"):
-                bad.append(f"lesson {n}: a `rule` or a `check`, not both")
-            if x.get("rule"):
+            if not isinstance(x.get("also") or [], list):
+                bad.append(f"lesson {n}: `also` must be a list of `path:line`")
+            else:
+                bad += [f"lesson {n}: `{e}`, in `also`, is not a line of the worktree" for e in x.get("also") or [] if ":" not in str(e) or not is_evidence(s["worktree"], str(e))]
+            if sum(bool(x.get(k)) for k in ("rule", "check", "design")) > 1:
+                bad.append(f"lesson {n}: only one of `rule`, `check` and `design`")
+            if x.get("repeats") is not None and x["repeats"] not in rounds:
+                bad.append(f"lesson {n}: `repeats` must be the round of an earlier lesson of this pull request: {', '.join(map(str, sorted(rounds))) or 'there is none'}")
+            rewritten = isinstance(x.get("rule"), dict) and x["rule"].get("replaces") in rules
+            if (x.get("repeats") is not None or rewritten) and not (x.get("check") or x.get("design")):
+                bad.append(f"lesson {n}: its cause came back in this same pull request, so another text will not stop it: propose a `check` or a `design`")
+            elif x.get("rule"):
                 try:
-                    add_rule(s, x["rule"], texts)
+                    add_rule(as_it_is, x["rule"], texts)
                 except Refused as e:
                     bad.append(f"lesson {n}: {e}")
         if sum(bool(x.get("rule") or x.get("check")) for x in found) > 3:
             bad.append("three rules or checks at most: keep the ones that will prevent most")
         if bad:
             raise Refused("retro.json: " + "; ".join(bad))
-        kept = [x for x in s.get("lessons", []) if x["round"] < s["reopened"] or x["approved"]]  # an approved rule is already written
-        new = [{**{k: x.get(k) for k in ("comments", "stage", "cause", "rule", "check")}, "round": s["round"], "approved": None} for x in found]
-        s["lessons"] = kept + new
-        event(s, "approve", "lessons", f"{len(new)} causes, {sum(bool(x['rule'] or x['check']) for x in new)} proposals")
-        return {"lessons": [{"n": n, **x} for n, x in enumerate(new, 1)]}
+        new = [{**{k: x.get(k) for k in ("comments", "stage", "cause", "also", "repeats", "rule", "check", "design")}, "round": s["round"] + delivered, "approved": None} for x in found]  # delivered: the round that the next `repair` opens
+        s["lessons"] = earlier + kept + new
+        event(s, "approve", "lessons", f"{len(new)} causes, {sum(bool(x['rule'] or x['check'] or x['design']) for x in new)} proposals")
+        return {"lessons": [{"n": n, **x} for n, x in enumerate(new, 1)], "ask": [x["design"] for x in new if x["design"]]}
+
+
+def to_fix(s):
+    """Comments that the next `repair` sends to the line."""
+    return [i for i, c in s.get("comments", {}).items() if "round" not in c and (c["approved"] or (c["approved"] is None and c["verdict"] in FIXES))]
+
+
+def lessons_now(s):
+    """The lessons of the delivery under way or, once it is out, of the one that the next `repair` opens."""
+    first = s["round"] + 1 if s["stages"]["approve"]["status"] == "done" else s["reopened"]
+    return [x for x in s.get("lessons", []) if x["round"] >= first]
+
+
+def taught(lessons):
+    return {i for x in lessons for i in x["comments"]}
 
 
 def this_round(s):
@@ -1708,14 +1742,14 @@ def cmd_decide(a):
         undo = [i for i in fixed if i not in a.fix]
         if not a.user_decision and not add and s["config"]["allow"].get("thread_resolve"):
             a.resolve = [i for i, c in current.items() if c.get("thread")]
-        lessons = [x for x in s.get("lessons", []) if x["approved"] is None and x["round"] == s["round"]]
+        lessons = [x for x in lessons_now(s) if x["approved"] is None]
         texts = {}
         if not delivered and not add and not undo:
-            if fixed and sorted(i for x in lessons for i in x["comments"]) != sorted(fixed):
+            if not set(fixed) <= taught(lessons_now(s)):  # a round that an older version started
                 raise Refused("the retro of this round is missing: run it and `lessons` first")
-            for x in lessons:  # nobody chooses among them: what the retro proposes is written
-                x["approved"] = bool(x["rule"] or x["check"])
-                if x["rule"]:
+            for x in lessons:  # nobody chooses among them: what the retro proposes is written, unless its fix was undone
+                x["approved"] = bool(x["rule"] or x["check"]) and not taught([x]).isdisjoint(fixed)
+                if x["approved"] and x["rule"]:
                     add_rule(s, x["rule"], texts)
             if texts:
                 write_rules(s, texts)
@@ -1799,12 +1833,19 @@ def cmd_repair(a):
         comments = s.get("comments", {})
         if any(c["approved"] is None and not c["verdict"] for c in comments.values()):
             raise Refused("there are comments without a verdict; run the judge and `verdicts` first")
-        fixes = [c for c in comments.values() if "round" not in c and (c["approved"] or (c["approved"] is None and c["verdict"] in FIXES))]
+        fixes = [comments[i] for i in to_fix(s)]
         undo = [comments[i] for i in this_round(s) if comments[i]["approved"] is False] if not delivered else []
         if delivered and not fixes and not a.user_decision:
             raise Refused("no comment has something to fix; see `comments`, `verdicts` and `decide`")
         if s["stages"]["intake"]["status"] != "done":
             raise Refused("finish intake first")
+        if untold := sorted(set(to_fix(s)) - taught(lessons_now(s))):
+            raise Refused(f"the retro has not looked at {', '.join(untold)}: run it and `lessons` first, so that this round fixes the cause wherever it is")
+        if designs := [x for x in lessons_now(s) if x.get("design") and x["approved"] is None]:
+            if not a.user_decision:
+                raise Refused("a cause came back after it was fixed, and only a change of design stops it: ask the user whether to make it now or to fix only these cases, then --user-decision")
+            for x in designs:
+                x["approved"] = True  # answered: nobody asks again
         for c in fixes:
             c["round"] = s["round"] + 1
         for c in undo:
