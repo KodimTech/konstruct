@@ -1,4 +1,4 @@
-"""What the plugin offers and says: its commands, the scripts they run, its texts and the README's way out of the old board."""
+"""What the plugin offers and says: its commands, the scripts they run, its texts and the way out of the old board."""
 import json
 import os
 import re
@@ -8,14 +8,10 @@ import sys
 import unittest
 
 from support.base import CLI, ROOT, Base
+from support.docs import blocks, documents, sections
 
 LABEL = "tech.kodim.konstruct.board"
 OLD = re.compile(r"\bboard\b|\bpanel\b|\btablero\b|\b4517\b|KONSTRUCT_PORT", re.I)
-
-
-def sections(text):
-    """The README, cut at its headings."""
-    return re.split(r"(?m)^(?=##+ )", text)
 
 
 class Offers(Base):
@@ -41,9 +37,9 @@ class Offers(Base):
 
 class Texts(unittest.TestCase):
     def test_nothing_sends_the_user_to_the_old_board(self):
-        """Only the note of the README that turns it off, found by the name of its service, may name it."""
+        """Only the note of the README or of a guide that turns it off, found by the name of its service, may name it."""
         texts = {str(p.relative_to(ROOT)): p.read_text() for folder in (".claude-plugin", ".konstruct", "agents", "skills") for p in (ROOT / folder).rglob("*") if p.is_file()}
-        texts["README.md"] = "".join(s for s in sections((ROOT / "README.md").read_text()) if LABEL not in s)
+        texts |= {name: "".join(s for s in sections(text) if LABEL not in s) for name, text in documents().items()}
         found = [f"{name}:{n}: {line.strip()[:120]}" for name, text in texts.items() for n, line in enumerate(text.splitlines(), 1) if OLD.search(line)]
         self.assertFalse(found, "they still name the old board:\n" + "\n".join(found))
 
@@ -53,15 +49,15 @@ class Texts(unittest.TestCase):
 
 
 class OldService(Base):
-    """The commands of the README, with a fake launchctl and a temporary HOME. Never the real service."""
+    """The commands of its note, with a fake launchctl and a temporary HOME. Never the real service."""
 
     def setUp(self):
         super().setUp()
-        notes = [s for s in sections((ROOT / "README.md").read_text()) if LABEL in s]
-        self.assertEqual(len(notes), 1, "the README has no note to turn the old service off")
-        self.blocks = [b for b in re.findall(r"(?ms)^[ \t]*```\w*\n(.*?)^[ \t]*```", notes[0]) if not b.lstrip().startswith(("/", "claude "))]
+        notes = [s for text in documents().values() for s in sections(text) if LABEL in s]
+        self.assertEqual(len(notes), 1, "one note, and only one, turns the old service off")
+        self.blocks = [b for b in blocks(notes[0]) if not b.lstrip().startswith(("/", "claude "))]
         self.assertTrue(self.blocks, "the note has no commands")
-        # Only these programs exist for the commands of the README, and none can reach a real process.
+        # Only these programs exist for the commands of the note, and none can reach a real process.
         self.assertNotRegex("".join(self.blocks), r"(?<![\w~.$}/])/(?:s?bin|usr|opt|Users|System)\b|sudo|KONSTRUCT_HOME=")
         self.bin = self.tmp / "bin"
         self.bin.mkdir()

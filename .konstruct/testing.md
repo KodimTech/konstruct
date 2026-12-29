@@ -4,7 +4,7 @@ Líneas del 2026-12-29, con el código de los PR #18 y #20. Todo es `unittest` d
 
 | Comando | Qué corre | Tiempo |
 | --- | --- | --- |
-| `tests/run.sh` | Todos, 8 a la vez, un proceso por test. Imprime `ok` o `FAIL` por test | 116 s (242 tests) |
+| `tests/run.sh` | Todos, 8 a la vez, un proceso por test. Imprime `ok` o `FAIL` por test | 116 s |
 | `python3 tests/test_config.py` | Un archivo | 4 s |
 | `python3 tests/test_config.py Config.test_every_permission_needs_an_answer` | Un test | menos de 1 s |
 
@@ -27,7 +27,7 @@ Líneas del 2026-12-29, con el código de los PR #18 y #20. Todo es `unittest` d
 ## Reglas
 
 - El nombre dice la conducta en una frase: `test_push_needs_a_remote_and_paths_are_required`. La clase agrupa por tema.
-- Se prueba por fuera: la CLI como proceso, y los comandos del README en un `HOME` temporal (`tests/test_plugin.py`). `konstruct` o `github` solo se importan para probar una función suelta (`tests/test_checks.py`, `tests/test_stacked.py`).
+- Se prueba por fuera: la CLI como proceso, y los comandos que copia una persona en un `HOME` temporal: los de `docs/servicio-antiguo.md` (`tests/test_plugin.py`) y los de instalación del README (`tests/test_docs.py`). `konstruct` o `github` solo se importan para probar una función suelta (`tests/test_checks.py`, `tests/test_stacked.py`).
 - Git, archivos y procesos son reales. Falsos, solo los programas externos: `gh`, `launchctl`, `graphify`, `uv`, Playwright y, desde el PR #12, `orca`.
 - Cada test crea su repo, su `KONSTRUCT_HOME` y su puerto, porque corren a la vez. Nunca `~/.konstruct` ni un puerto fijo.
 - Un archivo nuevo empieza con un docstring de una línea y termina con `unittest.main()`: `run.sh` lo encuentra por `class` y `def test_`.
