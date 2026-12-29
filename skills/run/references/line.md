@@ -54,7 +54,7 @@ Besides the questions that `SKILL.md` and the sections above name, only for thes
 - the repair limit, or the same check failing three times without new evidence;
 - a missing tool or access, or a port that QA needs and another process uses: never kill it.
 
-Record it as `blocked`, ask with a recommendation, and after the answer append it to `brief.md` under `Decisions`, quoting the user, and start the same stage again. If the answer changes the criteria and the spec already exists, use `repair`.
+Record it as `blocked`, ask with a recommendation, and after the answer append it to `brief.md` under `Decisions`, quoting the user, and start the same stage again. If the answer changes the criteria and the spec already exists, use `repair`, with their words in `--user-decision @<file>`.
 
 ## Finish
 

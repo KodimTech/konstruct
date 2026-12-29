@@ -1717,15 +1717,16 @@ def with_rule(text, rule, path):
 
 
 def cmd_decide(a):
-    """The only decision on the verdicts and the code already fixed for them: the user's, or nobody's when every comment is Copilot's and the repo lets those out. It writes the rules of the retro and opens the commit and the push."""
+    """The only decision on the verdicts and the code already fixed for them: the user's, or nobody's when every comment is Copilot's and the repo lets those out. It writes the rules of the retro and opens the commit and the push.
+    What goes out without being a comment, the merge of the base or what the user asked for in a `repair`, has no ID to leave out of --fix, so it needs a yes of its own, --push: nothing left to reject is not a yes."""
     with state_of(a.run) as s:
         comments, delivered = s.get("comments", {}), s["stages"]["approve"]["status"] == "done"
         fixed = this_round(s) if not delivered else []
         # What the user declined before can be approved now, by naming it.
         current = {i: c for i, c in comments.items() if c["approved"] is None or i in fixed or (c["approved"] is False and i in a.fix)}
         if not a.user_decision:
-            if a.fix or a.resolve or a.reply_language:
-                raise Refused("--fix, --resolve and --reply-language are the user's: pass their words in --user-decision")
+            if a.fix or a.resolve or a.reply_language or a.push:
+                raise Refused("--fix, --resolve, --reply-language and --push are the user's: pass their words in --user-decision")
             # A round they already spoke in is theirs to the end, whoever wrote the comments.
             if why := must_ask(s, current) or (not delivered and not s.get("unasked") and "they already spoke in it"):
                 raise Refused(f"the user decides this round: {why}. Ask them, then --user-decision")
@@ -1750,11 +1751,18 @@ def cmd_decide(a):
                 raise Refused("files changed after the reviews: this is not the code they approved")
         add = [i for i in a.fix if i not in fixed]
         undo = [i for i in fixed if i not in a.fix]
+        merged, unapproved = (s.get("conflicts") or {}).get("sha"), None
+        without_id = [f"the merge of `{s['conflicts']['base']}`"] if merged else []
+        if s.get("spoke") or not (merged or fixed):
+            without_id.append("any change that no comment asked for, theirs included")
+        if without_id and not (delivered or a.push):
+            unapproved = f"the user has not said yes to {' and '.join(without_id)}: only if they do, --push"
+        push = not (delivered or add or undo or unapproved)
         if not a.user_decision and not add and s["config"]["allow"].get("thread_resolve"):
             a.resolve = [i for i, c in current.items() if c.get("thread")]
         lessons = [x for x in lessons_now(s) if x["approved"] is None]
         texts = {}
-        if not delivered and not add and not undo:
+        if push:
             if not set(fixed) <= taught(lessons_now(s)):  # a round that an older version started
                 raise Refused("the retro of this round is missing: run it and `lessons` first")
             if not a.user_decision and any(x.get("design") for x in lessons):  # that late retro: in any other round, `repair` asked before the fix
@@ -1770,8 +1778,8 @@ def cmd_decide(a):
             s["permit"] = s["tree"]
         else:
             s["permit"] = None
-            if a.resolve and (add or undo):
-                raise Refused("the code changes first: approve the threads to close when you approve the result")
+            if a.resolve and (add or undo or unapproved):
+                raise Refused("nothing goes out yet: approve the threads to close when you approve the result")
         for i, c in current.items():
             c.update(approved=i in a.fix, decision=a.user_decision, resolve=False)
         for i in a.resolve:
@@ -1781,7 +1789,7 @@ def cmd_decide(a):
         if a.user_decision:
             s["unasked"] = False  # they were asked after all
         event(s, "approve", "decision", a.user_decision or UNASKED)
-        return {"push": not delivered and not add and not undo, "add": add, "undo": undo,
+        return {"push": push, "unapproved": unapproved, "add": add, "undo": undo,
                 "learned": [x["rule"] or x["check"] for x in lessons if x["approved"]], "rules_in": [str(path) for path in texts],
                 "answer_only": [i for i in current if i not in a.fix], "waiting": [i for i, c in comments.items() if c["approved"] is None]}
 
@@ -1920,6 +1928,8 @@ def cmd_repair(a):
                 c["approved"] = True
         elif a.user_decision:
             s["unasked"] = False  # they spoke: the round is theirs to the end
+        # Nobody can tell from here what their words asked for, so `decide` wants --push after any of them, until the round is delivered.
+        s["spoke"] = bool(a.user_decision) or (not delivered and s.get("spoke", False))
         s["permit"] = None
         s["round"] += 1
         if delivered:  # people asked for this: the agents' repair budget starts again
@@ -2096,6 +2106,7 @@ def main():
     c = add("decide", cmd_decide)
     c.add_argument("--fix", nargs="*", default=[], metavar="ID", help="comments whose fix the user approves; the others only get an answer")
     c.add_argument("--resolve", nargs="*", default=[], metavar="ID", help="threads the user approves to close in GitHub, once delivered")
+    c.add_argument("--push", action="store_true", help="the user said yes to all that goes out without being a comment: the merge of the base, and what they asked for in any `repair` of the round. Also needed when no comment is left fixed. Never to get past a `push` that is false")
     c.add_argument("--reply-language", type=language, metavar="TAG", help="the user wants the answers in another language")
     c.add_argument("--user-decision", type=text, help="@file: the user's words. Without it nobody was asked: only for Copilot's comments, where `rules.copilot_fixes` allows it")
     c = add("repair", cmd_repair)

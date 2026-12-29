@@ -203,13 +203,68 @@ class Adopt(AdoptBase):
         self.assertEqual(self.git("diff", "--name-only", self.compared_with, "--", "calc.py", "other.py", cwd=self.wt), "calc.py")  # not what the base brings
         self.approve_reviews()
         self.k("stage", "approve", "start", refused="has not seen this code")
-        self.assertTrue(self.decide("yes")["push"])
+        no = self.decide("No, do not push this merge")
+        self.assertFalse(no["push"], "a no to the merge pushes it")
+        self.assertIn("main", no["unapproved"])  # whoever forgot the flag learns what lacks the yes
+        self.k("stage", "approve", "start", refused="has not seen this code")
+        yes = self.decide("yes", "--push")
+        self.assertEqual((yes["push"], yes["unapproved"]), (True, None))
 
         self.start_approve()
         self.commit()
         self.assertEqual(self.git("rev-parse", "HEAD^1", "HEAD^2", cwd=self.wt).split(), [head, base])
         self.git("push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}", cwd=self.wt)
         self.finish("human", "--pr", PR)
+
+    def solve(self):
+        """The base is merged in: its conflict solved, and the line up to the reviews."""
+        self.artifact("brief.md", "# Fee\n\n- [ ] AC1: 10%, rounded (T1)")
+        solved = "def fee(x):\n    return round(x / 10)\n"
+        (self.wt / "calc.py").write_text(solved)
+        (self.wt / "test_fee.py").write_text(TEST.format(expected=10))
+        self.git("add", "calc.py", cwd=self.wt)
+        self.rebuild(solved)
+
+    def test_what_lacks_the_yes_is_named_whole(self):
+        """The merge and a change of their own review: one flag lets both out."""
+        self.base_moves()
+        self.adopt()
+        self.intake_pr()
+        self.comments(mergeable="CONFLICTING")
+        self.k("comments")
+        self.repair("--pr-comments", decision="rename it")
+        self.solve()
+        no = self.decide("the merge, but not the new name")
+        self.assertFalse(no["push"])
+        for what in ("merge of `main`", "asked for"):
+            self.assertIn(what, no["unapproved"])
+
+    def test_a_yes_to_the_fixes_is_not_a_yes_to_the_merge(self):
+        self.config["allow"].update(thread_replies=True, thread_resolve=True)
+        self.save_config()
+        rules = self.repo / ".konstruct/conventions.md"
+        rules.write_text("# Conventions\n\n## Money\n")
+        self.base_moves()
+        self.adopt()
+        self.intake_pr()
+        self.comments("T1", mergeable="CONFLICTING")
+        self.k("comments")
+        self.artifact("verdicts.json", [{"id": "T1", "verdict": "applies", "reason": "r", "evidence": ["calc.py:2"], "fix": "f"}])
+        self.k("verdicts")
+        self.teach("T1", stage="outside", rule={"file": "conventions.md", "text": "- Round it.", "under": "## Money"})
+        self.repair("--pr-comments")
+        self.solve()
+
+        no = self.decide("the fix, but not the merge", "--fix", "T1")
+        self.assertFalse(no["push"], "the yes to the fix pushes the merge")
+        self.assertNotIn("Round it", rules.read_text())
+        self.k("stage", "approve", "start", refused="has not seen this code")
+        self.decide("the fix, and close it, but not the merge", "--fix", "T1", "--resolve", "T1", refused="when you approve the result")
+        self.k("decide", "--push", refused="are the user's")
+        self.assertTrue(self.decide("all of it, then", "--fix", "T1", "--resolve", "T1", "--push")["push"])
+        self.assertIn("- Round it.", rules.read_text())  # the no did not lose it
+        self.assertFalse(self.decide("wait, not the merge", "--fix", "T1")["push"])
+        self.k("stage", "approve", "start", refused="has not seen this code")  # the yes is taken back
 
     def test_conflicts_that_are_not_there(self):
         self.adopt()

@@ -29,6 +29,7 @@ Líneas de `main` en `4243e8c`. Qué hace cada parte del board: `README.md`, sec
 - `git` solo por `git(...)` y `gh` solo por `github.gh(...)`, que ponen el tiempo máximo y traducen el error (`scripts/konstruct.py:89`, `scripts/github.py:40`). Excepción: cuando interesa el código de salida, como `git check-ignore` (`scripts/konstruct.py:232`).
 - Todo lo que se guarda va en `home()`, que respeta `KONSTRUCT_HOME`; nunca en el repo (`scripts/konstruct.py:81`, `scripts/board.py:42`).
 - Un run a medias sobrevive a la actualización del plugin: quien quita o cambia una etapa, un campo o un archivo del run trata lo que dejó la versión anterior al leerlo, no solo al guardar, y conserva la recuperación de lo que pudo quedar a medias. Se prueba con `start`, `stage` y `repair` sobre ese run (`drop_old_stages`, `scripts/konstruct.py:121`; `already_passed`, `:1017`).
+- Un permiso sale de un sí que se pasa de forma explícita, nunca de que no quede nada que rechazar. Lo que entra en una ronda sin ser un comentario, como el merge de la base o lo que pide la revisión del usuario, no tiene ID en `--fix`: quien añada algo así a lo que sale en el push le da su propio sí en `cmd_decide`, y prueba también el «no»: `push` falso y `approve` que no arranca.
 
 ## Servidor del board
 
