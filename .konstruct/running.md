@@ -1,13 +1,13 @@
 # Cómo se levanta
 
-Probado el 2026-12-24 con `konstruct.py trial`, en un worktree nuevo de `main` (`4243e8c`): 19 s en total, sin archivos cambiados.
+Probado el 2026-12-29 con `konstruct.py trial`, en un worktree nuevo de `main` (`62acb82`): el test, el board y el navegador responden, sin archivos cambiados.
 
 ## Un worktree
 
 No hay nada que instalar ni que copiar: sin `setup`, sin `teardown` y sin archivos ignorados.
 
 1. `git worktree add --detach ../worktrees/konstruct/<nombre> origin/main`
-2. `python3 tests/test_board.py` (15 s en la prueba). La suite completa es `tests/run.sh` (62 s).
+2. `python3 tests/test_board.py` (16 s en la prueba). La suite completa es `tests/run.sh` (107 s).
 
 Antes tienen que estar instalados Python 3.10+, git y node. No hay base de datos ni servicios.
 
