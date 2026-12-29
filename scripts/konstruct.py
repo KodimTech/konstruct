@@ -557,6 +557,8 @@ def cmd_start(a):
                 with state_of(run) as s:
                     s["config"], s["stages"], setup = config, stages_for(config, s.get("adopted")), config["worktree"].get("setup")
                 copy_ignored(repo, Path(s["worktree"]), config["worktree"].get("copy", []))
+            elif (s.get("conflicts") or {}).get("sha") and s["stages"]["spec"]["status"] != "done":
+                setup = config["worktree"].get("setup")  # `repair` merged the base and gave it once: nobody knows whether it ran
             drop_old_stages(s)
             with contextlib.suppress(Refused), no_check_running(run):  # it puts back what an older version left broken
                 pass
@@ -1332,6 +1334,9 @@ def finish(a, run, s, stage):
             raise Refused("--classification safe|human is required")
         if git(wt, "rev-parse", "HEAD^{tree}") != s["tree"] or tree(wt) != s["tree"]:
             raise Refused("the commit is not exactly what was reviewed")
+        found = s.get("conflicts") or {}
+        if found.get("sha") and git(wt, "rev-list", "-1", found["sha"], "^HEAD"):  # the same tree does not tell: what was solved may be what the branch had
+            raise Refused(f"the merge of `{found['base']}` is not committed yet, so the pull request keeps its conflicts: `git commit` ends it, with its two parents; then push it and finish again")
         if s["config"]["allow"]["pr"] and not (a.pr or "").startswith("https://"):
             raise Refused("--pr <url> is required")
         if s.get("adopted") and a.pr != s["pr"]:

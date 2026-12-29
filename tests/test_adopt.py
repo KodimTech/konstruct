@@ -266,6 +266,66 @@ class Adopt(AdoptBase):
         self.assertFalse(self.decide("wait, not the merge", "--fix", "T1")["push"])
         self.k("stage", "approve", "start", refused="has not seen this code")  # the yes is taken back
 
+    def test_a_merge_that_changes_nothing_is_committed_too(self):
+        """What the branch had is right: only the second parent tells the merge from no merge."""
+        (self.repo / "test_fee.py").write_text(TEST.format(expected=10))  # so the round has no test to add either
+        self.git("add", "test_fee.py")
+        self.git("commit", "-qm", "its test")
+        self.git("push", "-q", "origin", BRANCH)
+        self.git("switch", "-q", "main")
+        (self.repo / "calc.py").write_text("def fee(x):\n    return round(x)\n")
+        self.git("commit", "-qm", "meanwhile", "calc.py")
+        self.git("push", "-q", "origin", "main")
+        base, head = self.git("rev-parse", "HEAD"), self.git("rev-parse", BRANCH)
+        self.git("switch", "-q", BRANCH)
+        self.adopt()
+        self.intake_pr()
+        self.comments(mergeable="CONFLICTING")
+        self.k("comments")
+        self.repair("--pr-comments")
+        self.artifact("brief.md", "# Fee\n\n- [ ] AC1: 10%, rounded down")
+        ours = "def fee(x):\n    return x // 10\n"
+        (self.wt / "calc.py").write_text(ours)
+        self.git("add", "calc.py", cwd=self.wt)
+        self.rebuild(ours)
+        self.decide("yes", "--push")
+
+        self.start_approve()  # until here the merge is under way, as it must be
+        self.finish("human", "--pr", PR, refused="not committed yet")
+        self.commit()
+        self.assertEqual(self.git("rev-parse", "HEAD^1", "HEAD^2", cwd=self.wt).split(), [head, base])
+        self.finish("human", "--pr", PR)
+
+    def test_a_round_cut_off_after_the_merge_repeats_the_setup(self):
+        resume = ("start", "--ticket", "PR-7", "--fix")
+        self.config["worktree"]["setup"] = "install"
+        self.save_config()
+        self.base_moves()
+        self.adopt()
+        self.intake_pr()
+        self.comments(mergeable="CONFLICTING")
+        self.k("comments")
+        self.assertEqual(self.repair("--pr-comments")["setup"], "install")
+        self.assertEqual(self.k(*resume)["setup"], "install", "the session ends there and nobody prepares the worktree")
+        self.config["worktree"]["setup"] = "install --all"  # it failed, and the contract was fixed
+        self.save_config()
+        self.k("stage", "spec", "start")
+        self.assertEqual(self.k(*resume)["setup"], "install --all")
+        self.k("stage", "spec", "blocked", "--note", self.text("both sides want different things"))
+        self.assertEqual(self.k(*resume)["setup"], "install --all")
+        self.solve()
+        self.assertIsNone(self.k(*resume)["setup"])
+
+    def test_a_round_without_the_merge_repeats_no_setup(self):
+        self.config["worktree"]["setup"] = "install"
+        self.save_config()
+        self.adopt()
+        self.intake_pr()
+        self.comments()
+        self.k("comments")
+        self.repair("--pr-comments", decision="round down")
+        self.assertIsNone(self.k("start", "--ticket", "PR-7", "--fix")["setup"])
+
     def test_conflicts_that_are_not_there(self):
         self.adopt()
         self.intake_pr()

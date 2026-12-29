@@ -30,6 +30,7 @@ Líneas del 2026-12-29, con el código del PR #20. Qué hace cada parte del boar
 - Todo lo que se guarda va en `home()`, que respeta `KONSTRUCT_HOME`; nunca en el repo (`scripts/konstruct.py:91`, `scripts/board.py:45`).
 - Un run a medias sobrevive a la actualización del plugin: quien quita o cambia una etapa, un campo o un archivo del run trata lo que dejó la versión anterior al leerlo, no solo al guardar, y conserva la recuperación de lo que pudo quedar a medias. Se prueba con `start`, `stage` y `repair` sobre ese run (`drop_old_stages`, `scripts/konstruct.py:132`; `already_passed`, `:1064`).
 - Un permiso sale de un sí que se pasa de forma explícita, nunca de que no quede nada que rechazar. Lo que entra en una ronda sin ser un comentario, como el merge de la base o lo que pide la revisión del usuario, no tiene ID en `--fix`: quien añada algo así a lo que sale en el push le da su propio sí en `cmd_decide`, y prueba también el «no»: `push` falso y `approve` que no arranca.
+- Lo que un comando devuelve para que se haga fuera del script, como `setup`, se pierde si la sesión se corta ahí: `start` lo devuelve otra vez al retomar, deducido del estado (`cmd_start`, `scripts/konstruct.py:554`), y un test llama a `start` justo después de ese comando (`tests/test_trial.py:94`).
 
 ## Servidor del board
 
