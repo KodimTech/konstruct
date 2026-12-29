@@ -210,9 +210,19 @@ class Base(unittest.TestCase):
         self.to_build(**criterion)
         self.build_to_review()
 
-    def rebuild(self, code):
-        """The line again after a repair, up to the reviews."""
-        self.k("stage", "spec", "start")
+    def stop(self, stage="spec", *, answer=None):
+        """The stage stops with a question. With an answer, the user's words start it again."""
+        self.k("stage", stage, "start")
+        self.k("stage", stage, "blocked", "--note", self.text("round up or down?"))
+        if answer:
+            self.k("stage", stage, "start", "--user-decision", self.text(answer))
+
+    def rebuild(self, code, answer=None):
+        """The line again after a repair, up to the reviews. `answer`: what the user said when the spec stopped to ask."""
+        if answer:
+            self.stop(answer=answer)
+        else:
+            self.k("stage", "spec", "start")
         self.artifact("spec.md")
         self.criteria({**AC1, "guard": "it works"})
         self.assertTrue(self.k("check", "red")["ok"])

@@ -203,7 +203,48 @@ class PrComments(Published):
         self.assertEqual(self.k("resolve")["skipped"], {"T2": "somebody wrote in it after it was judged"})
         self.assertEqual(closed(), ["id=T1"])  # once, and nothing else
         close("T1")  # somebody opened it again, without a word
-        self.assertEqual((self.k("resolve")["resolved"], closed()), (["T1"], ["id=T1"] * 2))
+        out = self.k("resolve")
+        self.assertEqual((out["resolved"], closed()), (["T1"], ["id=T1"] * 2))
+        self.assertEqual(list(out["skipped"]), ["T2"])  # once delivered, a yes to one thread takes no other back
+
+    def test_a_yes_to_close_a_thread_ends_with_the_yes_it_came_in(self):
+        """Before anything goes out they decide again, and leave open the thread of a comment that was not fixed."""
+        allowed = self.k("show")["config"]
+        allowed["allow"].update(thread_replies=True, thread_resolve=True)
+        self.edit_state(config=allowed)
+        self.judge(self.t1, self.t2, self.general)
+        self.teach("T1")
+        self.repair("--pr-comments", reason="fix")
+        self.rebuild("def fee(x):\n    return x * 10 // 100  # fixed\n")
+        words = "try again, but leave the second open"
+
+        def decide_again():
+            pass
+
+        def answer_the_approver():
+            self.stop("approve")
+            self.k("stage", "approve", "start", "--user-decision", self.text(words), refused="`decide`")
+
+        def repair():
+            self.stop("approve")
+            self.repair(reason="what the hook asks for", decision=words)
+            self.rebuild("def fee(x):\n    return x * 10 // 100  # fixed, hook\n")
+
+        for first in decide_again, answer_the_approver, repair:
+            with self.subTest(first.__name__):
+                self.assertTrue(self.decide("yes, and close both", "--fix", "T1", "--push", "--resolve", "T1", "T2")["push"])
+                first()
+                self.assertTrue(self.decide(words, "--fix", "T1", "--push", "--resolve", "T1")["push"])
+                marked = [i for i, c in self.k("show")["comments"].items() if c.get("resolve")]
+                self.assertEqual(marked, ["T1"], "the thread they asked to leave open will be closed")
+        self.start_approve()
+        self.commit()
+        self.artifact("guide.json", [{"kind": "read", "title": "r", "why": "w", "where": ["calc.py:1"]}])
+        self.finish("human", "--pr", PR)
+        self.answers("T1", "r1")
+        self.answers("T2", "r2", "It is right as it is.")
+        self.publish(head=self.git("rev-parse", "HEAD", cwd=self.wt))
+        self.assertEqual(self.k("resolve"), {"resolved": ["T1"], "skipped": {}})
 
     def test_the_risk_does_not_count_what_the_base_brings(self):
         mate = self.add_origin()
@@ -355,6 +396,22 @@ class OnlyCopilot(Published):
         self.assertTrue(self.k("show")["unasked"])
         self.k("stage", "review", "start", "--user-decision", self.text("it is fine"))
         self.assertFalse(self.k("show")["unasked"])
+
+    def test_the_answer_to_a_stage_that_stopped_makes_the_round_theirs(self):
+        self.judge(self.right, self.wrong, self.scope)
+        self.teach("C1")
+        self.repair("--pr-comments", reason="fix")
+        self.assertTrue(self.k("show")["unasked"])
+        self.rebuild("def fee(x):\n    return x * 10 // 100  # their way\n", answer="round down, and rename it")
+        self.k("decide", refused="they already spoke in it")
+
+    def test_the_answer_to_an_approver_that_stopped_makes_the_round_theirs(self):
+        self.judge(self.right, self.wrong, self.scope)
+        self.fix()
+        self.assertTrue(self.k("decide")["push"])
+        self.stop("approve")
+        self.k("stage", "approve", "start", "--user-decision", self.text("do not push that"), refused="`decide`")
+        self.k("decide", refused="they already spoke in it")
 
     def test_what_the_user_asked_for_is_shown_to_them(self):
         self.judge({**self.wrong, "id": "C1"}, self.wrong, self.scope)

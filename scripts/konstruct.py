@@ -1376,8 +1376,20 @@ def finish(a, run, s, stage):
     return "done"
 
 
+def took_back(a):
+    """In a round of comments, what the user says once the approver stopped may be a no: it ends the yes they gave before. Saved here, because a refusal inside `state_of` saves nothing."""
+    with state_of(a.run) as s:
+        if not s.get("ask") or s["stages"]["approve"]["status"] == "done":
+            return False
+        s.update(spoke=True, unasked=False, permit=None)
+        event(s, "approve", "decision", a.user_decision)
+        return True
+
+
 def cmd_stage(a):
     run = Path(a.run)
+    if (a.stage, a.action) == ("approve", "start") and a.user_decision and took_back(a):
+        raise Refused("their words are recorded, and the yes they gave before no longer holds: `decide` with these same words, --resolve again, and --push only if they accept all that goes out")
     with no_check_running(run), state_of(run) as s:
         if a.stage not in s["stages"]:
             raise Refused(f"this run has no {a.stage} stage")
@@ -1394,7 +1406,7 @@ def cmd_stage(a):
             if a.stage == "approve":
                 need_solved(s)
             if a.user_decision:
-                s["unasked"] = False  # they spoke: the round is theirs to the end
+                s.update(spoke=True, unasked=False)  # they spoke: the round is theirs to the end
                 event(s, a.stage, "decision", a.user_decision)
             s["stages"][a.stage] = {"status": "running", "started": now(), "epoch": time.time()}
             if a.stage == "qa":
@@ -1739,7 +1751,7 @@ def with_rule(text, rule, path):
 
 def cmd_decide(a):
     """The only decision on the verdicts and the code already fixed for them: the user's, or nobody's when every comment is Copilot's and the repo lets those out. It writes the rules of the retro and opens the commit and the push.
-    What goes out without being a comment, the merge of the base or what the user asked for in a `repair`, has no ID to leave out of --fix, so it needs a yes of its own, --push: nothing left to reject is not a yes."""
+    What goes out without being a comment, the merge of the base or what the user asked for in a `repair`, on starting a stage again or on undoing or adding a fix, has no ID to leave out of --fix, so it needs a yes of its own, --push: nothing left to reject is not a yes."""
     with state_of(a.run) as s:
         comments, delivered = s.get("comments", {}), s["stages"]["approve"]["status"] == "done"
         fixed = this_round(s) if not delivered else []
@@ -1803,12 +1815,17 @@ def cmd_decide(a):
                 raise Refused("nothing goes out yet: approve the threads to close when you approve the result")
         for i, c in current.items():
             c.update(approved=i in a.fix, decision=a.user_decision, resolve=False)
+        if a.user_decision and not delivered:  # a yes to close a thread ends with the yes it came in, also for one that is not of this round
+            for c in comments.values():
+                c["resolve"] = bool(c.get("resolve") and c.get("resolved"))
         for i in a.resolve:
             comments[i].update(resolve=True, resolved=False)  # closed before and still approved: somebody opened it again
         if a.reply_language:
             s["reply_language"] = a.reply_language
         if a.user_decision:
             s["unasked"] = False  # they were asked after all
+            if not delivered and (add or undo):  # their words may ask for more than that, and the `repair` that follows may not carry them
+                s["spoke"] = True
         event(s, "approve", "decision", a.user_decision or UNASKED)
         return {"push": push, "unapproved": unapproved, "add": add, "undo": undo,
                 "learned": [x["rule"] or x["check"] for x in lessons if x["approved"]], "rules_in": [str(path) for path in texts],
@@ -1941,16 +1958,18 @@ def cmd_repair(a):
         for x in lessons_now(s) if undo else []:  # the agents work from the lessons: what was undone must not come back from there
             x["comments"] = [i for i in x["comments"] if i not in undo]
         s["lessons"] = [x for x in s.get("lessons", []) if x["comments"] or (x["approved"] and x["rule"])]  # that rule is already written
+        # Nobody can tell from here what their words asked for, so `decide` wants --push after any of them, here, on starting a stage or on undoing or adding a fix, until the round is delivered.
+        # What they said at the intake of an adopted pull request goes out with its first round: nothing was delivered before.
+        undelivered = not delivered or (s.get("adopted") and not s["reopened"])
+        s["spoke"] = bool(a.user_decision or (undelivered and s.get("spoke")))
         if delivered:
             s["ask"] = bool(fixes or solve) or any(c["approved"] is None for c in comments.values())
             waiting = {i: c for i, c in comments.items() if c["approved"] is None or c in fixes}
-            s["unasked"] = s["ask"] and not a.user_decision and not must_ask(s, waiting)
+            s["unasked"] = s["ask"] and not s["spoke"] and not must_ask(s, waiting)
             for c in fixes if s["unasked"] else []:  # nobody will be asked: they do not wait for a permission
                 c["approved"] = True
         elif a.user_decision:
             s["unasked"] = False  # they spoke: the round is theirs to the end
-        # Nobody can tell from here what their words asked for, so `decide` wants --push after any of them, until the round is delivered.
-        s["spoke"] = bool(a.user_decision) or (not delivered and s.get("spoke", False))
         s["permit"] = None
         s["round"] += 1
         if delivered:  # people asked for this: the agents' repair budget starts again
@@ -2324,7 +2343,7 @@ def main():
     c.add_argument("action", choices=["start", "done", "blocked"])
     c.add_argument("--note", type=text, help="@file")
     c.add_argument("--verdict", choices=["approved", "changes"])
-    c.add_argument("--user-decision", type=text, help="@file; with start: the user's words that reopen a stage that asked for changes")
+    c.add_argument("--user-decision", type=text, help="@file; with start: the user's words, when they answer a stage that stopped or reopen one that asked for changes. In a round of comments, `decide` then needs --push, and `approve` does not start with them: it takes back the yes they gave, for `decide` to ask again")
     c.add_argument("--accepted", type=text, help="@file: findings the user explicitly accepted, one per line")
     c.add_argument("--classification", choices=["safe", "human"])
     c.add_argument("--pr")
@@ -2338,8 +2357,8 @@ def main():
     add("lessons", cmd_lessons)
     c = add("decide", cmd_decide)
     c.add_argument("--fix", nargs="*", default=[], metavar="ID", help="comments whose fix the user approves; the others only get an answer")
-    c.add_argument("--resolve", nargs="*", default=[], metavar="ID", help="threads the user approves to close in GitHub, once delivered")
-    c.add_argument("--push", action="store_true", help="the user said yes to all that goes out without being a comment: the merge of the base, and what they asked for in any `repair` of the round. Also needed when no comment is left fixed. Never to get past a `push` that is false")
+    c.add_argument("--resolve", nargs="*", default=[], metavar="ID", help="threads the user approves to close in GitHub, once delivered. In an open round, name all of them each time: the ones left out stay open")
+    c.add_argument("--push", action="store_true", help="the user said yes to all that goes out without being a comment: the merge of the base, and what they asked for in the round, in any `repair`, on starting a stage again or on undoing or adding a fix. Also needed when no comment is left fixed. Never to get past a `push` that is false")
     c.add_argument("--reply-language", type=language, metavar="TAG", help="the user wants the answers in another language")
     c.add_argument("--user-decision", type=text, help="@file: the user's words. Without it nobody was asked: only for Copilot's comments, where `rules.copilot_fixes` allows it")
     c = add("repair", cmd_repair)

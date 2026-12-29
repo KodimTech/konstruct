@@ -190,6 +190,130 @@ class Permission(Judged):
         self.rebuild(FIXED + "# renamed\n")
         self.only_with_its_own_yes(one)
 
+    def test_a_yes_to_the_fix_is_not_a_yes_to_what_they_asked_for_when_a_stage_stopped(self):
+        [one] = self.judged("applies")
+        self.learn(lesson(one))
+        self.repair("--pr-comments", reason="fix")
+        self.rebuild(FIXED + "# renamed\n", answer="round down, and rename it")
+        self.assertFalse(self.decide("the fix, but do not push the new name", "--fix", one)["push"], "the yes to the fix pushes what they asked for in their answer")
+        self.repair(reason="a review found something")  # without their words: what they asked for is still there
+        self.rebuild(FIXED + "# renamed, reviewed\n")
+        self.only_with_its_own_yes(one)
+        self.k("stage", "approve", "start")
+
+    def answer_the_approver(self, words):
+        """They said yes, the push failed, and this is what they answer. Returns the comment that was fixed."""
+        [one] = self.judged("applies")
+        self.fix(lesson(one, rule=None))
+        self.assertTrue(self.decide("yes", "--fix", one)["push"])
+        self.stop("approve")
+        self.k("stage", "approve", "start", "--user-decision", self.text(words), refused="`decide`")
+        self.k("stage", "approve", "start", refused="has not seen this code")  # nor without their words: the run knows what they said
+        return one
+
+    def test_a_no_to_an_approver_that_stopped_takes_their_yes_back(self):
+        words = "do not push that fix, take it out"
+        one = self.answer_the_approver(words)
+        self.assertEqual(self.decide(words)["undo"], [one])
+        self.k("stage", "approve", "start", refused="has not seen this code")
+        self.repair(reason="undo it")
+
+    def test_what_they_ask_of_an_approver_that_stopped_needs_its_own_yes(self):
+        one = self.answer_the_approver("try again, and rename it")
+        self.only_with_its_own_yes(one)
+        self.k("stage", "approve", "start")
+
+    def test_an_answer_to_the_approver_of_a_ticket_starts_it_again(self):
+        """There is nothing to `decide` in a run that no comment opened."""
+        self.to_approve()
+        self.stop("approve", answer="I signed in, try again")
+        self.commit()
+        self.finish("safe")
+
+    def test_the_coordinator_passes_on_the_answer_to_a_conflict(self):
+        """Without it, the yes to the merge lets out what they asked for: `decide` names only the merge."""
+        round_of_comments = (ROOT / "skills/fix/SKILL.md").read_text().split("\n## Comments on a delivered PR\n")[1]
+        fixing = round_of_comments.split("\n5. ")[1].split("\n6. ")[0]
+        self.assertRegex(fixing, r"stage [^`]+ start --user-decision @", "their answer to a conflict stays only in the brief")
+
+    def test_the_coordinator_passes_on_the_answer_to_a_stage_that_stopped(self):
+        """Only its instructions make their words reach the run."""
+        when_to_ask = (ROOT / "skills/run/references/line.md").read_text().split("\n## When to stop and ask\n")[1].split("\n## ")[0]
+        self.assertRegex(when_to_ask, r"stage [^`]+ start --user-decision @", "their answer starts the stage again without their words")
+
+    def test_what_they_say_on_undoing_a_fix_is_known_without_the_repair(self):
+        """The coordinator left their words in --reason."""
+        one, two = self.judged("applies", "applies")
+        self.fix(lesson(one, two))
+        words = "not the second, and rename it"
+        self.assertEqual(self.decide(words, "--fix", one)["undo"], [two])
+        self.repair(reason=words)
+        self.rebuild(FIXED + "# renamed\n")
+        self.only_with_its_own_yes(one)
+        self.k("stage", "approve", "start")
+
+    def test_what_they_say_on_adding_a_fix_is_known_without_the_repair(self):
+        """The round is open, they want one comment more, and the coordinator left their words in --reason."""
+        one, scope = self.judged("applies", "scope")
+        self.fix(lesson(one))
+        words = "do the second too, and rename it"
+        out = self.decide(words, "--fix", one, scope)
+        self.assertEqual((out["add"], out["undo"]), ([scope], []))
+        self.learn(lesson(one, scope))
+        self.repair(reason=words)
+        self.rebuild(FIXED + "# both, renamed\n")
+        self.only_with_its_own_yes(one, scope)
+        self.k("stage", "approve", "start")
+
+    def test_a_stage_that_stopped_without_their_words_asks_nothing_new(self):
+        """A session was cut off, and another one starts its stage again."""
+        [one] = self.judged("applies")
+        self.learn(lesson(one))
+        self.repair("--pr-comments", reason="fix")
+        self.stop()
+        self.rebuild(FIXED)
+        out = self.decide("yes", "--fix", one)
+        self.assertEqual((out["push"], out["unapproved"]), (True, None))
+
+    def test_a_yes_to_the_fixes_is_not_a_request(self):
+        """The approver could not commit, and the fix changes once more without their words."""
+        [one] = self.judged("applies")
+        self.fix(lesson(one))
+        self.assertTrue(self.decide("yes", "--fix", one)["push"])
+        self.stop("approve")
+        self.stop("approve")  # tried again without a word of theirs: their yes still holds
+        self.repair(reason="what the hook asks for")
+        self.rebuild(FIXED + "# hook\n")
+        self.assertTrue(self.decide("yes", "--fix", one)["push"])
+
+    def test_what_they_asked_for_is_only_of_its_round(self):
+        one, two = self.judged("applies", "applies")
+        self.learn(lesson(one, two))
+        self.repair("--pr-comments", reason="fix")
+        self.rebuild(FIXED, answer="round down, and rename it")
+        self.decide("not the second", "--fix", one)
+        self.repair(reason="undo")
+        self.rebuild(FIXED + "# renamed\n")
+        self.assertTrue(self.decide("all of it", "--fix", one, "--push")["push"])
+        self.deliver()
+        [later] = self.bring("applies", about="a later")
+        self.fix(lesson(later, rule=None))
+        self.assertTrue(self.decide("yes", "--fix", later)["push"])
+
+    def test_an_answer_while_the_ticket_was_built_is_not_of_its_fix(self):
+        self.intake()
+        self.stop(answer="10%, and rename it")  # it went out with the ticket
+        self.spec()
+        self.k("stage", "spec", "done")
+        self.build_to_review()
+        self.approve_reviews()
+        self.start_approve()
+        self.commit()
+        self.finish("safe")
+        [one] = self.bring("applies")
+        self.fix(lesson(one, rule=None))
+        self.assertTrue(self.decide("yes", "--fix", one)["push"])
+
     def test_a_round_that_an_older_version_started_goes_on(self):
         [one] = self.judged("applies")
         known = {*self.k("show"), "ask", "unasked", "permit", "reopened", "reopened_at", "lessons"}  # all it wrote until here

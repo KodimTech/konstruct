@@ -56,7 +56,7 @@ Besides the questions that `SKILL.md` and the sections above name, only for thes
 - the repair limit, or the same check failing three times without new evidence;
 - a missing tool or access, or a port that QA needs and another process uses: never kill it.
 
-Record it as `blocked`, ask with a recommendation, and after the answer append it to `brief.md` under `Decisions`, quoting the user, and start the same stage again. If the answer changes the criteria and the spec already exists, use `repair`, with their words in `--user-decision @<file>`.
+Record it as `blocked`, ask with a recommendation, and after the answer append it to `brief.md` under `Decisions`, quoting the user, and start the same stage again with their words, whatever they say: `K stage <stage> start --user-decision @<file>`. Without them `K` does not know that they spoke, and what they asked for could go out without their yes. In a round of comments (`ask` true) `approve` refuses that order, records their words and takes back the yes they had given → `K decide` with those same words, as step 7 of `Comments on a delivered PR` says: with `--push` only if they accept all that goes out, and `--resolve` again; they want other code → then `repair`. If the answer changes the criteria and the spec already exists, or the code already reviewed, use `repair`, with their words in `--user-decision @<file>`.
 
 ## Finish
 
