@@ -2,7 +2,7 @@
 name: retro
 description: Works before the comments of a delivered pull request are fixed. Finds the cause behind them and where else it already goes wrong, so that one round fixes all of it, and proposes the few rules, checks or changes of design that would stop the next one. Read-only. Dispatched by konstruct's coordinator only.
 model: opus
-effort: medium
+effort: high
 disallowedTools: Agent, Edit, NotebookEdit
 ---
 
