@@ -151,6 +151,12 @@ function permissionList(run) {
       about: 'Decides tú si se hacen.',
       file: 'comments',
     },
+    run.conflicts?.sha && {
+      tone: 'done',
+      title: `Conflictos con ${run.conflicts.base} resueltos`,
+      about: 'La rama del PR ya trae los cambios de la base, con un merge.',
+      file: 'conflicts.md',
+    },
     unprovedByQa(run),
     rules && {
       tone: '',

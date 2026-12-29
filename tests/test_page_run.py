@@ -128,6 +128,16 @@ answer([stepsOf(run).map(step => `${step.here ? '>' : ''}${step.name}:${step.sta
         self.check({**ready, "unasked": True}, pull("T1"), steps([name for name in FIX if name != "Dar tu permiso"], "done done done >running pending"),
                    says=["Paso 4 de 5", "revisar el PR y unirlo"], never=["tu permiso", "Qué apruebas"])
 
+    def test_solving_only_conflicts(self):
+        """Nobody commented and nobody reviewed: it was the base branch."""
+        sent_back = [{"round": 1, "stage": "approve", "kind": "conflicts", "text": "main", "at": "2026-01-01T00:20:00Z"},
+                     {"round": 2, "stage": "spec", "kind": "repair", "text": "main changed the same lines", "at": "2026-01-01T00:20:01Z"}]
+        run = {**FIXING, "comments": {}, "round": 2, "reopened": 2, "conflicts": {"base": "main", "sha": "a", "files": ["calc.py"]}, "events": DELIVERED["events"] + sent_back}
+        self.check(run, pull(), steps(FIX, "done done done >changes pending pending"), says=["Conflictos con main resueltos"], never=["comentario corregido"])
+        [shown] = self.draw("answer(args[0].map(showAll))", [run])
+        self.assertShows(shown, "por los conflictos con la rama base", "main changed the same lines")
+        self.assertHides(shown, "tu revisión lo devolvió", "lo que pediste en tu revisión", "por tu revisión")
+
     def test_a_judged_check_may_have_failed_again(self):
         """The page is not told which runs fail now, so it cannot say that there is nothing to send."""
         check = {**JUDGED, "kind": "ci", "author": "rspec", "verdict": "rejected", "approved": False, "round": None}

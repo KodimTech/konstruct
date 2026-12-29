@@ -206,6 +206,18 @@ class PrComments(Published):
         close("T1")  # somebody opened it again, without a word
         self.assertEqual((self.k("resolve")["resolved"], closed()), (["T1"], ["id=T1"] * 2))
 
+    def test_the_risk_does_not_count_what_the_base_brings(self):
+        mate = self.add_origin()
+        self.edit_state(config=self.config)  # it was started without a remote
+        (mate / "calc.py").write_text("def fee(x):\n    return -1\n")
+        self.git("commit", "-qam", "meanwhile", cwd=mate)
+        self.git("push", "-q", cwd=mate)
+        self.threads, self.talk = {}, []
+        self.publish(mergeable="CONFLICTING")
+        self.k("comments")
+        merged = self.repair("--pr-comments")["conflicts"]
+        self.assertEqual((merged["files"], self.k("show")["base_sha"]), (["calc.py"], merged["sha"]))
+
     def test_what_is_approved_reopens_the_run(self):
         self.judge(self.t1, {**self.t1, "id": "T2"}, self.general)
         self.decide("yes", "--fix", "T1", "T2")
@@ -279,6 +291,13 @@ class OnlyCopilot(Published):
         self.k("decide", refused="not only Copilot wrote in C1")
         self.assertTrue(self.decide("yes", "--fix", "C1")["push"])
         self.assertEqual(self.k("risk")["reasons"], [])
+
+    def test_with_conflicts_everybody_is_asked(self):
+        self.threads.pop("C3")
+        self.publish(mergeable="CONFLICTING")
+        self.k("comments")
+        self.artifact("verdicts.json", [self.right, self.wrong])
+        self.assertFalse(self.k("verdicts")["unasked"])
 
     def test_another_app_named_like_copilot_is_not_copilot(self):
         self.threads["C1"] = [github.comment("a", body="wrong", login="copilot-reviewer", team="NONE", kind="Bot")]

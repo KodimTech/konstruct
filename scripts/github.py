@@ -19,7 +19,7 @@ TEAM = {"OWNER", "MEMBER", "COLLABORATOR"}  # write access
 # GitHub's own reviewer. An app's name is unique, a prefix is not: "copilot-anything" would push without asking.
 COPILOT = "copilot-pull-request-reviewer"
 QUERY = """query($owner:String!,$repo:String!,$number:Int!,$after:String){repository(owner:$owner,name:$repo){pullRequest(number:$number){
- title state isDraft mergeable reviewDecision headRefOid additions deletions
+ title state isDraft mergeable baseRefName reviewDecision headRefOid additions deletions
  commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:100){totalCount nodes{... on CheckRun{id name conclusion completedAt detailsUrl} ... on StatusContext{id context state createdAt targetUrl}}}}}}}
  reviews(last:100){nodes{id url state body submittedAt %(who)s}}
  comments(last:100){nodes{id url body createdAt %(who)s}}
@@ -123,7 +123,8 @@ def fetch(url, before):
                   "del": f["deletions"], "patch": f.get("patch")} for page in pages for f in page]
     return {
         "url": url, "name": f"{owner}/{repo}#{number}", "title": pr["title"], "state": pr["state"], "draft": pr["isDraft"],
-        "conflicts": pr["mergeable"] == "CONFLICTING", "decision": pr["reviewDecision"], "head": pr["headRefOid"],
+        "conflicts": {"CONFLICTING": True, "MERGEABLE": False}.get(pr["mergeable"]), "base": pr["baseRefName"],  # None: GitHub works it out when somebody asks, and does not know yet
+        "decision": pr["reviewDecision"], "head": pr["headRefOid"],
         "add": pr["additions"], "del": pr["deletions"], "checks": checks(pr), "talk": talk(pr), "files": files,
         "threads": [{"id": t["id"], "path": t["path"], "line": t["line"], "start": t["startLine"], "side": t["diffSide"],
                      "resolved": t["isResolved"], "outdated": t["isOutdated"], "comments": [said(c) for c in t["comments"]["nodes"]],

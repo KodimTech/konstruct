@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 
 from support import github
 from support.base import AC1, CLI, PR, TEST, Base
@@ -86,9 +87,21 @@ class Adopt(AdoptBase):
         self.artifact("brief.md", "# Fee\n\nWhat it does.")
         self.k("stage", "intake", "done")
 
-    def comments(self, *ids):
+    def comments(self, *ids, **over):
         head = self.git("ls-remote", "origin", f"refs/heads/{BRANCH}").split()[0]
-        (self.tmp / "pr.json").write_text(github.pull(head, [github.thread(i, github.comment(f"c-{i}")) for i in ids]))
+        (self.tmp / "pr.json").write_text(github.pull(head, [github.thread(i, github.comment(f"c-{i}")) for i in ids], **over))
+
+    def base_moves(self):
+        """Main changes the same line as the branch, and something else. Returns its new commit."""
+        self.git("switch", "-q", "main")
+        (self.repo / "calc.py").write_text("def fee(x):\n    return round(x)\n")
+        (self.repo / "other.py").write_text("ONE = 1\n")
+        self.git("add", "calc.py", "other.py")
+        self.git("commit", "-qm", "meanwhile")
+        self.git("push", "-q", "origin", "main")
+        sha = self.git("rev-parse", "HEAD")
+        self.git("switch", "-q", BRANCH)
+        return sha
 
     def test_what_cannot_be_adopted(self):
         self.k("start", refused="--ticket or --pr")
@@ -160,6 +173,65 @@ class Adopt(AdoptBase):
         self.git("reset", "-q", "--hard", "HEAD@{1}", cwd=self.wt)
         self.k("clean")
         self.assertEqual(self.git("rev-parse", "HEAD"), head)  # the author's checkout was not touched
+
+    def test_its_conflicts_are_solved_with_a_merge(self):
+        base, head = self.base_moves(), self.git("rev-parse", BRANCH)
+        self.adopt()
+        self.intake_pr()
+        self.comments(mergeable="CONFLICTING")
+        found = self.k("comments")
+        self.assertEqual((found["conflicts"], found["pending"]), ({"base": "main"}, []))
+        self.assertEqual(self.repair("--pr-comments")["conflicts"], {"base": "main", "sha": base, "files": ["calc.py"]})
+
+        self.artifact("brief.md", "# Fee\n\n- [ ] AC1: 10%, rounded")
+        self.k("stage", "spec", "start")
+        (self.wt / "test_fee.py").write_text(TEST.format(expected=10))
+        self.artifact("spec.md")
+        self.criteria({**AC1, "guard": "what both sides do"})
+        self.k("stage", "spec", "done", refused="not solved yet: calc.py")
+        self.git("add", "calc.py", cwd=self.wt)  # with its markers
+        self.k("stage", "spec", "done", refused="not solved yet: calc.py")
+        solved = "def fee(x):\n    return round(x / 10)\n"
+        (self.wt / "calc.py").write_text(solved)
+        self.git("add", "calc.py", cwd=self.wt)
+        self.git("merge", "--quit", cwd=self.wt)
+        self.k("stage", "spec", "done", refused="was lost")
+        Path(self.git("rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD", cwd=self.wt)).write_text(f"{base}\n")
+        self.assertTrue(self.k("check", "red")["ok"])
+        self.k("stage", "spec", "done")
+        self.build_to_review(solved)
+        self.assertEqual(self.git("diff", "--name-only", self.compared_with, "--", "calc.py", "other.py", cwd=self.wt), "calc.py")  # not what the base brings
+        self.approve_reviews()
+        self.k("stage", "approve", "start", refused="has not seen this code")
+        self.assertTrue(self.decide("yes")["push"])
+
+        self.start_approve()
+        self.commit()
+        self.assertEqual(self.git("rev-parse", "HEAD^1", "HEAD^2", cwd=self.wt).split(), [head, base])
+        self.git("push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}", cwd=self.wt)
+        self.finish("human", "--pr", PR)
+
+    def test_conflicts_that_are_not_there(self):
+        self.adopt()
+        self.intake_pr()
+        self.comments(mergeable="UNKNOWN")
+        found = self.k("comments")
+        self.assertEqual((found["conflicts"], found["conflicts_known"]), (None, False))
+        self.repair("--pr-comments", refused="no comment has something to fix")
+        self.comments(mergeable="CONFLICTING")  # GitHub is late: the branch already has all of main
+        self.k("comments")
+        self.repair("--pr-comments", refused="run `comments` again")
+        self.assertEqual((self.k("show")["status"], self.git("status", "--porcelain", cwd=self.wt)), ("done", ""))
+
+    def test_the_base_is_not_merged_over_other_work(self):
+        self.base_moves()
+        self.adopt()
+        self.intake_pr()
+        self.comments(mergeable="CONFLICTING")
+        self.k("comments")
+        (self.wt / "calc.py").write_text("mine\n")
+        self.repair("--pr-comments", refused="uncommitted work")
+        self.assertEqual((self.wt / "calc.py").read_text(), "mine\n")
 
     def test_the_author_pushes_between_rounds(self):
         """The next round reviews only what comes after."""

@@ -3,7 +3,12 @@ import { count, list, readRatio, uncapitalize } from '../lib/format.js'
 import { STATUS, stageName } from './labels.js'
 import { lastPassOf, repairOf, stagesThatAsked } from './rounds.js'
 
-const PEOPLE = { comments: 'Los comentarios del PR', review: 'Tu revisión', user: 'Tu decisión' }
+const PEOPLE = {
+  comments: 'Los comentarios del PR',
+  conflicts: 'Los conflictos con la rama base',
+  review: 'Tu revisión',
+  user: 'Tu decisión',
+}
 
 const stageNames = rows => list(rows.map(row => stageName(row.stage)))
 
@@ -16,7 +21,7 @@ export function senderInSentence(repair) {
 }
 
 export function sentBackText(repair) {
-  const areMany = repair.by === 'comments' || (!repair.by && repair.from.length > 1)
+  const areMany = ['comments', 'conflicts'].includes(repair.by) || (!repair.by && repair.from.length > 1)
   return `${senderName(repair)} ${areMany ? 'lo devolvieron' : 'lo devolvió'} a ${stageName(repair.stage)}`
 }
 
@@ -29,6 +34,7 @@ export function roundTitle(run, round) {
 
 function problemOf({ by, from }) {
   if (by === 'comments') return 'lo que pedían los comentarios del PR'
+  if (by === 'conflicts') return 'los conflictos con la rama base'
   if (by === 'review') return 'lo que pediste en tu revisión'
   if (by === 'user') return 'los cambios que pediste'
   const [first] = from
