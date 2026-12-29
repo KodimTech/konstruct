@@ -1,13 +1,13 @@
 # Cómo se levanta
 
-Probado el 2026-12-24 con `konstruct.py trial`, en un worktree nuevo de `main` (`4243e8c`), sin archivos cambiados.
+Probado el 2026-12-29 con `konstruct.py trial`, en un worktree nuevo de `main` (`62acb82`), sin archivos cambiados.
 
 ## Un worktree
 
 No hay nada que instalar ni que copiar: sin `setup`, sin `teardown` y sin archivos ignorados.
 
 1. `git worktree add --detach ../worktrees/konstruct/<nombre> origin/main`
-2. `python3 tests/test_config.py` (3 s). La suite completa es `tests/run.sh` (96 s).
+2. `python3 tests/test_config.py` (4 s). La suite completa es `tests/run.sh` (116 s).
 
 Antes tienen que estar instalados Python 3.10+ y git. No hay base de datos ni servicios.
 

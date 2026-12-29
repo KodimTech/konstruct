@@ -21,7 +21,7 @@ def failing(*checks, others=(), state="FAILURE"):
 def pull(head, threads=(), talk=(), after=None, **over):
     """One page of a pull request. `after`: where the next page of threads starts."""
     return json.dumps({"data": {"repository": {"pullRequest": {
-        "state": "OPEN", "headRefOid": head,
+        "state": "OPEN", "mergeable": "MERGEABLE", "baseRefName": "main", "headRefOid": head,
         "commits": {"nodes": []}, "reviews": {"nodes": []}, "comments": {"nodes": list(talk)},
         "reviewThreads": {"pageInfo": {"hasNextPage": bool(after), "endCursor": after}, "nodes": list(threads)}, **over}}}})
 

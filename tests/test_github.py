@@ -1,5 +1,6 @@
 """A pull request, as scripts/github.py reads it."""
 import json
+import re
 import subprocess
 import sys
 import unittest
@@ -60,6 +61,16 @@ esac
                          [("copilot-pull-request-reviewer", "copilot", "summary 2"), ("ana", "person", ""), ("ghost", "person", "<b>hi</b>")])
         self.assertEqual((d["state"], d["head"], d["checks"]["failed"], d["error"]),
                          ("OPEN", "abc", [{"name": "lint", "url": "https://ci/1", "run": "CR T1"}, {"name": "ci", "url": "https://ci/2", "run": "SC T2"}], None))
+
+    def test_the_conflicts_with_its_base(self):
+        """And it asks for every field it reads: GitHub, unlike this `gh`, gives no other."""
+        for says, conflicts in (("CONFLICTING", True), ("MERGEABLE", False), ("UNKNOWN", None)):
+            answer = github.pull("abc", mergeable=says, baseRefName="release")
+            self.github(page1=answer)
+            [d] = self.python("show(github.pull(u))")
+            self.assertEqual((d["conflicts"], d["base"]), (conflicts, "release"), says)
+        read = json.loads(answer)["data"]["repository"]["pullRequest"].keys()
+        self.assertEqual(read - set(re.findall(r"\w+", self.calls.read_text())), set(), "GitHub is not asked for them")
 
     def test_says_why_it_cannot(self):
         for text, kind in (("To get started with GitHub CLI, please run:  gh auth login", "auth"), ("gh: Not Found (HTTP 404)", "access"), ("boom", "other")):

@@ -57,12 +57,12 @@ esac
     def answers(self, thread, id, body="Fixed."):
         self.says(thread, id, f"{body}\n\n<!-- konstruct -->")
 
-    def judge(self, *verdicts):
+    def judge(self, *verdicts, refused=None):
         """What the judge finds in the comments there are now."""
         self.publish()
         self.k("comments")
         self.artifact("verdicts.json", verdicts)
-        return self.k("verdicts")
+        return self.k("verdicts", refused=refused)
 
 
 class PrComments(Published):
@@ -112,6 +112,8 @@ class PrComments(Published):
         given = next(c for c in json.loads((self.run_dir / "comments.json").read_text()) if c["id"] == check["id"])
         self.assertEqual([m["text"] for m in given["messages"]], ["The check `test $(x)` failed: https://ci/1", "The check `test $(x)` failed: https://ci/2"])
         flaky = {**self.t2, "id": check["id"], "reason": "flaky"}
+        self.artifact("verdicts.json", [self.t1, self.t2, self.general, {**flaky, "verdict": "later", "fix": "f"}])
+        self.k("verdicts", refused="a failed check never waits for later")
         self.artifact("verdicts.json", [self.t1, self.t2, self.general, flaky])
         self.k("verdicts")
         self.decide("it is flaky")
@@ -127,6 +129,7 @@ class PrComments(Published):
         read(("https://ci/1", "e", "T3"))
         self.artifact("verdicts.json", [{**self.t1, "id": check["id"]}])
         self.k("verdicts")
+        self.teach(check["id"])
         self.repair("--pr-comments")
         self.assertEqual(self.k("show")["comments"][check["id"]]["round"], 1)
 
@@ -202,9 +205,22 @@ class PrComments(Published):
         close("T1")  # somebody opened it again, without a word
         self.assertEqual((self.k("resolve")["resolved"], closed()), (["T1"], ["id=T1"] * 2))
 
+    def test_the_risk_does_not_count_what_the_base_brings(self):
+        mate = self.add_origin()
+        self.edit_state(config=self.config)  # it was started without a remote
+        (mate / "calc.py").write_text("def fee(x):\n    return -1\n")
+        self.git("commit", "-qam", "meanwhile", cwd=mate)
+        self.git("push", "-q", cwd=mate)
+        self.threads, self.talk = {}, []
+        self.publish(mergeable="CONFLICTING")
+        self.k("comments")
+        merged = self.repair("--pr-comments")["conflicts"]
+        self.assertEqual((merged["files"], self.k("show")["base_sha"]), (["calc.py"], merged["sha"]))
+
     def test_what_is_approved_reopens_the_run(self):
         self.judge(self.t1, {**self.t1, "id": "T2"}, self.general)
         self.decide("yes", "--fix", "T1", "T2")
+        self.teach("T1", "T2")
         self.repair("--pr-comments", reason="rename it")
         s = self.k("show")
         self.assertEqual((s["comments"]["T1"]["round"], s["comments"]["T2"]["round"]), (1, 1))
@@ -227,10 +243,10 @@ class OnlyCopilot(Published):
         self.right, self.wrong, self.scope = ({"id": i, "verdict": v, **about} for i, v in (("C1", "applies"), ("C2", "rejected"), ("C3", "scope")))
 
     def fix(self):
-        """The fix, reviewed, and what the retro learned from it."""
+        """What the retro learned, and the fix, reviewed."""
+        self.teach("C1", rule={"file": "conventions.md", "text": "- Round down.", "under": "## Money"})
         self.repair("--pr-comments", reason="fix")
         self.rebuild("def fee(x):\n    return x * 10 // 100  # fixed\n")
-        self.artifact("retro.json", [{"comments": ["C1"], "stage": "review", "cause": "c", "rule": {"file": "conventions.md", "text": "- Round down.", "under": "## Money"}}])
 
     def test_they_go_out_with_their_rule_and_nobody_is_asked(self):
         allowed = self.k("show")["config"]
@@ -240,9 +256,7 @@ class OnlyCopilot(Published):
         self.fix()
         s = self.k("show")
         self.assertEqual((s["ask"], s["unasked"], s["comments"]["C1"]["approved"]), (True, True, True))
-        self.k("stage", "approve", "start", refused="has not seen this code")  # not before the retro and the decision
-        self.k("decide", refused="retro of this round is missing")
-        self.k("lessons")
+        self.k("stage", "approve", "start", refused="has not seen this code")  # not before the decision
         self.k("decide", "--fix", "C1", refused="are the user's")
         out = self.k("decide")
         self.assertEqual((out["push"], out["answer_only"], out["waiting"], len(out["learned"])), (True, ["C2"], ["C3"], 1))  # the scope waits for the user
@@ -273,10 +287,16 @@ class OnlyCopilot(Published):
         self.fix()
         s = self.k("show")
         self.assertEqual((s["unasked"], s["comments"]["C1"]["approved"]), (False, None))
-        self.k("lessons")
         self.k("decide", refused="not only Copilot wrote in C1")
         self.assertTrue(self.decide("yes", "--fix", "C1")["push"])
         self.assertEqual(self.k("risk")["reasons"], [])
+
+    def test_with_conflicts_everybody_is_asked(self):
+        self.threads.pop("C3")
+        self.publish(mergeable="CONFLICTING")
+        self.k("comments")
+        self.artifact("verdicts.json", [self.right, self.wrong])
+        self.assertFalse(self.k("verdicts")["unasked"])
 
     def test_another_app_named_like_copilot_is_not_copilot(self):
         self.threads["C1"] = [github.comment("a", body="wrong", login="copilot-reviewer", team="NONE", kind="Bot")]
@@ -288,10 +308,20 @@ class OnlyCopilot(Published):
         self.assertFalse(self.judge(self.right, self.wrong, self.scope)["unasked"])  # the judge reads their words: the user reads the result
         self.k("decide", refused="not only Copilot wrote in C1")
 
+    def test_a_change_of_design_that_comes_late_is_asked_too(self):
+        """An older version started the round, with the retro after the fix."""
+        self.judge(self.right, self.wrong, self.scope)
+        self.fix()
+        self.edit_state(lessons=[])
+        self.k("decide", refused="retro of this round is missing")
+        self.teach("C1", design="One function for every fee.")
+        self.k("decide", refused="ask the user")
+        self.assertTrue(self.decide("later", "--fix", "C1")["push"])
+        self.assertIs(self.k("show")["lessons"][0]["approved"], False)  # it goes in a ticket
+
     def test_what_went_out_unasked_is_not_forgotten(self):
         self.judge(self.right, self.wrong, self.scope)
         self.fix()
-        self.k("lessons")
         self.k("decide")
         self.start_approve()
         self.commit()
@@ -309,11 +339,11 @@ class OnlyCopilot(Published):
         self.repair(reason="another way", decision="not like that")
         self.rebuild("def fee(x):\n    return x * 10 // 100  # their way\n")
         self.assertFalse(self.k("show")["unasked"])
-        self.k("lessons")
         self.k("decide", refused="they already spoke in it")
 
     def test_accepting_a_review_as_it_is_makes_the_round_theirs(self):
         self.judge(self.right, self.wrong, self.scope)
+        self.teach("C1")
         self.repair("--pr-comments", reason="fix")
         self.k("stage", "spec", "start")
         self.artifact("spec.md")
@@ -330,13 +360,13 @@ class OnlyCopilot(Published):
         self.judge({**self.wrong, "id": "C1"}, self.wrong, self.scope)
         self.k("decide")  # nothing to fix: the scope waits
         self.assertEqual(self.decide("do it", "--fix", "C3")["add"], ["C3"])
+        self.teach("C3")
         self.repair("--pr-comments", reason="the scope")  # without their words again
         self.assertFalse(self.k("show")["unasked"])
 
     def test_once_the_user_speaks_the_round_is_theirs(self):
         self.judge(self.right, self.wrong, self.scope)
         self.fix()
-        self.k("lessons")
         self.assertEqual(self.decide("the scope too", "--fix", "C1", "C3")["add"], ["C3"])  # they looked, and want more code
         self.k("decide", refused="they already decided on C1")
 
@@ -346,6 +376,19 @@ class OnlyCopilot(Published):
         del s["comments"]["C2"]["copilot"]
         self.edit_state(comments=s["comments"])
         self.k("decide", refused="not only Copilot wrote in C2")
+
+    def test_what_can_wait_opens_no_round(self):
+        """It is right and it is answered, but the code does not change unless the user asks for it."""
+        later, other = {**self.right, "verdict": "later"}, {**self.wrong, "id": "C3"}
+        self.judge({**later, "evidence": []}, self.wrong, other, refused="needs evidence")
+        self.assertTrue(self.judge(later, self.wrong, other)["unasked"])
+        self.repair("--pr-comments", refused="no comment has something to fix")
+        out = self.k("decide")
+        self.assertEqual((out["push"], out["add"], out["answer_only"], out["waiting"]), (False, [], ["C1", "C2", "C3"], []))
+        self.assertEqual(self.k("comments")["declined"][0]["verdict"], "later")
+        self.assertEqual(self.decide("the first one, now", "--fix", "C1")["add"], ["C1"])
+        self.teach("C1")
+        self.repair("--pr-comments", decision="the first one, now")
 
     def test_with_nothing_to_fix_they_are_only_answered(self):
         allowed = self.k("show")["config"]

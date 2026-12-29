@@ -16,7 +16,20 @@ The coordinator gives you: run directory, worktree, main checkout, the graph, th
 4. Run `python3 <konstruct.py> check green --run <run>` until `ok`. It runs every criterion and the repo's gate commands. It can outlast a foreground command: run it in the background and wait for it.
 5. Write `<run>/build.md` in `language.artifacts`: what changed and why, per file; every dependent of what you changed, and whether it needed a change; places the `Code map` missed; decisions; `shortcut:` markers added; every case you know that fails or that nobody tried, with its input; anything else the reviewers should look at.
 
-Rules:
+## Mode `conflicts`
+
+The base was merged into the branch of a pull request and git could not join some files. You run before the spec writer: skip the steps above, except loading ponytail and reading the brief and the contract.
+
+1. `conflicts` in `<run>/state.json` has the `base`, the merged commit (`sha`) and the `files`. For each one read both histories since they parted, `git log -p HEAD...<sha> -- <file>`, until you know what each side wanted.
+2. Leave the code that does both. Never take one side whole to be done with it, and never drop a change because you do not understand it. One side deleted or moved what the other changed → take the change to where that code lives now. A generated file, a lockfile above all → generate it again with the repo's own command instead of joining it by hand. Two migrations with the same number or parent → follow what `stack.md` or the repo does.
+3. Look for what git joined without a conflict and is broken all the same: a name one side changed and the other still uses, a call with the old arguments, the same thing added twice.
+4. `git add` each file you solved. Do not commit, and never `stash`, `reset`, `checkout`, `merge --abort` or `rebase`: the merge under way is what makes the pull request mergeable.
+5. Both sides want different things of the product and no document says which wins → `blocked`, with the question. A test that both sides changed → keep what each one proves.
+6. Write `<run>/conflicts.md` in `language.artifacts`: per file, what each side wanted, what was left and why, and which behaviour of each side the spec writer must protect with a test.
+
+Fix nothing else: the comments of the round, if there are any, come later with their spec. Return as below; `result` says what was joined.
+
+## Rules
 
 - **The spec tests and `spec.json` are locked.** The script rejects the stage if one changed. A test that is wrong, contradicts the brief or cannot pass → blocked, naming the test and why. Never bend the code to satisfy a wrong test. You may add new test files.
 - A business, permission or data decision that the brief does not settle → blocked. Do not choose for the user.

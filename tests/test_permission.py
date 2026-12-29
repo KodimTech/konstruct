@@ -32,7 +32,10 @@ class Judged(Base):
             self.git("commit", "-qm", "contract")
         self.add_origin() if push else self.save_config()
         self.to_delivered()
-        lines = [f"comment number {n}" for n in range(len(verdicts))]
+        return self.bring(*verdicts)
+
+    def bring(self, *verdicts, about="comment"):
+        lines = [f"{about} number {n}" for n in range(len(verdicts))]
         (self.tmp / "notes.md").write_text("Review by Ana\n\n" + "\n".join(f"- {x}" for x in lines))
         self.artifact("pieces.json", [{"text": x} for x in lines])
         ids = [c["id"] for c in self.k("comments", "--file", self.tmp / "notes.md", "--pieces", self.run_dir / "pieces.json")["pending"]]
@@ -41,7 +44,8 @@ class Judged(Base):
         self.k("verdicts")
         return ids
 
-    def fix(self):
+    def fix(self, *lessons):
+        self.learn(*lessons)
         self.repair("--pr-comments", reason="fix")
         self.rebuild(FIXED)
 
@@ -49,22 +53,35 @@ class Judged(Base):
         self.artifact("retro.json", lessons)
         return self.k("lessons", refused=refused)
 
+    def deliver(self):
+        self.start_approve()
+        self.commit()
+        self.finish("safe")
+
 
 class Permission(Judged):
     def test_the_push_waits_for_the_code_and_the_retro(self):
         one, two, scope, no = self.judged("applies", "other_fix", "scope", "rejected")
+        self.repair("--pr-comments", refused=f"the retro has not looked at {', '.join(sorted((one, two)))}")
+        self.teach(one, refused="exactly one lesson")
+        self.teach(one, two)
         self.repair("--pr-comments", reason="fix")
         s = self.k("show")["comments"]
         self.assertEqual([s[i].get("round") for i in (one, two, scope, no)], [1, 1, None, None])  # nobody codes a scope alone
         self.decide("yes", "--fix", one, two, refused="must be done first")
         self.rebuild(FIXED)
         self.k("stage", "approve", "start", refused="has not seen this code")
+        self.assertEqual(self.compared_with, self.git("rev-parse", "HEAD", cwd=self.wt))  # the reviews look at the round, not at all of the PR again
+        self.assertNotEqual(self.compared_with, self.k("show")["base_sha"])
+        self.edit_state(lessons=[])  # a round that an older version started, with the retro at the end
         self.decide("yes", "--fix", one, two, refused="retro of this round is missing")
+        self.teach(one, two)
+        self.assertTrue(self.decide("yes", "--fix", one, two)["push"])
 
     def test_lessons_are_proposed_not_written(self):
         one, two = self.judged("applies", "other_fix")
-        self.fix()
-        for change, why in (({"comments": [one]}, "exactly one lesson"), ({"stage": "approve"}, "must be one of"), ({"cause": ""}, "needs `cause`"), ({"check": "lint"}, "not both"),
+        for change, why in (({"comments": [one]}, "exactly one lesson"), ({"stage": "approve"}, "must be one of"), ({"cause": ""}, "needs `cause`"), ({"check": "lint"}, "only one of"),
+                            ({"also": "calc.py:1"}, "must be a list"), ({"also": ["calc.py:99"]}, "not a line"), ({"also": ["calc.py"]}, "not a line"), ({"repeats": 1}, "there is none"),
                             ({"rule": {**RULE, "file": "../../CLAUDE.md"}}, "rule.file"), ({"rule": {**RULE, "text": "a\nb"}}, "one line"), ({"rule": {**RULE, "text": "a\rb"}}, "one line"),
                             ({"rule": {**RULE, "under": "## Nope"}}, "exactly one line"), ({"rule": {**RULE, "under": "- Use cents."}}, "a heading"),
                             ({"rule": {**RULE, "replaces": "- Use cents."}}, "needs `under`")):
@@ -76,29 +93,26 @@ class Permission(Judged):
     def test_another_selection_goes_back_to_the_code(self):
         """They reject one and ask for another: that needs their yes again."""
         one, two, scope, no = self.judged("applies", "other_fix", "scope", "rejected")
-        self.fix()
-        self.learn(lesson(one), lesson(two, rule=OTHER_RULE))
+        self.fix(lesson(one), lesson(two, rule=OTHER_RULE))
         out = self.decide("not the second; do the third", "--fix", one, scope)
         self.assertEqual((out["push"], out["add"], out["undo"]), (False, [scope], [two]))
         self.k("stage", "approve", "start", refused="has not seen this code")
+        self.repair(reason="undo one, add one", decision="not the second; do the third", refused=f"has not looked at {scope}")
+        self.learn(lesson(one), lesson(scope, rule=OTHER_RULE))
         self.repair(reason="undo one, add one", decision="not the second; do the third")
         self.rebuild("def fee(x):\n    return x * 10 // 100  # first and third\n")
-        self.learn(lesson(one), lesson(scope, rule=OTHER_RULE))
-        out = self.decide("yes", "--fix", one, scope)  # nobody chooses among the rules: both are written
+        out = self.decide("yes", "--fix", one, scope, "--push")  # nobody chooses among the rules: both are written
         self.assertEqual((out["push"], len(out["learned"]), out["answer_only"]), (True, 2, []))
         self.assertEqual((self.conventions.read_text(), out["rules_in"]), (LEARNED, [str(self.conventions)]))  # not tracked, not pushed
-        self.start_approve()
-        self.commit()
-        self.finish("safe")
+        self.deliver()
         s = self.k("show")
         self.assertEqual({i: c["approved"] for i, c in s["comments"].items()}, {one: True, two: False, scope: True, no: False})
         self.assertEqual([x["approved"] for x in s["lessons"]], [True, True])
-        self.k("lessons", refused="no comment was fixed")
+        self.k("lessons", refused="no comment is waiting for the retro")
 
     def test_the_yes_is_only_for_the_code_they_saw(self):
         [one] = self.judged("applies")
-        self.fix()
-        self.learn(lesson(one))
+        self.fix(lesson(one))
         yes = ("yes", "--fix", one)
         (self.wt / "calc.py").write_text("late\n")
         self.decide(*yes, refused="not the code they approved")
@@ -113,20 +127,152 @@ class Permission(Judged):
 
     def test_every_fix_can_be_undone(self):
         [one] = self.judged("applies")
-        self.fix()
+        self.fix(lesson(one))
         self.assertEqual(self.decide("no")["undo"], [one])
         self.repair(reason="undo", decision="no")
+        self.assertEqual(self.k("show")["lessons"], [])  # nobody codes it again from there
         self.rebuild("def fee(x):\n    return x * 10 // 100\n")
-        self.assertTrue(self.decide("now yes")["push"])
+        self.assertFalse(self.decide("still no")["push"], "a no with nothing left to undo pushes the rest")
+        self.k("stage", "approve", "start", refused="has not seen this code")
+        self.assertTrue(self.decide("now yes", "--push")["push"])
+        self.assertEqual(self.conventions.read_text(), CONTRACT)  # nor is its rule written
         self.k("stage", "approve", "start")
+
+    def test_a_change_no_comment_asked_for_needs_its_own_yes(self):
+        """The judge rejected the only comment, and the user asks for something else."""
+        self.judged("rejected")
+        self.repair("--pr-comments", decision="rename it")
+        self.rebuild("def fee(x):\n    return x * 10 // 100  # renamed\n")
+        no = self.decide("No, do not push this")
+        self.assertFalse(no["push"], "a no to their own change pushes it")
+        self.assertTrue(no["unapproved"])
+        self.k("stage", "approve", "start", refused="has not seen this code")
+        self.assertTrue(self.decide("yes", "--push")["push"])
+        self.k("stage", "approve", "start")
+
+    def only_with_its_own_yes(self, *fixed):
+        """They accept the fixes and not what they asked for themselves, and then all of it."""
+        no = self.decide("the fix, but do not push the new name", "--fix", *fixed)
+        self.assertFalse(no["push"], "the yes to the fix pushes the change they rejected")
+        self.assertIn("asked for", no["unapproved"])
+        self.assertEqual(self.conventions.read_text(), CONTRACT)
+        self.k("stage", "approve", "start", refused="has not seen this code")
+        yes = self.decide("all of it, then", "--fix", *fixed, "--push")
+        self.assertEqual((yes["push"], yes["unapproved"]), (True, None))
+
+    def test_a_yes_to_the_fix_is_not_a_yes_to_what_they_asked_for_on_seeing_it(self):
+        [one] = self.judged("applies")
+        self.fix(lesson(one))
+        self.repair(reason="a new name", decision="the fix is fine; rename it too")
+        self.rebuild(FIXED + "# renamed\n")
+        self.repair(reason="a review found something")  # without their words: what they asked for is still there
+        self.rebuild(FIXED + "# renamed, reviewed\n")
+        self.only_with_its_own_yes(one)
+        self.deliver()
+        [two] = self.bring("applies", about="a later")
+        self.fix(lesson(two, rule=None))
+        self.assertTrue(self.decide("yes", "--fix", two)["push"])  # it was of the round before
+
+    def test_a_yes_to_the_fix_is_not_a_yes_to_what_their_review_asked_for(self):
+        """The comment was still waiting for them when they asked for something else."""
+        [one] = self.judged("applies")
+        self.learn(lesson(one))
+        self.repair("--pr-comments", decision="rename it")
+        self.rebuild(FIXED + "# renamed\n")
+        self.only_with_its_own_yes(one)
+
+    def test_words_that_undo_a_fix_may_ask_for_something_else(self):
+        one, two = self.judged("applies", "applies")
+        self.fix(lesson(one, two))
+        words = "not the second, and rename it"
+        self.assertEqual(self.decide(words, "--fix", one)["undo"], [two])
+        self.repair(reason="undo one, a new name", decision=words)
+        self.rebuild(FIXED + "# renamed\n")
+        self.only_with_its_own_yes(one)
+
+    def test_a_round_that_an_older_version_started_goes_on(self):
+        [one] = self.judged("applies")
+        known = {*self.k("show"), "ask", "unasked", "permit", "reopened", "reopened_at", "lessons"}  # all it wrote until here
+        self.fix(lesson(one))
+        self.artifact("state.json", {k: v for k, v in self.k("show").items() if k in known})
+        self.repair(reason="a review found something")
+        self.rebuild(FIXED + "# reviewed\n")
+        self.artifact("state.json", {k: v for k, v in self.k("show").items() if k in known})
+        self.assertTrue(self.decide("yes", "--fix", one)["push"])
+
+    def test_undoing_one_leaves_the_rest_of_its_lesson(self):
+        one, two = self.judged("applies", "applies")
+        self.fix(lesson(one, two))
+        self.decide("not the second", "--fix", one)
+        self.repair(reason="undo", decision="not the second")
+        self.assertEqual([x["comments"] for x in self.k("show")["lessons"]], [[one]])
+
+    def test_the_reviews_see_the_whole_round_after_a_commit(self):
+        """The approver committed and could not deliver, and the line runs again."""
+        [one] = self.judged("applies")
+        before = self.git("rev-parse", "HEAD", cwd=self.wt)
+        self.fix(lesson(one))
+        self.decide("yes", "--fix", one)
+        self.start_approve()
+        self.commit()
+        self.k("stage", "approve", "blocked", "--note", self.text("a hook changed a file"))
+        self.repair(reason="what the hook changed")
+        self.rebuild(FIXED + "# hook\n")
+        self.assertEqual(self.compared_with, before)
 
     def test_only_a_scope_goes_back_to_the_line(self):
         [one] = self.judged("scope")
         out = self.decide("do it", "--fix", one)
         self.assertEqual((out["push"], out["add"]), (False, [one]))
         self.repair(decision="do it", refused="--pr-comments reopens it")  # nothing was fixed yet: it is still delivered
+        self.teach(one)
         self.repair("--pr-comments", decision="do it")
         self.assertEqual(self.k("show")["comments"][one]["round"], 1)
+
+
+class TheCauseComesBack(Judged):
+    """A second delivery of the same pull request, with a comment of the cause that the first one blamed."""
+
+    def setUp(self):
+        super().setUp()
+        [one] = self.judged("applies")
+        self.fix(lesson(one))
+        self.decide("yes", "--fix", one)
+        self.deliver()
+        [self.again] = self.bring("applies", about="the same")
+
+    def test_another_text_does_not_stop_it(self):
+        clearer = {"file": "conventions.md", "text": "- Always round down.", "replaces": "- Round down."}
+        for change, why in (({"repeats": 1, "rule": OTHER_RULE}, "another text will not stop it"), ({"repeats": 1, "rule": None}, "another text will not stop it"),
+                            ({"rule": clearer}, "another text will not stop it"), ({"repeats": 5, "rule": None, "check": "c"}, "earlier lesson of this pull request: 1")):
+            self.learn(lesson(self.again, **change), refused=why)
+        self.fix(lesson(self.again, repeats=1, rule=None, check="A test that goes through every fee.", also=["calc.py:2"]))
+        self.assertEqual(self.k("show")["lessons"][-1]["also"], ["calc.py:2"])
+        self.assertTrue(self.decide("yes", "--fix", self.again)["push"])
+
+    def test_each_cause_that_came_back_brings_its_check(self):
+        """Three proposals at most is for the new ones."""
+        ids = self.bring(*["applies"] * 4, about="one more of the same")
+        self.learn(*(lesson(i, rule=None, check="c") for i in ids), refused="three rules or checks at most")
+        self.learn(*(lesson(i, repeats=1, rule=None, check="c") for i in ids))
+        self.repair("--pr-comments", reason="fix")
+
+    def test_a_change_of_design_is_asked_once_before_the_fix(self):
+        out = self.learn(lesson(self.again, repeats=1, rule=None, design="One function for every fee."))
+        self.assertEqual(out["ask"], ["One function for every fee."])
+        self.repair("--pr-comments", refused="ask the user")
+        self.repair("--pr-comments", decision="only these cases")
+        self.rebuild(FIXED + "# again\n")
+        self.repair(reason="a review found something")
+        self.rebuild(FIXED + "# and again\n")
+        self.assertTrue(self.decide("yes", "--fix", self.again, "--push")["push"])
+
+    def test_new_verdicts_need_their_own_retro(self):
+        """The round never started, and the user brings one more."""
+        self.teach(self.again)
+        both = self.bring("applies", "rejected", about="the same")
+        self.assertIn(self.again, both)
+        self.repair("--pr-comments", refused="has not looked at")
 
 
 class RulesInTheBranch(Judged):
@@ -135,16 +281,11 @@ class RulesInTheBranch(Judged):
     def learned(self, code=FIXED, **how):
         """The user said yes to a fix, and its two rules were written."""
         one, two = self.judged("applies", "other_fix", **how)
+        self.learn(lesson(one), lesson(two, rule=OTHER_RULE))
         self.repair("--pr-comments", reason="fix")
         self.rebuild(code)
-        self.learn(lesson(one), lesson(two, rule=OTHER_RULE))
         self.ours = self.wt / ".konstruct/conventions.md"
         return self.decide("yes", "--fix", one, two)
-
-    def deliver(self):
-        self.start_approve()
-        self.commit()
-        self.finish("safe")
 
     def test_it_is_pushed_and_the_main_checkout_can_pull(self):
         out = self.learned(tracked=True, push=True)
@@ -177,8 +318,7 @@ class RulesInTheBranch(Judged):
     def ready(self):
         """Everything reviewed, and the state as `decide` finds it."""
         [one] = self.judged("applies", tracked=True, push=True)
-        self.repair("--pr-comments", reason="fix")
-        self.rebuild(FIXED)
+        self.fix(lesson(one, rule=None))
         self.ours = self.wt / ".konstruct/conventions.md"
         return self.k("show")
 
@@ -326,7 +466,7 @@ class RulesInTheBranch(Judged):
         self.repair(reason="a hook failed")
         self.rebuild(FIXED + "# again\n")
         one, two = self.k("show")["comments"]
-        self.learn({**lesson(one, two), "rule": None})
+        self.k("lessons", refused="no comment is waiting for the retro")
         self.assertEqual(self.decide("yes", "--fix", one, two)["rules_in"], [])
         self.deliver()
         self.assertEqual(self.ours.read_text(), LEARNED)
@@ -346,6 +486,7 @@ class RulesInTheBranch(Judged):
             with self.subTest(target=target):
                 if not n:
                     [one] = self.judged("applies", tracked=True, push=True)
+                    self.learn(lesson(one))
                     self.repair("--pr-comments", reason="fix")
                 else:
                     self.repair(reason="again", decision="again")
@@ -353,7 +494,7 @@ class RulesInTheBranch(Judged):
                 ours.unlink()
                 ours.symlink_to(target)
                 self.rebuild(FIXED)
-                self.learn(lesson(one), refused="is a link in this branch")
+                self.decide("yes", "--fix", one, "--push", refused="is a link in this branch")
 
     def test_the_ends_of_line_of_the_file_stay(self):
         crlf = CONTRACT.replace("\n", "\r\n")

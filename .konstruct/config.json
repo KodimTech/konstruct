@@ -26,7 +26,8 @@
   },
   "rules": {
     "new_dependencies": "ask",
-    "migrations": "ask"
+    "migrations": "ask",
+    "copilot_fixes": "allowed"
   },
   "commands": {
     "test_all": "tests/run.sh",

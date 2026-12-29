@@ -18,7 +18,7 @@ TEAM = {"OWNER", "MEMBER", "COLLABORATOR"}  # write access
 COPILOT = "copilot-pull-request-reviewer"
 ENTERPRISE_KEYS = ("GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")  # `gh` sends them to any GitHub Enterprise, not only to the one that gave them
 QUERY = """query($owner:String!,$repo:String!,$number:Int!,$after:String){repository(owner:$owner,name:$repo){pullRequest(number:$number){
- state headRefOid
+ state mergeable baseRefName headRefOid
  commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:100){totalCount nodes{... on CheckRun{id name conclusion completedAt detailsUrl} ... on StatusContext{id context state createdAt targetUrl}}}}}}}
  reviews(last:100){nodes{id url state body submittedAt %(who)s}}
  comments(last:100){nodes{id url body createdAt %(who)s}}
@@ -112,6 +112,7 @@ def fetch(url):
         after = page["endCursor"]
     return {
         "state": pr["state"], "head": pr["headRefOid"], "checks": checks(pr), "talk": talk(pr),
+        "conflicts": {"CONFLICTING": True, "MERGEABLE": False}.get(pr["mergeable"]), "base": pr["baseRefName"],  # None: GitHub works it out when somebody asks, and does not know yet
         "threads": [{"id": t["id"], "path": t["path"], "line": t["line"], "resolved": t["isResolved"], "outdated": t["isOutdated"],
                      "comments": [said(c) for c in t["comments"]["nodes"]], "hunk": t["comments"]["nodes"][0]["diffHunk"]} for t in threads if t["comments"]["nodes"]],
     }
