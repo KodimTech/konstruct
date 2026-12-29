@@ -11,7 +11,7 @@ import {
   isPermitted,
   needsPermission,
   owesRetro,
-  reviewsPassed,
+  waitsForFix,
   wasCorrectedNow,
 } from './run.js'
 import { pullOf } from './state.js'
@@ -60,6 +60,7 @@ function readStep(run) {
   return crewStep(isAboutComments ? 'Juzgar comentarios' : 'Entender el ticket', [
     ...agents(run, 'intake'),
     judge,
+    retro(run),
   ])
 }
 
@@ -67,20 +68,20 @@ const writeStep = run =>
   crewStep(run.ask ? 'Corregir el código' : 'Escribir el código', agents(run, 'spec', 'build'))
 
 function reviewStep(run) {
-  const crew = [...agents(run, 'security', 'review', 'verify', 'qa'), retro(run)]
+  const crew = agents(run, 'security', 'review', 'verify', 'qa')
   return { ...crewStep('Revisar el cambio', crew), note: '← Si algo falla, vuelve al paso 2.' }
 }
 
-// It works only when comments were corrected, after the reviews.
+// It works before the correction, only when there is something to correct.
 function retro(run) {
-  const hasCorrected = commentsOf(run).some(comment => wasCorrectedNow(run, comment))
-  if (!run.ask || !hasCorrected) return null
-  const pending = reviewsPassed(run) ? 'running' : 'pending'
+  const comments = commentsOf(run)
+  const hasCorrected = run.ask && comments.some(comment => wasCorrectedNow(run, comment))
+  if (!hasCorrected && !comments.some(waitsForFix)) return null
   return {
     name: 'Retro',
-    does: 'Busca cómo evitar estos errores',
+    does: 'Busca la causa, dónde más ocurre y cómo evitarla',
     file: 'retro.json',
-    status: owesRetro(run) ? pending : 'done',
+    status: owesRetro(run) ? 'running' : 'done',
   }
 }
 

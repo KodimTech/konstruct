@@ -22,7 +22,8 @@ class State(PageBase):
         attended = lambda **over: {**ATTENDED, "comments": {"T1": {**JUDGED, **over}}}
         cases = [
             (ATTENDED, False, ["pending", "En vivo"]), (ATTENDED, True, ["changes", "1 sin revisar"]), (attended(verdict=None), True, ["running", "Revisando"]),
-            (attended(round=None), True, ["changes", "Espera tu respuesta"]), ({**FIXING, "stages": stages("pending")}, True, ["running", "Corrigiendo"]),
+            (attended(round=None), True, ["running", "Buscando la causa"]), ({**attended(round=None), "lessons": [{**LESSON, "round": 2}]}, True, ["changes", "Espera tu respuesta"]),
+            (attended(round=None, verdict="later"), True, ["changes", "Espera tu respuesta"]), ({**FIXING, "stages": stages("pending")}, True, ["running", "Corrigiendo"]),
             (FIXING, True, ["running", "Corrigiendo"]), ({**FIXING, "lessons": [LESSON]}, True, ["changes", "Espera tu permiso"]),
             ({**FIXING, "lessons": [LESSON], "permit": "b"}, True, ["running", "Respondiendo"]), (attended(approved=True), True, ["done", "Atendidos"]),
             ({**FIXING, "lessons": [LESSON], "unasked": True}, True, ["running", "Corrigiendo"]),  # only Copilot wrote, and the repo lets that out
@@ -48,13 +49,14 @@ answer([after('a'), after(null), after('new')].map(({ tone, text }) => [tone, te
     def test_one_row_for_all_and_what_it_opens(self):
         """What each came to and what it taught."""
         run = {**FIXING, "comments": {"T1": {**JUDGED, "kind": "copilot", "path": "calc.py", "line": 2, "evidence": ["calc.py:2"], "fix": "check it"},
-                                      "T2": {"verdict": "nothing", "approved": None, "seen": [], "reason": "thanks"}}}
+                                      "T2": {"verdict": "nothing", "approved": None, "seen": [], "reason": "thanks"},
+                                      "T3": {"verdict": "later", "approved": None, "seen": [], "reason": "rare"}}}
         before, after = self.draw("""
 const { lessonBox, rulingBox } = await import('./views/threads.js')
 answer(args[0].map(run => [show([run]), textOf(results(run)), textOf(Object.values(run.comments).map(rulingBox)), textOf((run.lessons || []).map(lessonBox))].join(' ')))""",
-                                  [run, {**run, "lessons": [{**LESSON, "cause": "nobody tried zero"}]}])
-        self.assertShows(before, "2 leídos: 1 procede y 1 no pide cambios", "check it", "corregido en la corrección 1; falta tu permiso")
-        self.assertShows(after, "nobody tried zero")
+                                  [run, {**run, "lessons": [{**LESSON, "cause": "nobody tried zero", "also": ["fee.py:3"], "design": "one parser"}]}])
+        self.assertShows(before, "3 leídos: 1 procede, 1 puede esperar y 1 no pide cambios", "check it", "corregido en la corrección 1; falta tu permiso")
+        self.assertShows(after, "nobody tried zero", "También ocurría en", "fee.py:3", "one parser", "1 comentario puede esperar")
 
     def test_a_round_that_asked_nobody_says_so(self):
         """In the report, in the rule it wrote and in why a person reviews the pull request."""

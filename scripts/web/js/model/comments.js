@@ -1,6 +1,6 @@
 // The comments of a pull request: which ones wait, what was decided on each one and what came of it.
 import { count, list } from '../lib/format.js'
-import { commentsOf, isPermitted, needsPermission } from './run.js'
+import { commentsOf, isPermitted, needsPermission, owesRetro } from './run.js'
 import { pullOf } from './state.js'
 
 const isPullOpen = run => pullOf(run)?.state === 'OPEN'
@@ -32,6 +32,7 @@ export function commentsState(run, unseen = unseenCount(run)) {
     return { tone: 'running', text: isPermitted(run) ? 'Respondiendo' : 'Corrigiendo' }
   }
   if (comments.some(comment => !comment.verdict)) return { tone: 'running', text: 'Revisando' }
+  if (owesRetro(run)) return { tone: 'running', text: 'Buscando la causa' }
   if (comments.some(isUnanswered)) return { tone: 'changes', text: 'Espera tu respuesta' }
   if (unseen) return { tone: 'changes', text: `${unseen} sin revisar` }
   if (comments.length) return { tone: 'done', text: 'Atendidos' }
@@ -47,6 +48,7 @@ export function verdictsText(run) {
   if (!comments.length) return null
   const kinds = [
     [['applies', 'other_fix'], 'procede', 'proceden'],
+    [['later'], 'puede esperar', 'pueden esperar'],
     [['scope'], 'cambia el alcance', 'cambian el alcance'],
     [['rejected', 'done', 'preference'], 'no procede', 'no proceden'],
     [['nothing'], 'no pide cambios', 'no piden cambios'],
@@ -68,6 +70,7 @@ const COUNTED = {
   done: 'ya resueltos',
   preference: 'preferencias sin regla',
   nothing: 'no piden cambios',
+  later: 'pueden esperar',
   causes: 'causas',
   proposals: 'propuestas',
   closed: 'cerrados',
@@ -96,6 +99,7 @@ const GROUP_OF = {
   applies: 'Proceden',
   other_fix: 'Proceden',
   scope: 'Necesitan tu decisión',
+  later: 'Proceden, pero pueden esperar',
   rejected: 'No proceden',
   done: 'No proceden',
   preference: 'No proceden',

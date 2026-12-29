@@ -39,7 +39,7 @@ function senderOf(repair, before) {
   if (asked.length || last?.kind !== 'done') return { from, by: null }
   const judged = before
     .slice(before.indexOf(last))
-    .findLast(row => row.kind === 'verdicts' && /applies|other_fix|scope/.test(row.text))
+    .findLast(row => row.kind === 'verdicts' && /applies|other_fix|scope|later/.test(row.text))
   if (judged) return { from, by: 'comments', judged: judged.text }
   if (last.stage === 'approve') return { from, by: 'review' }
   return { from, by: repair.text.includes(' — user: ') ? 'user' : null }

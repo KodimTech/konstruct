@@ -150,7 +150,6 @@ function roundStory(run, round, next, isLive) {
       ['Por qué', ...causes(run, round, key)],
       ['Qué se hizo', ...work('intake', 'spec', 'build')],
       ['Comprobación', ...work('verify', 'security', 'review', 'qa')],
-      ['Qué se aprendió', ...lessonsText(round)],
       ['Decisión', ...events('decision', decisionText)],
       [
         'Entrega',
@@ -164,6 +163,7 @@ function roundStory(run, round, next, isLive) {
           text => `Llegaron comentarios al PR y el juez los revisó: ${countsInWords(text)}.`,
         ),
       ],
+      ['Qué se aprendió', ...lessonsText(round)],
       ending && ['Cómo acabó', endingNode(ending, next)],
     ]),
     clockLog(run, round, key),

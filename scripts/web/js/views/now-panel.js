@@ -122,8 +122,9 @@ function permissionList(run) {
   const fixed = comments.filter(comment => wasCorrectedNow(run, comment)).length
   const same = unanswered('rejected', 'done', 'preference')
   const scope = unanswered('scope')
+  const later = unanswered('later')
   const rules = (run.lessons || []).filter(
-    lesson => lesson.round === run.round && lesson.approved == null && (lesson.rule || lesson.check),
+    lesson => lesson.round >= run.reopened && lesson.approved == null && (lesson.rule || lesson.check),
   ).length
   const items = [
     fixed && {
@@ -136,6 +137,12 @@ function permissionList(run) {
       tone: '',
       title: count(same, 'comentario se queda sin cambio', 'comentarios se quedan sin cambio'),
       about: 'Se responde con el porqué.',
+      file: 'comments',
+    },
+    later && {
+      tone: '',
+      title: count(later, 'comentario puede esperar', 'comentarios pueden esperar'),
+      about: 'Tienen razón, pero no valen otra ronda en este PR. Se responde y queda anotado.',
       file: 'comments',
     },
     scope && {

@@ -14,10 +14,18 @@ export const reviewsPassed = run =>
 
 export const isPermitted = run => Boolean(run.permit) && run.permit === run.tree
 
-// The retro looks at the comments that were fixed, before the permission.
+// The judge accepted it, or the user asked for it, and no round has taken it yet.
+export const waitsForFix = ({ round, approved, verdict }) =>
+  round == null && (approved || (approved == null && ['applies', 'other_fix'].includes(verdict)))
+
+// The retro looks at each comment before it is fixed: once delivered, for the round that has not started.
 export function owesRetro(run) {
-  const hasCorrected = commentsOf(run).some(comment => wasCorrectedNow(run, comment))
-  return hasCorrected && !run.lessons?.some(lesson => lesson.round === run.round)
+  const isDelivered = run.status === 'done'
+  const first = isDelivered ? run.round + 1 : run.reopened
+  const lessons = (run.lessons || []).filter(lesson => lesson.round >= first)
+  const isTold = id => lessons.some(lesson => lesson.comments.includes(id))
+  const isIts = comment => waitsForFix(comment) || (!isDelivered && wasCorrectedNow(run, comment))
+  return Object.entries(run.comments || {}).some(([id, comment]) => isIts(comment) && !isTold(id))
 }
 
 // `unasked`: every comment of the round is Copilot's and the repo lets those out, so nobody waits for the user.

@@ -70,6 +70,7 @@ export const VERDICTS = {
   preference: { name: 'Preferencia sin regla', tone: 'bot' },
   scope: { name: 'Cambia el alcance', tone: 'running' },
   nothing: { name: 'No pide cambios', tone: 'bot' },
+  later: { name: 'Procede, pero puede esperar', tone: 'bot' },
 }
 
 // Why GitHub could not be read.

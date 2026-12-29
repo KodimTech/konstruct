@@ -133,6 +133,7 @@ class Adopt(AdoptBase):
         about = {"reason": "r", "evidence": ["calc.py:2"], "fix": "f", "reply": "no"}
         self.artifact("verdicts.json", [{"id": "T1", "verdict": "applies", **about}, {"id": "T2", "verdict": "rejected", **about}])
         self.k("verdicts")
+        self.teach("T1", stage="outside")
         self.repair("--pr-comments")
 
         self.artifact("brief.md", "# Fee\n\n- [ ] AC1: zero is free (T1)")
@@ -144,8 +145,6 @@ class Adopt(AdoptBase):
         self.k("stage", "spec", "done")
         self.build_to_review("def fee(x):\n    return (x + 9) // 10\n")
         self.approve_reviews()
-        self.artifact("retro.json", [{"comments": ["T1"], "stage": "outside", "cause": "c"}])
-        self.k("lessons")
         self.assertTrue(self.decide("yes", "--fix", "T1")["push"])
 
         self.start_approve()

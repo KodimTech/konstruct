@@ -144,6 +144,11 @@ class Base(unittest.TestCase):
     def decide(self, words, *flags, refused=None):
         return self.k("decide", "--user-decision", self.text(words), *flags, refused=refused)
 
+    def teach(self, *comments, refused=None, **over):
+        """The retro found one cause for these comments, without anything to propose."""
+        self.artifact("retro.json", [{"comments": list(comments), "stage": "review", "cause": "c", **over}])
+        return self.k("lessons", refused=refused)
+
     def finish(self, classification="safe", *flags, refused=None):
         return self.k("stage", "approve", "done", "--classification", classification, *flags, refused=refused)
 
@@ -179,7 +184,7 @@ class Base(unittest.TestCase):
 
     def start_reviews(self):
         for name in ("security", "review"):
-            self.k("stage", name, "start")
+            self.compared_with = self.k("stage", name, "start")["base"]
             self.artifact(f"{name}.md")
 
     def approve_reviews(self):
