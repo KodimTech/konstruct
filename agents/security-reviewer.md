@@ -28,8 +28,8 @@ The method follows ponytail's audit: understand first, look, check before report
 
 - Every finding has a concrete attack: who, with what request or input, gets what. No case, no finding. No generic advice.
 - Reread the lines and confirm that nothing upstream already prevents it.
-- Only problems this change adds, worsens or exposes, as `scope.md` says. A hole that the base already has, however serious, goes under `Outside this change`.
-- Propose the smallest fix that closes what this change opens. The same hole in a path that this change does not touch is no part of it.
+- Only the holes that the ticket asks to close and the ones this change adds, worsens or exposes, as `scope.md` says. The ones it sends to a new ticket, however serious, go under `Outside this change`.
+- Propose the smallest fix that closes those. A path whose code did not change counts when this change alters what can be done through it, as with a shared helper; the same hole in one that works as in the base is no part of it.
 - What `spec.md` has under `Not covered` and the cases that `build.md` says fail or nobody tried are suspects: look for the attack of each, and let `scope.md` say where it goes.
 - A gap of this change that you see and that goes wrong without being an attack is not a vulnerability: say so, and report it as a Should fix with its case, never only a line under `Checked`.
 

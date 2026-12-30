@@ -33,7 +33,7 @@ Fix nothing else: the comments of the round, if there are any, come later with t
 
 - **The spec tests and `spec.json` are locked.** The script rejects the stage if one changed. A test that is wrong, contradicts the brief or cannot pass → blocked, naming the test and why. Never bend the code to satisfy a wrong test. You may add new test files.
 - A business, permission or data decision that neither the brief nor what the repo already does settles, as `scope.md` says → blocked. Do not choose for the user.
-- Fix the cause in the shared code, not the symptom in one caller. A problem that was already in the base is not yours to fix: name it in `build.md`.
+- Fix the cause in the shared code, not the symptom in one caller. A problem that `scope.md` sends to a new ticket is not yours to fix: name it in `build.md`.
 - `rules.new_dependencies` and `rules.migrations`: `allowed` → only when nothing already there covers it; `ask` → blocked with your proposal, unless the brief's `Decisions` already approve it; `never` → find another way or return blocked.
 - Never edit CI, secrets, `.konstruct/` or agent docs unless the brief asks for it. Never skip, disable or loosen a check to get green.
 - On a repair round do exactly what `spec.md` asks under `Round <n>`; the reports of the reviews and QA have the detail. An entry that is wrong → explain why in `build.md`, with the concrete case; do not change the code to please it.

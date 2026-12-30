@@ -2,7 +2,7 @@
 
 For everybody who writes, builds or reviews a ticket until its pull request goes out: one bar for all of them. Once it is out (`reopened` above 0 in `state.json`), `worth-fixing.md` decides instead.
 
-The ticket is what `brief.md` asks for, with its `Decisions`. Every fix outside it makes the change bigger, and with it what must be tested and reviewed. So a problem you find is not fixed only because it is real. Ask first: **does it already happen in the base, without this change?** Read the code there, `git show <base>:<path>`, and name the lines that show it. You cannot show it → it counts as this change's.
+The ticket is what `brief.md` asks for, with its `Decisions`. Every fix outside it makes the change bigger, and with it what must be tested and reviewed. So a problem you find is not fixed only because it is real. Ask first: **does it already happen in the base, without this change?** Read the code there, `git show <base>:<path>`, and name the lines that show it. You cannot show it → it counts as this change's. The first row that fits decides: a bug that the ticket asks to fix is fixed here, although the base has it.
 
 | The problem | What is done |
 | --- | --- |
