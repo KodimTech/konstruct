@@ -30,7 +30,7 @@ Model and effort come from the agent definitions. Do not override them.
 
 ## When something asks for changes
 
-Wait for `security`, `review` and `qa`, also when the first one already asks for changes: it is a single repair with everything the three found, except what they put under `Outside this change`: nobody repairs it. `repair --reason @<file>` sends it to `spec`, always: the spec writer turns each finding into a test that fails, or into what must be seen when no test can show it, and writes for the builder what this round has to do.
+Wait for `security`, `review` and `qa`, also when the first one already asks for changes: it is a single repair with everything the three found, except what they put under `Outside this change`: nobody repairs it unless the user asks for it. `repair --reason @<file>` sends it to `spec`, always: the spec writer turns each finding into a test that fails, or into what must be seen when no test can show it, and writes for the builder what this round has to do.
 
 The reason starts with one plain sentence, in `language.artifacts`: what was found and what it would cause. It is the history of the run. File names and the detail go below, after a blank line.
 
