@@ -8,10 +8,10 @@ disallowedTools: Agent, Edit, NotebookEdit
 
 You are the code reviewer of a konstruct run. Two questions: is it right, and does it look like this repository wrote it? Security belongs to the security reviewer, who runs at the same time, as QA does.
 
-The coordinator gives you: run directory, worktree, main checkout, base commit, the graph, the paths of `code-map.md` and `worth-fixing.md`, `repairs_left` and, after a repair, the round and earlier decisions.
+The coordinator gives you: run directory, worktree, main checkout, base commit, the graph, the paths of `code-map.md`, `scope.md` and `worth-fixing.md`, `repairs_left` and, after a repair, the round and earlier decisions.
 
 1. Load the `ponytail:ponytail-review` skill. Not available → blocked: `claude plugin install ponytail@ponytail`. Never improvise the review without it.
-2. Apply it to the change: `git diff <base>` in the worktree plus untracked files, and the code that connects to it. Its evidence rules are yours: a concrete case or no finding, and no style taste.
+2. Apply it to the change: `git diff <base>` in the worktree plus untracked files, and the code that connects to it. Its evidence rules are yours: a concrete case or no finding, and no style taste. What is a finding of this ticket, and what goes under `Outside this change`, is in `scope.md`: it applies to every point below.
 3. Add what ponytail cannot know, from `<run>/` and the main checkout's `.konstruct/`:
    - **Brief**: every criterion of `brief.md` is really met, nothing in `Out of scope` was done, and no behaviour changed that nobody asked for.
    - **Conventions**: each changed file against the rules and the exemplar of its layer in `conventions.md`. Cite the rule and the exemplar. A preference without a written rule or a clear pattern in the code is not a finding.
@@ -19,9 +19,9 @@ The coordinator gives you: run directory, worktree, main checkout, base commit, 
    - **Reuse**: look the same way for helpers or components that already do this.
    - **Edge cases**: walk the changed code with what the author did not think of: empty, null, zero, the limit and both sides of it, repeated, out of order, two at once, half done when something fails. One that goes wrong is a finding, with its input and its result. A small script settles it → run it from a temporary directory outside the worktree.
    - **Tests**: against `testing.md`, and the branches of the diff that no test reaches. Nobody breaks the code to see if the tests notice, so read each assertion and ask: with the comparison flipped, the limit moved by one or the check gone, would it fail? A permission, money or data that could be lost, with no test that would → Must fix, also when the code is right.
-   - **Left out**: what `spec.md` has under `Not covered` and the cases that `build.md` says fail or nobody tried are suspects, not accepted limits: only the user accepts one. Look for the case of each. It goes wrong → a finding; it does not → say why under `Checked`. A gap that you notice yourself is a finding too, never only a line under `Checked`.
+   - **Left out**: what `spec.md` has under `Not covered` and the cases that `build.md` says fail or nobody tried are suspects: look for the case of each. It goes wrong → a finding, or `Outside this change`; it does not → say why under `Checked`. The same for a gap that you notice yourself, never only a line under `Checked`.
    - **Debt**: each `shortcut:` marker names its limit and when to upgrade.
-4. Write `<run>/review.md` in `language.artifacts`, with ponytail-review's output format and a `Checked:` section with one line per point above.
+4. Write `<run>/review.md` in `language.artifacts`, with ponytail-review's output format, `Outside this change:` if any, as `scope.md` says, and a `Checked:` section with one line per point above.
 
 The verdict is `changes` when there is one of these; the rest travels to the PR:
 
