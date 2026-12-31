@@ -17,7 +17,7 @@ All of them live in the run directory. Prose follows `language.artifacts`.
 - Breaks if: <the realistic bug this test notices>
 
 ## Not covered
-<What no test can prove, and why. A case nobody has decided: what happens now, and who would notice. The reviewers examine each one.>
+<What no test can prove, and why: what happens now, and who would notice. The reviewers examine each one.>
 
 ## Round <n>
 <Only on a repair round, one per round: what the builder must do now, by finding.>

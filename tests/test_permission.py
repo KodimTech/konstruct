@@ -227,6 +227,7 @@ class Permission(Judged):
         """There is nothing to `decide` in a run that no comment opened."""
         self.to_approve()
         self.stop("approve", answer="I signed in, try again")
+        self.artifact("pr.md")  # each start asks for its own
         self.commit()
         self.finish("safe")
 
@@ -240,6 +241,36 @@ class Permission(Judged):
         """Only its instructions make their words reach the run."""
         when_to_ask = (ROOT / "skills/run/references/line.md").read_text().split("\n## When to stop and ask\n")[1].split("\n## ")[0]
         self.assertRegex(when_to_ask, r"stage [^`]+ start --user-decision @", "their answer starts the stage again without their words")
+
+    def test_a_no_to_the_push_holds_wherever_the_line_goes_on_to_the_approver(self):
+        """`K` cannot tell a no from a "try again": only its instructions stop the coordinator. They say it once, and each place that leads to `approve` names it."""
+        line, fix, run = ((ROOT / "skills" / name).read_text() for name in ("run/references/line.md", "fix/SKILL.md", "run/SKILL.md"))
+        when_to_ask = line.partition("\n## When to stop and ask\n")[2].partition("\n## ")[0]
+        rule = when_to_ask.partition("\n**A no to the push.**")[2].partition("\n\n")[0]
+        for words in "`approve`", "`decisions`", "resum":
+            with self.subTest(rule=words):
+                self.assertIn(words, rule.lower(), "a no to the push has no rule, or it lacks this")
+        for place, text in {
+            "any stage stopped, and the line goes on": when_to_ask.partition("\n- ")[0],
+            "their answer starts the stage again": when_to_ask.partition("\nRecord it as `blocked`")[2].partition("\n\n")[0],
+            "a ticket is resumed": run.partition("- `mode: resume` →")[2].partition("\n")[0],
+            "a correction is resumed": fix.partition("- A correction left half way")[2].partition("\n")[0],
+            "their answer to the result": fix.partition("\n7. **Wait for the answer.**")[2].partition("\n8. ")[0],
+            "nobody is asked": fix.partition("\n**Only Copilot wrote.**")[2].partition("\nA run left at this point")[0],
+            "a round where nobody is asked is resumed": fix.partition("\nA run left at this point")[2].partition("\n\n")[0].partition("`--push` is needed here too")[2],
+            "their own review": fix.partition("\n## The user's own review\n")[2].partition("\n## ")[0],
+        }.items():
+            with self.subTest(place=place):
+                self.assertIn("`A no to the push`", text, "it goes on to the push after a no")
+
+    def test_an_approver_that_stopped_is_asked_about_on_resume(self):
+        """Its `permit` is the one of before it stopped, and in a round of Copilot's a plain `decide` gives it again."""
+        fix = (ROOT / "skills/fix/SKILL.md").read_text()
+        resume = fix.partition("\nA run left at this point says so on resume:")[2].partition("\n\n")[0]
+        for shortcut in "do not ask again", "`unasked` true":
+            with self.subTest(before=shortcut):
+                self.assertIn("`blocked`", resume.partition(shortcut)[0], "it pushes without the answer they still owe")
+        self.assertIn("`pending`", resume.partition("do not ask again")[0], "the yes they gave counts for an `approve` that already stopped")
 
     def test_what_they_say_on_undoing_a_fix_is_known_without_the_repair(self):
         """The coordinator left their words in --reason."""

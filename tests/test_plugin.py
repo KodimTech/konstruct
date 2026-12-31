@@ -47,6 +47,10 @@ class Texts(unittest.TestCase):
         found = [f"{name}:{n}: {line.strip()[:120]}" for name, text in texts.items() for n, line in enumerate(text.splitlines(), 1) if OLD.search(line)]
         self.assertFalse(found, "they still name the old board:\n" + "\n".join(found))
 
+    def test_what_goes_to_a_new_ticket_is_never_a_question(self):
+        when_to_ask = (ROOT / "skills/run/references/line.md").read_text().partition("\n## When to stop and ask\n")[2].partition("\n## ")[0]
+        self.assertRegex(when_to_ask, r"`scope\.md` sends to a new ticket is never a question", "the line stops to ask about what `scope.md` leaves out")
+
     def test_this_repo_has_no_screens_to_check(self):
         qa = json.loads((ROOT / ".konstruct/config.json").read_text())["qa"]
         self.assertEqual((qa["enabled"], qa["services"]), (False, []))

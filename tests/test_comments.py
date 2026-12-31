@@ -405,6 +405,16 @@ class OnlyCopilot(Published):
         self.rebuild("def fee(x):\n    return x * 10 // 100  # their way\n", answer="round down, and rename it")
         self.k("decide", refused="they already spoke in it")
 
+    def test_a_no_before_the_approver_starts_makes_the_round_theirs(self):
+        """Nothing stopped and nobody asked them: they say it by themselves, before the decision and then after it."""
+        self.judge(self.right, self.wrong, self.scope)
+        self.fix()
+        self.k("stage", "approve", "start", "--user-decision", self.text("do not push it until I see it"), refused="`decide`")
+        self.k("decide", refused="already spoke")
+        self.assertTrue(self.decide("I saw it, push it", "--fix", "C1", "--push")["push"])
+        self.k("stage", "approve", "start", "--user-decision", self.text("wait, not yet"), refused="`decide`")
+        self.k("stage", "approve", "start", refused="has not seen this code")
+
     def test_the_answer_to_an_approver_that_stopped_makes_the_round_theirs(self):
         self.judge(self.right, self.wrong, self.scope)
         self.fix()
