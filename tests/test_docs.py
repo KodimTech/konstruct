@@ -5,12 +5,16 @@ import subprocess
 import tempfile
 import unittest
 import urllib.parse
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from support.base import ROOT
 from support.docs import blocks, documents, files, prose, sections
 
 STAGES = ("Intake", "Spec Writer", "Builder", "Security Review", "Code Review", "QA", "Approver")
+# What follows each one until the pull request: skills/run/references/line.md. What fails in a review goes back to the Spec Writer, never straight to the Builder.
+REVIEWS = {"Security Review", "Code Review", "QA"}
+NEXT = {"Intake": {"Spec Writer"}, "Spec Writer": {"Builder"}, "Builder": REVIEWS, **dict.fromkeys(REVIEWS, {"Approver", "Spec Writer"}), "Approver": set()}
 KEYS = ("allow", "language", "rules", "commands.gate", "human_review", "limits", "worktree", "qa", "companions", "repo.local_only")
 PERMISSIONS = ("push", "pr", "pr_ready", "thread_replies", "thread_resolve", "tracker_status", "tracker_comment", "issue_create")
 HERE = re.compile(r"https://github\.com/KodimTech/konstruct/(?:blob|tree|raw)/[^/]+/", re.I)
@@ -199,6 +203,12 @@ def links(text):
     return [HERE.sub("/", x) for x in found if HERE.match(x) or not re.match(r"[a-z][a-z+.-]*:|//", x, re.I)]
 
 
+def images(text):
+    """(what it says to who cannot see it, its address) of each image."""
+    tags = [dict(re.findall(r"(\w+)=[\"']([^\"']*)", x)) for x in re.findall(r"<img\b[^>]*>", prose(text))]
+    return re.findall(r"!\[([^\]]*)\]\(\s*<?([^)\s>]+)", prose(text)) + [(x.get("alt", ""), x.get("src", "")) for x in tags]
+
+
 def anchors(text):
     """The ones that GitHub gives to its headings."""
     found = set(re.findall(r"(?:id|name)=[\"']([^\"']+)", text))
@@ -228,7 +238,7 @@ class FirstReading(unittest.TestCase):
     def test_before_installing_it_says_what_it_does_what_you_get_and_what_it_never_does(self):
         before, _ = part("instal")
         self.assertIsNotNone(before, "the README has no section to install it")
-        text = flat(prose(before))
+        text = flat(re.sub(r"!\[[^\]]*\]\([^)]*\)|<img\b[^>]*>", "", prose(before)))
         for fact, words in {
             "that it takes a ticket to a pull request": r"ticket.{0,80}pull request",
             "that the pull request comes classified": r"Seguro para merge.*Revisión humana",
@@ -237,11 +247,70 @@ class FirstReading(unittest.TestCase):
         }.items():
             with self.subTest(fact):
                 self.assertRegex(text, re.compile(words, re.I), f"before installing, the README does not say {fact}")
-        diagram = next((b for b in blocks(before) if "→" in b), "")
         for stage in STAGES:
             with self.subTest(stage):
-                self.assertIn(stage, diagram, "the diagram of the line lost a stage")
-                self.assertIn(stage, text, "the diagram names a stage that nobody explains")
+                self.assertIn(stage, text, "nobody explains a stage of the line")
+
+
+class Flow(unittest.TestCase):
+    """The image of the line that the README shows before installing. archify writes in its SVG what each box and each arrow is."""
+
+    def setUp(self):
+        self.before = part("instal")[0] or ""
+        shown = [(alt, target("README.md", src)[0]) for alt, src in images(self.before) if not re.match(r"[a-z][a-z+.-]*:|//", src, re.I)]
+        there = files()
+        drawn = [(alt, ET.parse(ROOT / name).getroot()) for alt, name in shown if name in there and name.endswith(".svg")]
+        self.alt, self.svg = next(((alt, svg) for alt, svg in drawn if svg.find(".//*[@data-node-id]") is not None), ("", None))
+        self.assertIsNotNone(self.svg, f"before installing, the README shows no image of the flow made with archify and kept in the repo: {images(self.before)}")
+        self.boxes = {x.get("data-node-id"): x for x in self.svg.iterfind(".//*[@data-node-id]")}
+        self.arrows = {(x.get("data-edge-from"), x.get("data-edge-to")): x.get("data-edge-label") or "" for x in self.svg.iterfind(".//*[@data-edge-from]")}
+
+    def stage(self, box):
+        return next((s for s in STAGES if re.match(rf"{s}\b", self.boxes[box].get("data-node-label", ""))), None)
+
+    def after(self, stage):
+        """(the stages that follow it, the other boxes on the way)"""
+        found, others, todo = set(), set(), [x for x in self.boxes if self.stage(x) == stage]
+        while todo:
+            here = todo.pop()
+            for to in [b for a, b in self.arrows if a == here]:
+                if self.stage(to):
+                    found.add(self.stage(to))
+                elif to not in others:
+                    others.add(to)
+                    todo.append(to)
+        return found, others
+
+    def test_it_shows_every_stage_in_its_order_and_the_way_back(self):
+        self.assertEqual({self.stage(x) for x in self.boxes} - {None}, set(STAGES), "the image lost a stage")
+        for stage, following in NEXT.items():
+            with self.subTest(stage):
+                self.assertEqual(self.after(stage)[0], following, f"what the image shows after {stage}")
+        ends = [self.boxes[x].get("data-node-label") for x in self.after("Approver")[1]]
+        self.assertRegex(" ".join(ends), re.compile(r"pull request|\bPR\b", re.I), "the image does not end in the pull request")
+
+    def test_it_says_when_the_work_goes_back_and_that_qa_is_optional(self):
+        back = {a: label for (a, b), label in self.arrows.items() if self.stage(b) == "Spec Writer" and self.stage(a) != "Intake"}
+        self.assertTrue(back and all(back.values()), f"an arrow goes back to the Spec Writer and does not say when: {back}")
+        qa = " ".join(t for x in self.boxes if self.stage(x) == "QA" for t in self.boxes[x].itertext())
+        qa += " ".join(label for (_, b), label in self.arrows.items() if self.stage(b) == "QA")
+        self.assertRegex(qa, re.compile(r"opcional|si (?:el|tu) repo", re.I), "the image shows QA as if every repo had it")
+
+    def test_who_cannot_see_it_reads_the_same(self):
+        self.assertGreater(len(self.alt.split()), 2, f"the image has no alternative text: {self.alt!r}")
+        told = [p for p in passages(self.before) if "Spec Writer" in p and re.search(r"vuelv|regres|corrig|correg|correcci", p, re.I)]
+        self.assertTrue(told, "without the image nobody knows that what fails goes back to the Spec Writer")
+
+    def test_it_reads_on_a_light_page_and_on_a_dark_one(self):
+        """With its own background from side to side: over the one of the page, the text would be lost in one of the two themes."""
+        _, _, width, height = self.svg.get("viewBox").split()
+        css = "".join(x.text or "" for x in self.svg.iter("{http://www.w3.org/2000/svg}style"))
+        paints = []
+        for x in self.svg.findall("{http://www.w3.org/2000/svg}rect"):
+            if (x.get("width"), x.get("height")) in ((width, height), ("100%", "100%")):
+                rule = re.search(rf"\.{re.escape(x.get('class') or '-')}\s*{{[^}}]*?fill:\s*([^;}}]+)", css)
+                paints.append(x.get("fill") or (rule[1].strip() if rule else ""))
+        self.assertTrue([p for p in paints if re.match(r"#[0-9a-f]{3,6}$|var\(--bg\)$", p, re.I)], f"the image has no background of its own: {paints}")
 
 
 class Install(unittest.TestCase):
@@ -262,6 +331,14 @@ class Install(unittest.TestCase):
         update = [re.sub(r"@konstruct$", "", c) for c in calls if " update " in f"{c} "]
         self.assertIn(update, (["plugin marketplace update konstruct", "plugin update konstruct"], ["plugin marketplace update", "plugin update konstruct"]),
                       "the README does not say how to update the plugin")
+
+    def test_it_says_before_installing_that_uv_or_pipx_must_already_be_there(self):
+        """Without graphify and without both of them, `init` stops and writes nothing: skills/init/references/detection.md."""
+        before = readme().partition("claude plugin ")[0]
+        said = [c for p in passages(before) for c in re.split(r"[.;:]\s", p) if re.search(r"`uv` o `pipx`|`pipx` o `uv`", c)]
+        self.assertTrue(said, "the requirements do not name uv or pipx")
+        self.assertRegex(" ".join(said), re.compile(r"\bnecesit|\brequier|\bhace falta|\bya (?:tengas|tienes|tener|est[éá]|instalad)", re.I),
+                         "the README does not say that uv or pipx must already be installed")
 
     def test_who_installs_graphify_by_hand_gets_the_official_package(self):
         """`graphify`, with one `y`, is a name of somebody else."""

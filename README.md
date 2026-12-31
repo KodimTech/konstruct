@@ -6,12 +6,7 @@ Un plugin de Claude Code que lleva un ticket hasta un pull request de GitHub, co
 - **Qué recibes:** un PR y, en el chat, su clasificación: «Seguro para merge» o «Revisión humana». Si debe mirarlo una persona, también una guía con qué decidir, probar y leer.
 - **Qué no hace:** los agentes **nunca hacen merge**, eso lo decides tú. Tampoco crea el ticket del que parte, ni PRD, MVP o diseño: solo código.
 
-```
-Intake → Spec Writer → Builder ─┬→ Security Review ─┬→ Approver → PR
-              ↑                 ├→ Code Review ─────┤
-              │                 └→ QA (opcional) ───┤
-              └──────── si algo falla ──────────────┘
-```
+![Flujo de konstruct: Intake, Spec Writer, Builder, revisiones a la vez y Approver; si algo falla, vuelve al Spec Writer](docs/flujo.svg)
 
 | Etapa | Qué hace |
 | --- | --- |
@@ -31,8 +26,8 @@ Necesitas:
 
 - Claude Code, git, Python 3.10 o posterior, y macOS o Linux.
 - `gh` con tu sesión de GitHub iniciada, para crear el PR.
-- [graphify](https://github.com/Graphify-Labs/graphify), el mapa del código que usan los agentes. `init` lo instala con tu permiso, mediante `uv` o `pipx`, y konstruct lo mantiene en su última versión; el paquete oficial es `graphifyy`, con doble `y`.
-- El MCP de tu tracker conectado en Claude Code, si tus tickets están en uno. No hace falta para issues de GitHub ni para tickets en un archivo markdown.
+- [graphify](https://github.com/Graphify-Labs/graphify), el mapa del código que usan los agentes. `init` lo instala con tu permiso, pero necesita que ya tengas `uv` o `pipx`; konstruct lo mantiene en su última versión; el paquete oficial es `graphifyy`, con doble `y`.
+- El MCP de tu tracker conectado en Claude Code, si tus tickets están en uno. No hace falta para issues de GitHub ni tickets en markdown.
 
 En una terminal:
 
