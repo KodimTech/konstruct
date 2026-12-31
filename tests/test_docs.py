@@ -19,7 +19,7 @@ KEYS = ("allow", "language", "rules", "commands.gate", "human_review", "limits",
 PERMISSIONS = ("push", "pr", "pr_ready", "thread_replies", "thread_resolve", "tracker_status", "tracker_comment", "issue_create")
 HERE = re.compile(r"https://github\.com/KodimTech/konstruct/(?:blob|tree|raw)/[^/]+/", re.I)
 
-# What the README of 9c1c9a1 explained, each with the words that no honest rewrite can lose. All of one entry go in the same section.
+# What the README of 9c1c9a1 explained, and what #24 changed in it, each with the words that no honest rewrite can lose. All of one entry go in the same section.
 FACTS = {
     "solo código": ["PRD", "MVP"],
     "de dónde nace": ["github.com/lbarroeta/shipit"],
@@ -29,6 +29,13 @@ FACTS = {
     "el Builder no toca los tests": [r"spec\.json"],
     "un comando que no corrió ningún test no cuenta": [r"no (corrió|corre|ejecutó) ningún test"],
     "en la última ronda solo lo grave pide otra": ["última", "solo lo grave"],
+    "Security Review corrige lo que causa el cambio": ["Security Review", "todo lo que causa el cambio", "otro ticket"],
+    "Code Review corrige los fallos del cambio": ["Code Review", "fallo del cambio"],
+    "lo que ya pasa sin el PR va a otro ticket": [r"scope\.md", "rama base", "no se toca", "aunque sea una vulnerabilidad", "en el chat", "issue_create"],
+    "lo que causa el PR se arregla aquí": ["lo causa o lo expone", "cambio mínimo", "solo la parte que el PR añade"],
+    "un detalle que el ticket no define": ["detalle", "como ya lo hace el repo", "anotado en el PR"],
+    "lo que va a otro ticket no detiene el run": ["detiene el run ni te pregunta"],
+    "una vulnerabilidad no se cuenta fuera del equipo": ["vulnerabilidad siempre te llega por el chat", "fuera del equipo", "ni la enlaza"],
     "lo que hallan las revisiones se corrige junto": ["Security Review", "hallazgos", "juntos"],
     "con qué revisa el Code Review": ["ponytail-review"],
     "QA graba un video por criterio": ["video por criterio"],
@@ -417,6 +424,14 @@ class NothingLost(unittest.TestCase):
         parts = [flat(s) for text in documents().values() for s in sections(text)]
         lost = [f"{fact}: {words}" for fact, words in FACTS.items() if not any(all(re.search(w, p, re.I) for w in words) for p in parts)]
         self.assertFalse(lost, "no section of the README or of a guide says:\n" + "\n".join(lost))
+
+    def test_a_missing_rule_only_stops_the_run_when_the_repo_does_not_settle_it(self):
+        """Wherever it is told: with one text right, another one could keep what was true before #24."""
+        told = [(name, p) for name, text in documents().items() for p in passages(text) if "regla de negocio" in p]
+        self.assertLessEqual({"README.md", "docs/tickets.md"}, {name for name, _ in told}, "one of them does not say it any more")
+        for name, p in told:
+            with self.subTest(name):
+                self.assertRegex(p, r"(?=.*ticket se contradice).*el repo tampoco", f"{name} does not say when a missing rule stops the run")
 
     def test_every_key_and_permission_has_its_explanation(self):
         """A row, a bullet, a heading or a paragraph that begins with its name."""

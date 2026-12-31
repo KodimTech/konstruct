@@ -70,7 +70,7 @@ Si no usas el modo sin confirmaciones, [crea antes las carpetas donde escriben l
 
 Cambia `KATHY-142` por el ID o la URL de tu ticket, o por la ruta de un archivo markdown. Trabaja en su propio worktree, sin tocar tu checkout, y recorre toda la línea.
 
-- **Cuándo pregunta:** solo si no puede seguir bien sin ti. Por ejemplo, si falta una regla de negocio o un acceso, hay una dependencia sin cumplir o las correcciones no convergen.
+- **Cuándo pregunta:** solo si no puede seguir bien sin ti. Por ejemplo, si el ticket se contradice, falta un acceso o una regla de negocio que el repo tampoco resuelve, hay una dependencia sin cumplir o las correcciones no convergen.
 - **Qué entrega:** el PR y, en el chat, su clasificación con los motivos, cómo va el CI y la guía si pide revisión humana.
 - **Si la sesión se corta**, repite el mismo comando: retoma el run donde quedó.
 

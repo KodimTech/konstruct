@@ -22,15 +22,15 @@ For each stage: `K stage <name> start`, dispatch, wait, check the artifact, then
 | `security`, `review` and `qa` | `konstruct:security-reviewer`, `konstruct:code-reviewer` and `konstruct:qa`, **all in one message**, in parallel | `done --verdict approved\|changes` for each |
 | `approve` | `konstruct:approver` | `done --classification safe\|human --pr <url> --reason @<file>`. `--reason` only if it returned any. The tag stays in the run: only the chat says it, at the end |
 
-`qa` only exists when it is in `state.json` → `stages`. Its `start` may answer `done` at once: no criterion shows on a screen, so there is nothing to dispatch. Close each one as it returns. Give `security` and `review` the `base` and the `repairs_left` that their `start` returned. `base` is the commit they compare with: in a round on a delivered PR, the PR as it was. While there are repairs left, what goes wrong is fixed now instead of travelling to the PR; in one of those rounds `worth-fixing.md` says what is.
+`qa` only exists when it is in `state.json` → `stages`. Its `start` may answer `done` at once: no criterion shows on a screen, so there is nothing to dispatch. Close each one as it returns. Give `security` and `review` the `base` and the `repairs_left` that their `start` returned. `base` is the commit they compare with: in a round on a delivered PR, the PR as it was. While there are repairs left, what goes wrong because of this change is fixed now instead of travelling to the PR: `scope.md` says what is of this ticket and what goes in a new one; in one of those rounds, `worth-fixing.md` does.
 
-Give every subagent: the `companions`, the ticket reference, `<run>`, the worktree, the main checkout, the base commit, the absolute path of `konstruct.py`, and what its definition asks for. The reference files are in the directory that `SKILL.md` names: `brief-template.md` for intake, `spec-format.md` for the spec writer, `pr-template.md` for the approver and, in a round on a delivered PR, `worth-fixing.md` for the spec writer and the reviewers. Give all of them `code-map.md` too, with the `graph` path that `start` returned: it is how they find where to change the code. The script rebuilds that graph when `build` finishes. Pass facts and paths, not your opinion of the work.
+Give every subagent: the `companions`, the ticket reference, `<run>`, the worktree, the main checkout, the base commit, the absolute path of `konstruct.py`, and what its definition asks for. The reference files are in the directory that `SKILL.md` names: `brief-template.md` for intake, `spec-format.md` for the spec writer, `pr-template.md` for the approver and, in a round on a delivered PR, `worth-fixing.md` for the spec writer and the reviewers. Give all of them `scope.md` and `code-map.md` too, the second with the `graph` path that `start` returned: it is how they find where to change the code. The script rebuilds that graph when `build` finishes. Pass facts and paths, not your opinion of the work.
 
 Model and effort come from the agent definitions. Do not override them.
 
 ## When something asks for changes
 
-Wait for `security`, `review` and `qa`, also when the first one already asks for changes: it is a single repair with everything the three found. `repair --reason @<file>` sends it to `spec`, always: the spec writer turns each finding into a test that fails, or into what must be seen when no test can show it, and writes for the builder what this round has to do.
+Wait for `security`, `review` and `qa`, also when the first one already asks for changes: it is a single repair with everything the three found, except what they put under `Outside this change`: nobody repairs it unless the user asks for it. `repair --reason @<file>` sends it to `spec`, always: the spec writer turns each finding into a test that fails, or into what must be seen when no test can show it, and writes for the builder what this round has to do.
 
 The reason starts with one plain sentence, in `language.artifacts`: what was found and what it would cause. It is the history of the run. File names and the detail go below, after a blank line.
 
@@ -51,10 +51,12 @@ A run changes one repo. `companions` says how it relates to the others:
 
 Besides the questions that `SKILL.md` and the sections above name, only for these; otherwise continue to the PR without asking for confirmation:
 
-- a missing business rule, permission, or data or money decision;
+- a ticket that contradicts itself, or a business rule, permission, or data or money decision that neither it nor the repo settles;
 - a dependency of the ticket that is not met. An open PR of this repo has it and nothing was delivered yet → recommend starting from its branch: `clean`, and `start` with `--restart --base '<branch>'`;
 - the repair limit, or the same check failing three times without new evidence;
 - a missing tool or access, or a port that QA needs and another process uses: never kill it.
+
+A problem that `scope.md` sends to a new ticket is never a question, a vulnerability included: it is told at the end.
 
 Record it as `blocked`, ask with a recommendation, and after the answer append it to `brief.md` under `Decisions`, quoting the user, and start the same stage again. If the answer changes the criteria and the spec already exists, use `repair`, with their words in `--user-decision @<file>`.
 
@@ -65,7 +67,8 @@ In `language.chat`, and all of it in the chat: the user must not need to open a 
 - the classification and why: every one of the `reasons` in `state.json`, each as a sentence in their language, because the script writes them in English. Several sensitive paths may share one that names them all;
 - the PR link and the state of the CI (a check failed, or the PR has conflicts → `/konstruct:fix <ticket>` attends it);
 - `qa` ran and had something to see → what it proved, and the folder with its videos, `<run>/qa`, with its whole path;
-- the repair rounds, the problems found outside the change and anything the permissions skipped;
+- the repair rounds and anything the permissions skipped;
+- every problem under `Outside this change` in the reports of `security`, `review` and `qa`: that it already happened before this PR or the ticket does not ask for it, what happens, where, and the link of its ticket or, without one, its text ready to paste, with your recommendation to create it;
 - `stacked` → that the PR of `base` is merged first, and that this one must then point to the branch that one was merged into: GitHub changes it by itself only if the merged branch is deleted;
 - `human` with a `guide.json` → the guide, as the next section says.
 

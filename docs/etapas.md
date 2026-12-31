@@ -22,10 +22,10 @@ Los agentes **nunca hacen merge**.
 
 ## Las revisiones y sus correcciones
 
-Security Review, Code Review y QA van a la vez, y sus hallazgos se corrigen juntos. Si alguna encuentra algo, el Spec Writer escribe el test que lo demuestra y le dice al Builder qué hacer en esa ronda. También vuelve al Spec Writer lo que falla en QA.
+Security Review, Code Review y QA van a la vez, y sus hallazgos se corrigen juntos. Si alguna encuentra algo que corregir, el Spec Writer escribe el test que lo demuestra y le dice al Builder qué hacer en esa ronda. También vuelve al Spec Writer lo que falla en QA.
 
-- **Security Review:** mientras quede una ronda de corrección, todo lo que encuentra se arregla antes del PR; en la última, solo lo grave.
-- **Code Review:** un permiso, dinero o datos que se puedan perder sin un test que lo note es motivo de cambios. Mientras quede una ronda, también lo es cualquier fallo con un caso concreto.
+- **Security Review:** mientras quede una ronda de corrección, todo lo que causa el cambio se arregla antes del PR; en la última, solo lo grave. Lo que ya pasaba sin él [va a otro ticket](tickets.md#qué-entra-en-el-pr-y-qué-va-a-otro-ticket).
+- **Code Review:** un permiso, dinero o datos que se puedan perder sin un test que lo note es motivo de cambios. Mientras quede una ronda, también lo es cualquier fallo del cambio con un caso concreto.
 - Lo que otro agente dejó sin cubrir se examina, no se da por bueno.
 
 Cuántas rondas hay lo dice [`limits`](configuracion.md#claves). Al atender un PR ya entregado se usa [otra vara](pull-requests.md#qué-se-corrige-ahora-y-qué-espera).
