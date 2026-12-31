@@ -42,12 +42,17 @@ Líneas del 2026-12-29, con el código de los PR #18 y #20.
 
 ## Configuración
 
-- Una clave nueva de `.konstruct/config.json` se añade en `skills/init/assets/config.json`, `load_config` (`scripts/konstruct.py:167`), `skills/init/references/` y la tabla del README.
+- Una clave nueva de `.konstruct/config.json` se añade en `skills/init/assets/config.json`, `load_config` (`scripts/konstruct.py:167`), `skills/init/references/` y la tabla de `docs/configuracion.md`.
 - Tiene que funcionar sin ella: hay contratos escritos antes de que existiera (`qa`, `scripts/konstruct.py:205`; `limits.parallel`, `:1176`).
+
+## Documentación
+
+- El README es la entrada: qué es konstruct, instalarlo, el primer ticket, los límites que deciden si usarlo y los enlaces a las guías. Todo lo demás, como un caso, una clave, un permiso u otro límite, va en la guía de su tema, en `docs/`.
+- El README no pasa de 1.200 palabras, ni sus viñetas de dos frases; una guía nueva se enlaza desde él. Lo comprueba `tests/test_docs.py`.
 
 ## En cada PR
 
 - Un `feat` sube la versión menor de `.claude-plugin/plugin.json` y un `fix` el parche; los PR que solo tocan tests no la suben (historial: 0.15.1, 0.16.1, #8). Mira antes si un PR abierto ya usa el número siguiente.
-- Un cambio de comportamiento actualiza el README en el mismo PR.
+- Un cambio de comportamiento actualiza su guía de `docs/` en el mismo PR, y el README solo si cambia algo de lo que va en él (`Documentación`).
 - Título en inglés, con el formato de los commits. Descripción en español: qué cambia en una o dos frases, `## Cambios`, `## Qué revisar` y `## Límites conocidos` si hay, y `## Prueba` con lo que quedó sin probar (#9, #11, #12).
 - Un atajo con límite conocido lleva `shortcut: <límite>, <cuándo mejorarlo>` (`scripts/konstruct.py:1088`, `:1577`).
