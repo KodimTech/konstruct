@@ -173,6 +173,37 @@ class Adopt(AdoptBase):
         self.k("clean")
         self.assertEqual(self.git("rev-parse", "HEAD"), head)  # the author's checkout was not touched
 
+    def attend(self, thread, code):
+        """One round for the only new comment of the pull request, without a word of the user in it."""
+        self.comments(thread)
+        self.assertEqual([c["id"] for c in self.k("comments")["pending"]], [thread])
+        self.artifact("verdicts.json", [{"id": thread, "verdict": "applies", "reason": "r", "evidence": ["calc.py:2"], "fix": "f"}])
+        self.k("verdicts")
+        self.teach(thread, stage="outside")
+        self.repair("--pr-comments", reason="fix")
+        self.artifact("brief.md", "# Fee\n\n- [ ] AC1: fee is 10%")
+        (self.wt / "test_fee.py").write_text(TEST.format(expected=10))
+        self.rebuild(code)
+
+    def test_what_they_asked_for_when_its_intake_stopped_needs_its_own_yes(self):
+        """Nothing of it was delivered yet: it goes out with the first round."""
+        self.adopt()
+        self.stop("intake", answer="it is 10%, and rename it")
+        self.artifact("brief.md", "# Fee\n\nWhat it does.")
+        self.k("stage", "intake", "done")
+        self.attend("T1", "def fee(x):\n    return x * 10 // 100  # fixed, renamed\n")
+        no = self.decide("the fix, but do not push the new name", "--fix", "T1")
+        self.assertFalse(no["push"], "the yes to the fix pushes what they asked for at intake")
+        self.assertIn("asked for", no["unapproved"])
+        self.k("stage", "approve", "start", refused="has not seen this code")
+        self.assertTrue(self.decide("all of it, then", "--fix", "T1", "--push")["push"])
+        self.start_approve()
+        self.commit()
+        self.git("push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}", cwd=self.wt)
+        self.finish("human", "--pr", PR)
+        self.attend("T2", "def fee(x):\n    return x * 10 // 100  # fixed again\n")
+        self.assertTrue(self.decide("yes", "--fix", "T2")["push"])  # it was of the round before
+
     def test_its_conflicts_are_solved_with_a_merge(self):
         base, head = self.base_moves(), self.git("rev-parse", BRANCH)
         self.adopt()

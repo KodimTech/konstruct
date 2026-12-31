@@ -39,6 +39,7 @@ Líneas del 2026-12-29, con el código de los PR #18 y #20.
 - Un agente declara `name`, `description`, `model: opus`, `effort` y `disallowedTools`; todos bloquean `Agent`, y solo Builder y Spec Writer pueden editar (`agents/builder.md`, `agents/qa.md`).
 - Las rutas de un skill usan `${CLAUDE_PLUGIN_ROOT}` y se escriben enteras en cada llamada (`skills/run/SKILL.md`, `skills/fix/SKILL.md`).
 - Las instrucciones van en inglés, en imperativo. Una regla que el script puede comprobar se comprueba en el script: si algo sin corregir puede llegar a `approve` o al push, `cmd_stage` o `cmd_decide` se niegan, como `cmd_decide` cuando falta el retro (`scripts/konstruct.py:1788`). Dejarlo a cargo del coordinador no es un límite conocido, es un defecto.
+- Una instrucción que lleva a `approve` o al push dice también qué se hace si la persona contesta que no salga: en la misma sesión y al retomar, con `ask` verdadero y falso, y aunque lo diga al contestar a otra etapa. El script no distingue un «no» de un «inténtalo otra vez»: sin esa rama, el coordinador sube lo que ella rechazó. Ejemplo: el «no» al merge, en el paso 7 de `skills/fix/SKILL.md:82`.
 
 ## Configuración
 

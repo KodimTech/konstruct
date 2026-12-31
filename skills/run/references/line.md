@@ -49,7 +49,7 @@ A run changes one repo. `companions` says how it relates to the others:
 
 ## When to stop and ask
 
-Besides the questions that `SKILL.md` and the sections above name, only for these; otherwise continue to the PR without asking for confirmation:
+Besides the questions that `SKILL.md` and the sections above name, only for these; otherwise continue to the PR without asking for confirmation, unless they said that it must not go out (`A no to the push`, below):
 
 - a ticket that contradicts itself, or a business rule, permission, or data or money decision that neither it nor the repo settles;
 - a dependency of the ticket that is not met. An open PR of this repo has it and nothing was delivered yet → recommend starting from its branch: `clean`, and `start` with `--restart --base '<branch>'`;
@@ -58,7 +58,9 @@ Besides the questions that `SKILL.md` and the sections above name, only for thes
 
 A problem that `scope.md` sends to a new ticket is never a question, a vulnerability included: it is told at the end.
 
-Record it as `blocked`, ask with a recommendation, and after the answer append it to `brief.md` under `Decisions`, quoting the user, and start the same stage again. If the answer changes the criteria and the spec already exists, use `repair`, with their words in `--user-decision @<file>`.
+Record it as `blocked`, ask with a recommendation, and after the answer append it to `brief.md` under `Decisions`, quoting the user, and start the same stage again with their words, whatever they say, except when `approve` stopped and they answer that it must not go out, which goes as `A no to the push` says: `K stage <stage> start --user-decision @<file>`. Without them `K` does not know that they spoke, and what they asked for could go out without their yes. In a round of comments (`ask` true) `approve` refuses that order, records their words and takes back the yes they had given → `K decide` with those same words, as step 7 of `Comments on a delivered PR` says: with `--push` only if they accept all that goes out, and `--resolve` again; they want other code → then `repair`. If the answer changes the criteria and the spec already exists, or the code already reviewed, use `repair`, with their words in `--user-decision @<file>`.
+
+**A no to the push.** The user says that it must not go out, or not yet: on answering any stage, on seeing the result or on asking for something, with `ask` true or false. `K` cannot tell it from a "try again", so it is up to you. Write it in `brief.md`, under `Decisions`, quoting them (`intake` writes that file again: once it returns, make sure that it is still there), and neither start `approve` nor dispatch the approver until they ask for it, also on resume: before any start of `approve`, look in `Decisions` for a no without a later yes. That yes is written there too. The rest goes on: the stage they answered starts with their words, and the line runs up to the reviews; there, show them the result and wait. It was `approve` that stopped → tell them what already went out, as the note of the stage says. With `ask` true and `approve` not `done`, tell `K` as soon as they say it, whether a stage stopped or not: `K stage approve start --user-decision @<file>`, with their words. It is refused, and that records that they spoke and takes back any permission to push; `decide` waits until they want it out, and then it needs `--push`, as step 7 of `Comments on a delivered PR` says. The `repair` that opens the round has not run yet → their words go in its `--user-decision`. With `ask` false or absent never give that order, because it would start `approve`: if it had stopped, it stays `blocked`. "Try again" is not a no: it starts.
 
 ## Finish
 
