@@ -77,6 +77,11 @@ class Base(unittest.TestCase):
         (self.repo / ".konstruct").mkdir(exist_ok=True)
         (self.repo / ".konstruct/config.json").write_text(json.dumps(self.config))
 
+    def accept(self, repo=None):
+        """Commit the contract that is in a checkout: a cleanup only runs the teardown of the default branch."""
+        self.git("add", "-f", ".konstruct/config.json", cwd=repo)
+        self.git("commit", "-q", "--allow-empty", "-m", "contract", "--", ".konstruct/config.json", cwd=repo)
+
     def git(self, *args, cwd=None):
         return subprocess.run(["git", *args], cwd=cwd or self.repo, env=self.env, check=True, capture_output=True, text=True).stdout.strip()
 
@@ -86,6 +91,7 @@ class Base(unittest.TestCase):
         self.git("clone", "-q", "--bare", str(self.repo), str(self.bare))
         self.git("clone", "-q", str(self.bare), str(mate))
         self.git("remote", "add", "origin", str(self.bare))
+        self.git("fetch", "-q", "origin")  # as a clone has it
         self.config["repo"]["remote"] = "origin"
         self.save_config()
         return mate

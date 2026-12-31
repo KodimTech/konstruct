@@ -100,10 +100,12 @@ class SetupAndClean(WithSetup):
         (self.wt / "new.py").unlink()
         self.config["worktree"]["teardown"], good = "echo no server; exit 1", self.config["worktree"]["teardown"]
         self.save_config()
+        self.accept()
         self.k("clean", refused="no server")
         self.assertTrue(self.wt.exists())
         self.config["worktree"]["teardown"] = good
         self.save_config()
+        self.accept()
         self.k("clean")
         self.assertEqual((self.tmp / "dropped").read_text(), "db_shop_1")
         self.assertFalse(self.wt.exists())
